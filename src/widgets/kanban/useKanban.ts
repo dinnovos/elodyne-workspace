@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import { apiDelete, apiGet, apiPatch, apiPatchVoid, apiPost, apiPostVoid } from "../../lib/api/client";
 import type {
   KanbanProject, KanbanTask, TaskPriority, TaskStatus,
@@ -108,14 +108,17 @@ export function useKanban() {
     })();
   }, []);
 
+  const fetchAllRef = useRef(fetchAll);
+  useEffect(() => { fetchAllRef.current = fetchAll; }, [fetchAll]);
+
   useEffect(() => {
     const handler = (e: Event) => {
       const { resource } = (e as CustomEvent<{ resource: string }>).detail;
-      if (resource === "kanban" || resource === "*") void fetchAll();
+      if (resource === "kanban" || resource === "*") void fetchAllRef.current();
     };
     window.addEventListener("elodyne:data-changed", handler);
     return () => window.removeEventListener("elodyne:data-changed", handler);
-  }, [fetchAll]);
+  }, []);
 
   // ── Projects ───────────────────────────────────────────────────────────────
 

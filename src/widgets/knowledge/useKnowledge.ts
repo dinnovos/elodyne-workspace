@@ -529,14 +529,17 @@ export function useKnowledge(userId: string) {
 
   // ── EDP data.changed listener ─────────────────────────────────────────────
 
+  const refreshAllRef = useRef(refreshAll);
+  useEffect(() => { refreshAllRef.current = refreshAll; }, [refreshAll]);
+
   useEffect(() => {
     const handler = (e: Event) => {
       const { resource } = (e as CustomEvent<{ resource: string }>).detail;
-      if (resource === "knowledge" || resource === "*") refreshAll();
+      if (resource === "knowledge" || resource === "*") refreshAllRef.current();
     };
     window.addEventListener("elodyne:data-changed", handler);
     return () => window.removeEventListener("elodyne:data-changed", handler);
-  }, [refreshAll]);
+  }, []);
 
   // ── Initial load ──────────────────────────────────────────────────────────
 
