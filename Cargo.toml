@@ -1,0 +1,102 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/elodyne-memory",
+    "elodyne-core",
+]
+exclude = [
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+license = "MIT"
+
+[workspace.dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Error handling
+anyhow = "1"
+thiserror = "2"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Date and time
+chrono = { version = "0.4", features = ["serde"] }
+
+# UUIDs
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Database (legacy sync driver — kept for entity/fact stores)
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Async database driver
+sqlx = { version = "0.8", features = [
+    "runtime-tokio-rustls",
+    "sqlite",
+    "postgres",
+    "any",
+    "chrono",
+    "uuid",
+] }
+
+# pgvector (used by elodyne-memory even if sqlite backend is active)
+pgvector = { version = "0.4", features = ["sqlx"] }
+
+# Embedded multi-model database
+surrealdb = { version = "2", features = ["kv-surrealkv"] }
+
+# HTTP server
+axum = { version = "0.8", features = ["ws"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+
+# Schema generation (for MCP tool schemas)
+schemars = "0.8"
+
+# Crypto
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+
+# Async utilities
+futures = "0.3"
+tokio-stream = { version = "0.1", features = ["sync"] }
+
+# Regex
+regex = "1"
+
+# HTTP client (tools)
+reqwest = { version = "0.12", features = ["json", "multipart"] }
+
+# Env files
+dotenvy = "0.15"
+
+# Rig (only needed by elodyne-memory for embedding types)
+rig-core = "0.34"
+
+# Async trait support
+async-trait = "0.1"
+
+# Internal crates
+elodyne-memory = { path = "crates/elodyne-memory" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
