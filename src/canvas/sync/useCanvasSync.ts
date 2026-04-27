@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { SERVER_URL } from "../../config";
 import { useDesktopStore } from "../layout/store";
-import { setTheme, type Theme } from "../../hooks/themeStore";
-import { setBackground } from "../../hooks/useBackground";
+import { setTheme, getTheme, subscribeTheme, type Theme } from "../../hooks/themeStore";
+import { setBackground, getBackground, subscribeBackground } from "../../hooks/useBackground";
 import type { BackgroundId } from "../renderer/backgrounds";
 
 const WS_URL = SERVER_URL.replace(/^http/, "ws") + "/api/v1/canvas/ws";
@@ -110,7 +110,11 @@ function handleEvent(eventType: string, payload: unknown): void {
 
 function buildStateMessage(): string {
   const store = useDesktopStore.getState();
-  const canvas = store.canvasSnapshot();
+  const canvas = {
+    ...store.canvasSnapshot(),
+    theme:      getTheme(),
+    background: getBackground(),
+  };
   return JSON.stringify({ type: "state", canvas });
 }
 
@@ -166,8 +170,7 @@ export function useCanvasSync(): void {
 
     connect();
 
-    // Push canvas state to server whenever the store changes (debounced)
-    const unsub = useDesktopStore.subscribe(() => {
+    function pushStateDebounced(): void {
       if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
       stateTimerRef.current = setTimeout(() => {
         const ws = wsRef.current;
@@ -175,11 +178,20 @@ export function useCanvasSync(): void {
           ws.send(buildStateMessage());
         }
       }, STATE_DEBOUNCE_MS);
-    });
+    }
+
+    // Push canvas state to server whenever widgets/viewport change (debounced)
+    const unsubStore = useDesktopStore.subscribe(pushStateDebounced);
+
+    // Also push when theme or background change (they live outside Zustand)
+    const unsubTheme      = subscribeTheme(pushStateDebounced);
+    const unsubBackground = subscribeBackground(pushStateDebounced);
 
     return () => {
       mountedRef.current = false;
-      unsub();
+      unsubStore();
+      unsubTheme();
+      unsubBackground();
       if (retryRef.current) clearTimeout(retryRef.current);
       if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
       wsRef.current?.close();

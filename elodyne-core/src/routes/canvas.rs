@@ -6,14 +6,18 @@
 //   POST /api/v1/canvas/event   Push a real-time event (chat.inject, etc.)
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::{State, ws::{Message, WebSocket, WebSocketUpgrade}};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
+use elodyne_memory::NewCanvasSettings;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, broadcast};
 
 use crate::state::AppState;
+
+const SAVE_DEBOUNCE_SECS: u64 = 3;
 
 // ---------------------------------------------------------------------------
 // Channel types (shared via AppState)
@@ -96,13 +100,44 @@ pub async fn canvas_ws_handler(
 async fn handle_socket(mut socket: WebSocket, state: AppState) {
     let mut rx = state.canvas_channel.subscribe();
 
-    // Replay pending layout so the frontend applies it immediately on connect.
-    if let Some(layout) = state.pending_layout.lock().await.as_ref() {
-        let msg = json!({ "type": "set_layout", "layout": layout }).to_string();
-        if socket.send(Message::Text(msg.into())).await.is_err() {
-            return;
+    // On connect: load persisted settings from DB and send as set_layout.
+    // This restores the canvas to its last saved state on every reconnect.
+    match state.canvas_settings.load(&state.user_id).await {
+        Ok(Some(saved)) => {
+            let layout = json!({
+                "theme":      saved.theme,
+                "background": saved.background,
+                "widgets":    saved.layout.get("widgets").cloned().unwrap_or(Value::Array(vec![])),
+            });
+            let msg = json!({ "type": "set_layout", "layout": layout }).to_string();
+            if socket.send(Message::Text(msg.into())).await.is_err() {
+                return;
+            }
+            // Update in-memory pending_layout to keep it in sync
+            *state.pending_layout.lock().await = Some(layout);
+        }
+        Ok(None) => {
+            // No saved settings yet — replay agent's pending layout if any
+            if let Some(layout) = state.pending_layout.lock().await.as_ref() {
+                let msg = json!({ "type": "set_layout", "layout": layout }).to_string();
+                if socket.send(Message::Text(msg.into())).await.is_err() {
+                    return;
+                }
+            }
+        }
+        Err(e) => {
+            tracing::warn!("failed to load canvas settings: {e}");
+            // Fall back to pending layout
+            if let Some(layout) = state.pending_layout.lock().await.as_ref() {
+                let msg = json!({ "type": "set_layout", "layout": layout }).to_string();
+                let _ = socket.send(Message::Text(msg.into())).await;
+            }
         }
     }
+
+    // Debounce timer for DB saves — we track a pending save task handle.
+    let save_handle: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(None));
 
     loop {
         tokio::select! {
@@ -127,6 +162,39 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                             if val.get("type").and_then(|t| t.as_str()) == Some("state") {
                                 if let Some(canvas) = val.get("canvas") {
                                     *state.canvas_state.lock().await = Some(canvas.clone());
+
+                                    // Extract theme, background, and layout for persistence.
+                                    let theme = canvas
+                                        .get("theme")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("dark")
+                                        .to_string();
+                                    let background = canvas
+                                        .get("background")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("none")
+                                        .to_string();
+                                    let layout_val = canvas.clone();
+                                    let user_id    = state.user_id.clone();
+                                    let cs_store   = state.canvas_settings.clone();
+
+                                    // Cancel any pending save and schedule a new one.
+                                    let mut guard = save_handle.lock().await;
+                                    if let Some(h) = guard.take() {
+                                        h.abort();
+                                    }
+                                    *guard = Some(tokio::spawn(async move {
+                                        tokio::time::sleep(Duration::from_secs(SAVE_DEBOUNCE_SECS)).await;
+                                        let settings = NewCanvasSettings {
+                                            user_id,
+                                            theme,
+                                            background,
+                                            layout: layout_val,
+                                        };
+                                        if let Err(e) = cs_store.save(settings).await {
+                                            tracing::warn!("canvas_settings save failed: {e}");
+                                        }
+                                    }));
                                 }
                             }
                         }
@@ -136,5 +204,10 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                 }
             }
         }
+    }
+
+    // Socket closed — abort any pending save (data already sent before close).
+    if let Some(h) = save_handle.lock().await.take() {
+        h.abort();
     }
 }

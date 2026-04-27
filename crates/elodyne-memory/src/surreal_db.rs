@@ -95,6 +95,21 @@ DEFINE INDEX links_out_idx  ON TABLE links FIELDS out;
 ";
 
 // ---------------------------------------------------------------------------
+// Schema SQL — canvas settings
+// ---------------------------------------------------------------------------
+
+const CANVAS_SETTINGS_SCHEMA: &str = "
+DEFINE TABLE canvas_settings SCHEMAFULL;
+DEFINE FIELD user_id    ON TABLE canvas_settings TYPE string;
+DEFINE FIELD theme      ON TABLE canvas_settings TYPE string DEFAULT 'dark';
+DEFINE FIELD background ON TABLE canvas_settings TYPE string DEFAULT 'none';
+DEFINE FIELD layout     ON TABLE canvas_settings FLEXIBLE TYPE object DEFAULT {};
+DEFINE FIELD updated_at ON TABLE canvas_settings TYPE datetime;
+
+DEFINE INDEX cs_user_idx ON TABLE canvas_settings FIELDS user_id UNIQUE;
+";
+
+// ---------------------------------------------------------------------------
 // Connection factory
 // ---------------------------------------------------------------------------
 
@@ -143,6 +158,14 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         .await
         .map_err(|e| {
             let msg = format!("knowledge schema init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
+    db.query(CANVAS_SETTINGS_SCHEMA)
+        .await
+        .map_err(|e| {
+            let msg = format!("canvas_settings schema init failed: {e}");
             tracing::error!("{msg}");
             MemoryError::Storage(msg)
         })?;

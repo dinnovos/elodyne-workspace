@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use elodyne_memory::KnowledgeStore;
+use elodyne_memory::{CanvasSettingsStore, KnowledgeStore};
 
 use crate::routes::canvas::{CanvasChannel, CanvasState, PendingLayout};
 use crate::routes::mcp_sse::McpSessions;
@@ -8,6 +8,7 @@ use crate::routes::mcp_sse::McpSessions;
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<KnowledgeStore>,
+    pub canvas_settings: Arc<CanvasSettingsStore>,
     pub user_id: String,
     pub mcp_sessions: McpSessions,
     pub canvas_channel: CanvasChannel,

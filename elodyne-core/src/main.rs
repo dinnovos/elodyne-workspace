@@ -61,10 +61,12 @@ async fn main() -> anyhow::Result<()> {
     let surreal = elodyne_memory::open_surreal_connection(std::path::Path::new(&db_path)).await
         .map_err(|e| anyhow::anyhow!("failed to open SurrealDB at {db_path}: {e}"))?;
 
-    let store = Arc::new(elodyne_memory::KnowledgeStore::new(surreal));
+    let store = Arc::new(elodyne_memory::KnowledgeStore::new(surreal.clone()));
+    let canvas_settings = Arc::new(elodyne_memory::CanvasSettingsStore::new(surreal));
 
     let state = AppState {
         store,
+        canvas_settings,
         user_id,
         mcp_sessions: mcp_sse::new_sessions(),
         canvas_channel: canvas::new_canvas_channel(),

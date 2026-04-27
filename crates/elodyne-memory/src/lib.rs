@@ -13,6 +13,7 @@ pub mod traits;
 pub mod surreal_db;
 
 // Active modules
+pub mod canvas_settings;
 pub mod entity_store;
 pub mod knowledge_store;
 pub mod recovery;
@@ -31,6 +32,7 @@ pub mod token_monitor;
 pub mod test_utils;
 
 // ── Re-exports ──────────────────────────────────────────────────────────────
+pub use canvas_settings::{CanvasSettings, CanvasSettingsStore, NewCanvasSettings};
 pub use entity_store::{
     EntityKind, EntityStore, EntityTriple, RelationEdge, format_graph_for_recall,
 };
