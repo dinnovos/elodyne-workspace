@@ -149,82 +149,109 @@ struct CanvasSendEventArgs {
 const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "knowledge_search",
-        description: "Search the USER'S personal knowledge graph (elodyne) by text. \
-                      Use when the user asks to recall, find, or look up something \
-                      from their own stored notes. Returns nodes ranked by relevance.",
+        description: "Full-text search over the user's personal knowledge graph. \
+                      Returns nodes ranked by relevance with id, title, type, tags and a content snippet. \
+                      Always call this BEFORE knowledge_save (to avoid duplicates) and BEFORE \
+                      knowledge_update (to find the node id). Limit defaults to 10, max 50.",
         schema_fn: || schema::<SearchArgs>(),
     },
     ToolDef {
         name: "knowledge_read",
-        description: "Read the full content of a node from the USER'S personal knowledge \
-                      graph (elodyne) by its id or exact title.",
+        description: "Read the complete content of a single node by id or exact title. \
+                      Use this after knowledge_search when you need the full text before updating \
+                      or summarising. Returns title, content, type, status, tags, and timestamps.",
         schema_fn: || schema::<ReadArgs>(),
     },
     ToolDef {
         name: "knowledge_save",
-        description: "Save a note or analysis to the USER'S personal knowledge graph (elodyne). \
-                      Use when the user explicitly asks to save, remember, or store something \
-                      in their own persistent memory. \
-                      IMPORTANT: if node_type is 'daily', you MUST provide at least one id in \
-                      'links' — call knowledge_search first to find a relevant node to connect it to. \
-                      Daily notes without a link will be rejected.",
+        description: "Create a new node in the user's personal knowledge graph. \
+                      Workflow: (1) call knowledge_search first — if a matching node exists, \
+                      call knowledge_update instead. (2) Choose node_type carefully: \
+                      'atomic' = single idea (default), 'concept' = abstract principle, \
+                      'research' = findings/sources, 'project' = active project, \
+                      'person' = real person, 'moc' = index/map of content, \
+                      'daily' = journal entry for today. \
+                      (3) For node_type 'daily' you MUST pass at least one existing node id in \
+                      'links' — the request will be rejected otherwise. \
+                      (4) After saving, call knowledge_link to connect the new node to related ones.",
         schema_fn: || schema::<SaveArgs>(),
     },
     ToolDef {
         name: "knowledge_update",
-        description: "Update the title, content, tags, or status of an existing node in the \
-                      USER'S personal knowledge graph (elodyne).",
+        description: "Update title, content, tags, status, or type of an existing node. \
+                      Workflow: (1) call knowledge_search to get the node id, \
+                      (2) call knowledge_read to fetch current content so you can merge rather than \
+                      overwrite, (3) call this with only the fields that need to change. \
+                      Status values: 'active' (default), 'archived', 'draft'.",
         schema_fn: || schema::<UpdateArgs>(),
     },
     ToolDef {
         name: "knowledge_link",
-        description: "Create a typed directed link between two nodes in the USER'S personal \
-                      knowledge graph (elodyne).",
+        description: "Create a directed typed link between two nodes (from_id → to_id). \
+                      Relation types: 'related' (default), 'supports', 'contradicts', \
+                      'part_of', 'references', 'created_by'. \
+                      Call this after knowledge_save to integrate the new node into the graph. \
+                      Use knowledge_edges first if you are unsure whether a link already exists.",
         schema_fn: || schema::<LinkArgs>(),
     },
     ToolDef {
         name: "knowledge_delete",
-        description: "Soft-delete (archive) a node from the USER'S personal knowledge graph \
-                      (elodyne). The node is kept but hidden from search.",
+        description: "Soft-archive a node — it is hidden from search but not permanently deleted. \
+                      Use only when the user explicitly asks to forget, remove, or delete something \
+                      from their memory. If the user just wants to update content, use knowledge_update.",
         schema_fn: || schema::<DeleteArgs>(),
     },
     ToolDef {
         name: "knowledge_list",
-        description: "List nodes in the USER'S personal knowledge graph (elodyne) with optional \
-                      filters. Use to browse or discover nodes.",
+        description: "List nodes with optional filters: node_type, tag, status, title_contains. \
+                      Use to browse, discover, or audit the graph when you do not have a specific \
+                      search query. Defaults to status='active', limit=20.",
         schema_fn: || schema::<ListArgs>(),
     },
     ToolDef {
         name: "knowledge_edges",
-        description: "Get all outgoing and incoming links of a node in the USER'S knowledge graph.",
+        description: "Get all outgoing (→) and incoming (←) links of a node, including link ids. \
+                      Use this before knowledge_link (to avoid duplicate links) and before \
+                      knowledge_unlink (to find the link id to delete).",
         schema_fn: || schema::<EdgesArgs>(),
     },
     ToolDef {
         name: "knowledge_unlink",
-        description: "Delete a specific link between two nodes by its link id. \
-                      Use knowledge_edges to find the link id first.",
+        description: "Permanently delete a specific link by its link id. \
+                      Call knowledge_edges first to list links and find the correct id. \
+                      This cannot be undone — prefer knowledge_delete on a node only when \
+                      the user explicitly asks to sever a connection.",
         schema_fn: || schema::<UnlinkArgs>(),
     },
     ToolDef {
         name: "canvas_get_state",
-        description: "Get the current canvas state from the desktop app: all open widgets with \
-                      their positions, sizes, and window states, plus the active theme and background. \
-                      Returns 'no_client_connected' if the desktop is not open.",
+        description: "Read the current state of the user's desktop canvas: open widgets with \
+                      their ids, types, positions (x, y), sizes (w, h), and window states, \
+                      plus the active theme and background. \
+                      Call this before canvas_set_layout to understand what is already open \
+                      and avoid closing widgets the user is working with. \
+                      Returns 'no_client_connected' if the desktop app is not running.",
         schema_fn: || schema::<CanvasGetStateArgs>(),
     },
     ToolDef {
         name: "canvas_set_layout",
-        description: "Set the desired canvas layout declaratively. The desktop app applies the diff \
-                      automatically. If 'widgets' is provided it is treated as the complete desired \
-                      state — widgets not in the list will be closed. Omit 'widgets' to only change \
-                      theme or background. Omit any field to leave it unchanged.",
+        description: "Declaratively set the canvas layout. The desktop applies only the diff. \
+                      Fields: 'theme' ('dark'|'light'|'jarvis'), \
+                      'background' ('none'|'aurora'|'jarvis'|'nebula'|'orb'|'fire-orb'), \
+                      'widgets' (complete desired widget list — widgets absent from the list are closed). \
+                      Widget types: chat, knowledge, tasks, kanban, memory, sessions, settings, voice. \
+                      Each widget needs: type, x, y, w, h, window_state ('normal'|'minimized'|'maximized'). \
+                      Omit 'widgets' to change only theme or background without touching open windows. \
+                      Call canvas_get_state first to preserve widgets the user already has open.",
         schema_fn: || schema::<CanvasSetLayoutArgs>(),
     },
     ToolDef {
         name: "canvas_send_event",
-        description: "Send a real-time event to the canvas. Use event_type 'chat.inject' with \
-                      payload { message, session_id? } to inject a message into the chat widget. \
-                      Use 'data.changed' with payload { resource } to notify widgets of data changes.",
+        description: "Push a real-time event to the canvas without changing layout. \
+                      event_type 'chat.inject' + payload { message, session_id? } injects a message \
+                      into the chat widget (use to proactively surface information). \
+                      event_type 'data.changed' + payload { resource } tells widgets to refresh \
+                      (resource = 'knowledge' | 'tasks' | '*').",
         schema_fn: || schema::<CanvasSendEventArgs>(),
     },
 ];
@@ -245,12 +272,21 @@ pub fn tools_list_value() -> Value {
     json!({ "tools": tools })
 }
 
+const KNOWLEDGE_WRITE_TOOLS: &[&str] = &[
+    "knowledge_save", "knowledge_update", "knowledge_link",
+    "knowledge_delete", "knowledge_unlink",
+];
+
 pub async fn execute_tool_call(
     state: &AppState,
     name: &str,
     args: Value,
 ) -> Result<String, String> {
-    dispatch(name, args, state).await
+    let result = dispatch(name, args, state).await;
+    if result.is_ok() && KNOWLEDGE_WRITE_TOOLS.contains(&name) {
+        crate::routes::knowledge::broadcast_knowledge_changed(&state.canvas_channel);
+    }
+    result
 }
 
 // ---------------------------------------------------------------------------
@@ -425,7 +461,7 @@ async fn dispatch(
         "knowledge_delete" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
             match store.archive_node(&id).await.map_err(|e| e.to_string())? {
-                true => Ok(format!("Archived node '{id}'")),
+                true  => Ok(format!("Archived node '{id}'")),
                 false => Err(format!("node '{id}' not found")),
             }
         }
@@ -474,7 +510,7 @@ async fn dispatch(
         "knowledge_unlink" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
             match store.delete_link(&id).await.map_err(|e| e.to_string())? {
-                true => Ok(format!("Deleted link '{id}'")),
+                true  => Ok(format!("Deleted link '{id}'")),
                 false => Err(format!("link '{id}' not found")),
             }
         }

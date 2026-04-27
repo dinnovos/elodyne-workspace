@@ -176,6 +176,36 @@ pub async fn mcp_messages_handler(
 }
 
 // ---------------------------------------------------------------------------
+// Agent instructions (delivered on initialize)
+// ---------------------------------------------------------------------------
+
+const ELODYNE_INSTRUCTIONS: &str = "\
+You are connected to Elodyne — the user's personal AI workspace running on their desktop.\n\
+\n\
+## knowledge_* = the user's brain and long-term memory\n\
+\n\
+Whenever the user says any of the following, use the knowledge_* tools without being asked explicitly:\n\
+\n\
+  \"add X to my memory / elodyne\"          → knowledge_search → knowledge_save (or update if exists)\n\
+  \"remember that...\" / \"store this...\"    → knowledge_search → knowledge_save (or update if exists)\n\
+  \"update my memory / elodyne with...\"    → knowledge_search → knowledge_read → knowledge_update\n\
+  \"what do I know about X?\"               → knowledge_search (+ knowledge_read for full content)\n\
+  \"delete / remove from my memory...\"     → knowledge_search → knowledge_delete\n\
+  \"link A to B in my memory\"              → knowledge_link\n\
+  \"remove the link between A and B\"       → knowledge_edges → knowledge_unlink\n\
+  \"show me everything tagged X\"           → knowledge_list (tag filter)\n\
+\n\
+The detailed workflow for each tool (when to search first, how to merge, etc.) is in each tool's own description.\n\
+\n\
+## canvas_* = the user's desktop workspace\n\
+\n\
+Always call canvas_get_state before canvas_set_layout to avoid closing widgets the user has open.\n\
+Use canvas_send_event 'chat.inject' to proactively surface information without changing the layout.\n\
+\n\
+The detailed parameters, widget types, themes, and backgrounds are in each tool's own description.\n\
+";
+
+// ---------------------------------------------------------------------------
 // JSON-RPC method dispatch
 // ---------------------------------------------------------------------------
 
@@ -187,7 +217,8 @@ async fn handle_method(state: &AppState, method: &str, id: Value, params: Value)
             "serverInfo": {
                 "name": "elodyne",
                 "version": env!("CARGO_PKG_VERSION")
-            }
+            },
+            "instructions": ELODYNE_INSTRUCTIONS
         })),
 
         "tools/list" => McpResponse::ok(id, tools_list_value()),
