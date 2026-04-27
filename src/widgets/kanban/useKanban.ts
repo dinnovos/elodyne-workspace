@@ -1,106 +1,224 @@
-import { useCallback, useState, type KeyboardEvent } from "react";
-import type { KanbanBoard, KanbanCard, CardStatus } from "./types";
+import { useCallback, useEffect, useReducer } from "react";
+import { apiDelete, apiGet, apiPatch, apiPost, apiPostVoid } from "../../lib/api/client";
+import type {
+  KanbanProject, KanbanTask, TaskPriority, TaskStatus,
+} from "./types";
 
-export const NEXT_STATUS: Record<CardStatus, CardStatus | null> = {
-  todo: "doing", doing: "done", done: null,
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+interface KanbanState {
+  projects:          KanbanProject[];
+  tasks:             KanbanTask[];
+  selectedProjectId: string | null; // null = all, "unassigned" = no project
+  loading:           boolean;
+  error:             string | null;
+}
+
+type KanbanAction =
+  | { type: "SET_PROJECTS";   projects: KanbanProject[] }
+  | { type: "ADD_PROJECT";    project:  KanbanProject }
+  | { type: "UPDATE_PROJECT"; id: string; patch: Partial<KanbanProject> }
+  | { type: "REMOVE_PROJECT"; id: string }
+  | { type: "SET_TASKS";      tasks:    KanbanTask[] }
+  | { type: "ADD_TASK";       task:     KanbanTask }
+  | { type: "UPDATE_TASK";    id: string; patch: Partial<KanbanTask> }
+  | { type: "REMOVE_TASK";    id: string }
+  | { type: "SELECT_PROJECT"; id: string | null }
+  | { type: "SET_LOADING";    loading: boolean }
+  | { type: "SET_ERROR";      error:   string | null };
+
+function reducer(state: KanbanState, action: KanbanAction): KanbanState {
+  switch (action.type) {
+    case "SET_PROJECTS":  return { ...state, projects: action.projects };
+    case "ADD_PROJECT":   return { ...state, projects: [...state.projects, action.project] };
+    case "UPDATE_PROJECT":
+      return { ...state, projects: state.projects.map(p => p.id === action.id ? { ...p, ...action.patch } : p) };
+    case "REMOVE_PROJECT":
+      return {
+        ...state,
+        projects:          state.projects.filter(p => p.id !== action.id),
+        selectedProjectId: state.selectedProjectId === action.id ? null : state.selectedProjectId,
+      };
+    case "SET_TASKS":   return { ...state, tasks: action.tasks };
+    case "ADD_TASK":    return { ...state, tasks: [...state.tasks, action.task] };
+    case "UPDATE_TASK":
+      return { ...state, tasks: state.tasks.map(t => t.id === action.id ? { ...t, ...action.patch } : t) };
+    case "REMOVE_TASK": return { ...state, tasks: state.tasks.filter(t => t.id !== action.id) };
+    case "SELECT_PROJECT": return { ...state, selectedProjectId: action.id };
+    case "SET_LOADING": return { ...state, loading: action.loading };
+    case "SET_ERROR":   return { ...state, error: action.error };
+    default: return state;
+  }
+}
+
+const INITIAL: KanbanState = {
+  projects:          [],
+  tasks:             [],
+  selectedProjectId: null,
+  loading:           false,
+  error:             null,
 };
 
-export const PREV_STATUS: Record<CardStatus, CardStatus | null> = {
-  todo: null, doing: "todo", done: "doing",
-};
-
-// Kanban persists in localStorage — Tauri's webview retains it between sessions.
-const STORAGE_KEY = "elodyne:kanban";
-const BOARD_VERSION = "1.0";
-
-function cardId(): string {
-  return `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-function loadFromStorage(): KanbanBoard {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw) as KanbanBoard;
-  } catch { /* ignore */ }
-  return { version: BOARD_VERSION, cards: [] };
-}
-
-function saveToStorage(board: KanbanBoard): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(board));
-}
+// ---------------------------------------------------------------------------
+// Hook
+// ---------------------------------------------------------------------------
 
 export function useKanban() {
-  const [board, setBoard] = useState<KanbanBoard>(() => loadFromStorage());
-  const [addingColumn, setAddingColumn] = useState<CardStatus | null>(null);
-  const [newTitle, setNewTitle] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTitle, setEditTitle] = useState("");
+  const [state, dispatch] = useReducer(reducer, INITIAL);
 
-  const save = useCallback((next: KanbanBoard) => {
-    setBoard(next);
-    saveToStorage(next);
+  const fetchTasks = useCallback(async () => {
+    try {
+      const tasks = await apiGet<KanbanTask[]>("/api/v1/kanban/tasks");
+      dispatch({ type: "SET_TASKS", tasks });
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+    }
   }, []);
 
-  const addCard = useCallback((status: CardStatus, title: string) => {
+  useEffect(() => {
+    void (async () => {
+      dispatch({ type: "SET_LOADING", loading: true });
+      try {
+        const [projects, tasks] = await Promise.all([
+          apiGet<KanbanProject[]>("/api/v1/kanban/projects"),
+          apiGet<KanbanTask[]>("/api/v1/kanban/tasks"),
+        ]);
+        dispatch({ type: "SET_PROJECTS", projects });
+        dispatch({ type: "SET_TASKS",    tasks });
+      } catch (e) {
+        dispatch({ type: "SET_ERROR", error: String(e) });
+      } finally {
+        dispatch({ type: "SET_LOADING", loading: false });
+      }
+    })();
+  }, []);
+
+  // ── Projects ───────────────────────────────────────────────────────────────
+
+  const createProject = useCallback(async (name: string, color: string) => {
+    try {
+      const project = await apiPost<KanbanProject>("/api/v1/kanban/projects", { name, color });
+      dispatch({ type: "ADD_PROJECT", project });
+      return project;
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+    }
+  }, []);
+
+  const updateProject = useCallback(async (id: string, patch: { name?: string; color?: string }) => {
+    try {
+      await apiPatch(`/api/v1/kanban/projects/${id}`, patch);
+      dispatch({ type: "UPDATE_PROJECT", id, patch });
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+    }
+  }, []);
+
+  const deleteProject = useCallback(async (id: string) => {
+    try {
+      await apiDelete(`/api/v1/kanban/projects/${id}`);
+      dispatch({ type: "REMOVE_PROJECT", id });
+      void fetchTasks();
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+    }
+  }, [fetchTasks]);
+
+  const selectProject = useCallback((id: string | null) => {
+    dispatch({ type: "SELECT_PROJECT", id });
+  }, []);
+
+  // ── Tasks ──────────────────────────────────────────────────────────────────
+
+  const createTask = useCallback(async (
+    title:      string,
+    status:     TaskStatus,
+    projectId?: string,
+  ) => {
     if (!title.trim()) return;
-    const card: KanbanCard = {
-      id: cardId(),
-      title: title.trim(),
-      status,
-      createdAt: new Date().toISOString(),
-    };
-    save({ ...board, cards: [...board.cards, card] });
-    setAddingColumn(null);
-    setNewTitle("");
-  }, [board, save]);
+    try {
+      const task = await apiPost<KanbanTask>("/api/v1/kanban/tasks", {
+        title: title.trim(),
+        status,
+        project_id: projectId ?? state.selectedProjectId ?? undefined,
+      });
+      dispatch({ type: "ADD_TASK", task });
+      return task;
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+    }
+  }, [state.selectedProjectId]);
 
-  const moveCard = useCallback((id: string, status: CardStatus) => {
-    save({
-      ...board,
-      cards: board.cards.map(c => c.id === id ? { ...c, status } : c),
-    });
-  }, [board, save]);
-
-  const deleteCard = useCallback((id: string) => {
-    save({ ...board, cards: board.cards.filter(c => c.id !== id) });
-  }, [board, save]);
-
-  const startEdit = useCallback((id: string, title: string) => {
-    setEditingId(id);
-    setEditTitle(title);
+  const updateTask = useCallback(async (
+    id:    string,
+    patch: {
+      title?:       string;
+      description?: string | null;
+      priority?:    TaskPriority | null;
+      status?:      TaskStatus;
+      due_date?:    string | null;
+      project_id?:  string | null;
+    },
+  ) => {
+    try {
+      const updated = await apiPatch<KanbanTask>(`/api/v1/kanban/tasks/${id}`, patch);
+      dispatch({ type: "UPDATE_TASK", id, patch: updated });
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+    }
   }, []);
 
-  const confirmEdit = useCallback((id: string) => {
-    if (!editTitle.trim()) return;
-    save({
-      ...board,
-      cards: board.cards.map(c => c.id === id ? { ...c, title: editTitle.trim() } : c),
-    });
-    setEditingId(null);
-    setEditTitle("");
-  }, [board, save, editTitle]);
+  const moveTask = useCallback(async (id: string, status: TaskStatus) => {
+    dispatch({ type: "UPDATE_TASK", id, patch: { status } });
+    try {
+      const updated = await apiPost<KanbanTask>(`/api/v1/kanban/tasks/${id}/move`, { status });
+      dispatch({ type: "UPDATE_TASK", id, patch: updated });
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+      void fetchTasks();
+    }
+  }, [fetchTasks]);
 
-  const cancelEdit = useCallback(() => {
-    setEditingId(null);
-    setEditTitle("");
-  }, []);
+  const reorderTasks = useCallback(async (
+    items: { id: string; position: number; status: TaskStatus }[],
+  ) => {
+    items.forEach(({ id, position, status }) =>
+      dispatch({ type: "UPDATE_TASK", id, patch: { position, status } }),
+    );
+    try {
+      await apiPostVoid("/api/v1/kanban/tasks/reorder", { items });
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+      void fetchTasks();
+    }
+  }, [fetchTasks]);
 
-  function handleAddKeyDown(e: KeyboardEvent<HTMLInputElement>, col: CardStatus) {
-    if (e.key === "Enter")  addCard(col, newTitle);
-    if (e.key === "Escape") { setAddingColumn(null); setNewTitle(""); }
-  }
+  const deleteTask = useCallback(async (id: string) => {
+    dispatch({ type: "REMOVE_TASK", id });
+    try {
+      await apiDelete(`/api/v1/kanban/tasks/${id}`);
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+      void fetchTasks();
+    }
+  }, [fetchTasks]);
 
-  function handleEditKeyDown(e: KeyboardEvent<HTMLInputElement>, id: string) {
-    if (e.key === "Enter")  confirmEdit(id);
-    if (e.key === "Escape") cancelEdit();
-  }
+  // ── Derived ────────────────────────────────────────────────────────────────
+
+  const visibleTasks =
+    state.selectedProjectId === "unassigned"
+      ? state.tasks.filter(t => !t.project_id)
+      : state.selectedProjectId
+        ? state.tasks.filter(t => t.project_id === state.selectedProjectId)
+        : state.tasks;
 
   return {
-    board,
-    addingColumn, setAddingColumn,
-    newTitle, setNewTitle,
-    editingId, editTitle, setEditTitle,
-    addCard, moveCard, deleteCard, startEdit, confirmEdit, cancelEdit,
-    handleAddKeyDown, handleEditKeyDown,
+    ...state,
+    visibleTasks,
+    createProject, updateProject, deleteProject, selectProject,
+    createTask, updateTask, moveTask, reorderTasks, deleteTask,
+    reload: fetchTasks,
   };
 }

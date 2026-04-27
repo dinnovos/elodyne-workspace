@@ -21,14 +21,14 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::Method;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use tower_http::cors::{Any, CorsLayer};
 use tracing_subscriber::EnvFilter;
 
 mod routes;
 mod state;
 
-use routes::{canvas, knowledge, mcp, mcp_sse};
+use routes::{canvas, kanban, knowledge, mcp, mcp_sse};
 use state::AppState;
 
 #[tokio::main]
@@ -61,12 +61,14 @@ async fn main() -> anyhow::Result<()> {
     let surreal = elodyne_memory::open_surreal_connection(std::path::Path::new(&db_path)).await
         .map_err(|e| anyhow::anyhow!("failed to open SurrealDB at {db_path}: {e}"))?;
 
-    let store = Arc::new(elodyne_memory::KnowledgeStore::new(surreal.clone()));
-    let canvas_settings = Arc::new(elodyne_memory::CanvasSettingsStore::new(surreal));
+    let store           = Arc::new(elodyne_memory::KnowledgeStore::new(surreal.clone()));
+    let canvas_settings = Arc::new(elodyne_memory::CanvasSettingsStore::new(surreal.clone()));
+    let kanban          = Arc::new(elodyne_memory::KanbanStore::new(surreal));
 
     let state = AppState {
         store,
         canvas_settings,
+        kanban,
         user_id,
         mcp_sessions: mcp_sse::new_sessions(),
         canvas_channel: canvas::new_canvas_channel(),
@@ -94,6 +96,13 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/knowledge/graph/{id}/local",       get(knowledge::get_local_graph))
         .route("/api/v1/knowledge/stats",                 get(knowledge::get_stats))
         .route("/api/v1/knowledge/daily/{date}",           get(knowledge::get_or_create_daily))
+        // Kanban
+        .route("/api/v1/kanban/projects",          get(kanban::list_projects).post(kanban::create_project))
+        .route("/api/v1/kanban/projects/{id}",     patch(kanban::update_project).delete(kanban::delete_project))
+        .route("/api/v1/kanban/tasks",             get(kanban::list_tasks).post(kanban::create_task))
+        .route("/api/v1/kanban/tasks/{id}",        patch(kanban::update_task).delete(kanban::delete_task))
+        .route("/api/v1/kanban/tasks/{id}/move",   post(kanban::move_task))
+        .route("/api/v1/kanban/tasks/reorder",     post(kanban::reorder_tasks))
         // Canvas control (declarative)
         .route("/api/v1/canvas/ws",                       get(canvas::canvas_ws_handler))
         .route("/api/v1/canvas/state",                    get(canvas::get_state))

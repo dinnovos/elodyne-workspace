@@ -14,6 +14,7 @@ pub mod surreal_db;
 
 // Active modules
 pub mod canvas_settings;
+pub mod kanban_store;
 pub mod entity_store;
 pub mod knowledge_store;
 pub mod recovery;
@@ -33,6 +34,10 @@ pub mod test_utils;
 
 // ── Re-exports ──────────────────────────────────────────────────────────────
 pub use canvas_settings::{CanvasSettings, CanvasSettingsStore, NewCanvasSettings};
+pub use kanban_store::{
+    KanbanProject, KanbanStore, KanbanTask,
+    NewKanbanProject, NewKanbanTask, PatchKanbanProject, PatchKanbanTask,
+};
 pub use entity_store::{
     EntityKind, EntityStore, EntityTriple, RelationEdge, format_graph_for_recall,
 };

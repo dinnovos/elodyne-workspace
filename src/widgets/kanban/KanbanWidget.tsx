@@ -1,27 +1,458 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  DndContext, DragOverlay, PointerSensor, useSensor, useSensors,
+  useDroppable, closestCenter,
+  type DragEndEvent, type DragOverEvent, type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext, useSortable, verticalListSortingStrategy, arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useWidgetReport } from "../../canvas/hooks/useWidgetReport";
-import { useKanban, NEXT_STATUS, PREV_STATUS } from "./useKanban";
-import { COLUMNS, type CardStatus } from "./types";
+import { useKanban } from "./useKanban";
+import {
+  COLUMNS, PROJECT_COLORS, PRIORITY_META,
+  type KanbanTask, type KanbanProject, type TaskStatus, type TaskPriority,
+} from "./types";
 import "./KanbanWidget.css";
 
-const NARROW_BREAKPOINT = 460;
+const NARROW_BREAKPOINT = 520;
+
+// ---------------------------------------------------------------------------
+// Task detail modal
+// ---------------------------------------------------------------------------
+
+function TaskModal({
+  task, projects, onClose, onUpdate, onDelete,
+}: {
+  task:     KanbanTask;
+  projects: KanbanProject[];
+  onClose:  () => void;
+  onUpdate: (id: string, patch: Record<string, unknown>) => void;
+  onDelete: (id: string) => void;
+}) {
+  const [title,       setTitle]       = useState(task.title);
+  const [description, setDescription] = useState(task.description ?? "");
+  const [priority,    setPriority]    = useState<TaskPriority | "">(task.priority ?? "");
+  const [dueDate,     setDueDate]     = useState(task.due_date ?? "");
+  const [projectId,   setProjectId]   = useState<string>(task.project_id ?? "");
+  const [dirty,       setDirty]       = useState(false);
+
+  function mark() { setDirty(true); }
+
+  function handleSave() {
+    onUpdate(task.id, {
+      title:       title.trim() || task.title,
+      description: description.trim() || null,
+      priority:    priority || null,
+      due_date:    dueDate || null,
+      project_id:  projectId || null,
+    });
+    onClose();
+  }
+
+  function handleBackdrop(e: React.MouseEvent) {
+    if (e.target !== e.currentTarget) return;
+    if (dirty) handleSave();
+    else onClose();
+  }
+
+  return (
+    <div className="km-backdrop" onClick={handleBackdrop}>
+      <div className="km-modal" onClick={e => e.stopPropagation()}>
+        <div className="km-modal-header">
+          <input
+            className="km-modal-title"
+            value={title}
+            onChange={e => { setTitle(e.target.value); mark(); }}
+            placeholder="Título de la tarea"
+          />
+          <button className="km-modal-close" onClick={onClose}>✕</button>
+        </div>
+
+        <div className="km-modal-body">
+          <div className="km-modal-field">
+            <label className="km-modal-label">Descripción</label>
+            <textarea
+              className="km-modal-textarea"
+              value={description}
+              rows={5}
+              onChange={e => { setDescription(e.target.value); mark(); }}
+              placeholder="Agrega detalles, notas o contexto…"
+            />
+          </div>
+
+          <div className="km-modal-row">
+            <div className="km-modal-field">
+              <label className="km-modal-label">Prioridad</label>
+              <div className="km-priority-group">
+                {(["low", "medium", "high"] as TaskPriority[]).map(p => {
+                  const meta   = PRIORITY_META[p];
+                  const active = priority === p;
+                  return (
+                    <button
+                      key={p}
+                      className={`km-priority-btn${active ? " km-priority-btn--active" : ""}`}
+                      style={active ? { color: meta.color, background: meta.bg, borderColor: meta.color } : {}}
+                      onClick={() => { setPriority(active ? "" : p); mark(); }}
+                    >
+                      {meta.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="km-modal-field">
+              <label className="km-modal-label">Fecha límite</label>
+              <input
+                type="date"
+                className="km-modal-date"
+                value={dueDate}
+                onChange={e => { setDueDate(e.target.value); mark(); }}
+              />
+            </div>
+          </div>
+
+          {projects.length > 0 && (
+            <div className="km-modal-field">
+              <label className="km-modal-label">Proyecto</label>
+              <select
+                className="km-modal-select"
+                value={projectId}
+                onChange={e => { setProjectId(e.target.value); mark(); }}
+              >
+                <option value="">Sin proyecto</option>
+                {projects.map(p => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        <div className="km-modal-footer">
+          <button
+            className="km-modal-delete"
+            onClick={() => { if (confirm("¿Eliminar esta tarea?")) { onDelete(task.id); onClose(); } }}
+          >
+            Eliminar
+          </button>
+          <div className="km-modal-footer-right">
+            <button className="km-modal-cancel" onClick={onClose}>Cancelar</button>
+            <button className="km-modal-save" onClick={handleSave} disabled={!dirty}>Guardar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Sortable card
+// ---------------------------------------------------------------------------
+
+function TaskCard({
+  task, projects, onOpenModal, isOverlay = false,
+}: {
+  task:        KanbanTask;
+  projects:    KanbanProject[];
+  onOpenModal: (task: KanbanTask) => void;
+  isOverlay?:  boolean;
+}) {
+  const {
+    attributes, listeners, setNodeRef,
+    transform, transition, isDragging,
+  } = useSortable({ id: task.id });
+
+  const style: React.CSSProperties = isOverlay ? {} : {
+    transform:  CSS.Transform.toString(transform),
+    transition: isDragging ? undefined : transition,
+  };
+
+  const pm      = task.priority ? PRIORITY_META[task.priority] : null;
+  const project = task.project_id ? projects.find(p => p.id === task.project_id) : null;
+  const overdue = task.due_date && task.status !== "done" && new Date(task.due_date) < new Date();
+
+  return (
+    <div
+      ref={isOverlay ? undefined : setNodeRef}
+      style={style}
+      className={[
+        "km-card",
+        `km-card--${task.status}`,
+        isDragging  ? "km-card--dragging"  : "",
+        isOverlay   ? "km-card--overlay"   : "",
+      ].join(" ").trim()}
+      {...(isOverlay ? {} : { ...listeners, ...attributes })}
+      onClick={() => { if (!isDragging) onOpenModal(task); }}
+    >
+      {pm && <div className="km-card-stripe" style={{ background: pm.color }} />}
+
+      <div className="km-card-body">
+        <span className="km-card-title">{task.title}</span>
+
+        {task.description && (
+          <p className="km-card-desc">{task.description}</p>
+        )}
+
+        <div className="km-card-meta">
+          {project && (
+            <span className="km-card-project" style={{ color: project.color }}>
+              <span className="km-card-project-dot" style={{ background: project.color }} />
+              {project.name}
+            </span>
+          )}
+          {task.due_date && (
+            <span className={`km-card-due${overdue ? " km-card-due--overdue" : ""}`}>
+              {formatDate(task.due_date)}
+            </span>
+          )}
+          {pm && (
+            <span className="km-card-priority" style={{ color: pm.color, background: pm.bg }}>
+              {pm.label}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Droppable column (also serves as sortable context)
+// ---------------------------------------------------------------------------
+
+function KanbanColumn({
+  col, tasks, totalTasks, projects, addingHere,
+  onAddToggle, onAddConfirm, onOpenModal,
+  newTitle, setNewTitle,
+}: {
+  col:          typeof COLUMNS[number];
+  tasks:        KanbanTask[];
+  totalTasks:   number;
+  projects:     KanbanProject[];
+  addingHere:   boolean;
+  onAddToggle:  () => void;
+  onAddConfirm: (title: string) => void;
+  onOpenModal:  (task: KanbanTask) => void;
+  newTitle:     string;
+  setNewTitle:  (v: string) => void;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: col.id });
+  const colPct   = totalTasks > 0 ? (tasks.length / totalTasks) * 100 : 0;
+  const taskIds  = tasks.map(t => t.id);
+
+  function handleAddKey(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onAddConfirm(newTitle); }
+    if (e.key === "Escape") onAddToggle();
+  }
+
+  return (
+    <div className={`km-col km-col--${col.id}${isOver ? " km-col--over" : ""}`}>
+      <div className="km-col-header">
+        <span className="km-col-icon">{col.icon}</span>
+        <span className="km-col-title">{col.label}</span>
+        <span className="km-col-count">{tasks.length}</span>
+      </div>
+
+      <div className="km-col-bar">
+        <div className="km-col-bar-fill" style={{ width: `${colPct}%` }} />
+      </div>
+
+      <div ref={setNodeRef} className="km-col-cards">
+        {/* Add button always at top */}
+        {addingHere ? (
+          <div className="km-add-form">
+            <textarea
+              className="km-add-input"
+              placeholder="Título de la tarea…"
+              value={newTitle}
+              rows={2}
+              autoFocus
+              onChange={e => setNewTitle(e.target.value)}
+              onKeyDown={handleAddKey}
+            />
+            <div className="km-add-actions">
+              <button className="km-add-confirm" onClick={() => onAddConfirm(newTitle)}>Agregar</button>
+              <button className="km-add-cancel" onClick={onAddToggle}>✕</button>
+            </div>
+          </div>
+        ) : (
+          <button className="km-add-btn" onClick={onAddToggle}>
+            <span>+</span>
+            <span>Tarea</span>
+          </button>
+        )}
+
+        <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
+          {tasks.map(task => (
+            <TaskCard key={task.id} task={task} projects={projects} onOpenModal={onOpenModal} />
+          ))}
+        </SortableContext>
+
+        {tasks.length === 0 && !addingHere && (
+          <div className="km-empty">
+            <span className="km-empty-icon">{col.emptyIcon}</span>
+            <span className="km-empty-text">{col.emptyText}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Project sidebar
+// ---------------------------------------------------------------------------
+
+function ProjectSidebar({
+  projects, tasks, selectedId, onSelect, onCreate, onRename, onDelete,
+}: {
+  projects:   KanbanProject[];
+  tasks:      KanbanTask[];
+  selectedId: string | null;
+  onSelect:   (id: string | null) => void;
+  onCreate:   (name: string, color: string) => void;
+  onRename:   (id: string, name: string) => void;
+  onDelete:   (id: string) => void;
+}) {
+  const [showForm,  setShowForm]  = useState(false);
+  const [newName,   setNewName]   = useState("");
+  const [newColor,  setNewColor]  = useState(PROJECT_COLORS[0]);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName,  setEditName]  = useState("");
+
+  function handleCreate() {
+    if (!newName.trim()) return;
+    onCreate(newName.trim(), newColor);
+    setNewName("");
+    setNewColor(PROJECT_COLORS[0]);
+    setShowForm(false);
+  }
+
+  function countFor(id: string | null) {
+    if (id === null)           return tasks.length;
+    if (id === "unassigned")   return tasks.filter(t => !t.project_id).length;
+    return tasks.filter(t => t.project_id === id).length;
+  }
+
+  return (
+    <div className="km-sidebar">
+      <div className="km-sidebar-header">
+        <span className="km-sidebar-title">Proyectos</span>
+        <button className="km-sidebar-add" title="Nuevo proyecto" onClick={() => setShowForm(v => !v)}>+</button>
+      </div>
+
+      <div className="km-sidebar-nav">
+        <button
+          className={`km-nav-item${selectedId === null ? " km-nav-item--active" : ""}`}
+          onClick={() => onSelect(null)}
+        >
+          <span className="km-nav-all-icon">≡</span>
+          <span className="km-nav-label">Todas las tareas</span>
+          <span className="km-nav-count">{countFor(null)}</span>
+        </button>
+
+        <button
+          className={`km-nav-item${selectedId === "unassigned" ? " km-nav-item--active" : ""}`}
+          onClick={() => onSelect("unassigned")}
+        >
+          <span className="km-nav-all-icon">·</span>
+          <span className="km-nav-label">Sin proyecto</span>
+          <span className="km-nav-count">{countFor("unassigned")}</span>
+        </button>
+
+        {projects.map(p => (
+          <div key={p.id} className={`km-nav-item km-nav-item--project${selectedId === p.id ? " km-nav-item--active" : ""}`}>
+            <button className="km-nav-project-btn" onClick={() => onSelect(p.id)}>
+              <span className="km-nav-dot" style={{ background: p.color }} />
+              {editingId === p.id ? (
+                <input
+                  className="km-nav-edit"
+                  value={editName}
+                  autoFocus
+                  onClick={e => e.stopPropagation()}
+                  onChange={e => setEditName(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === "Enter")  { onRename(p.id, editName); setEditingId(null); }
+                    if (e.key === "Escape") setEditingId(null);
+                  }}
+                  onBlur={() => { onRename(p.id, editName); setEditingId(null); }}
+                />
+              ) : (
+                <span
+                  className="km-nav-label"
+                  onDoubleClick={() => { setEditingId(p.id); setEditName(p.name); }}
+                >
+                  {p.name}
+                </span>
+              )}
+              <span className="km-nav-count">{countFor(p.id)}</span>
+            </button>
+            <button
+              className="km-nav-delete"
+              onClick={e => { e.stopPropagation(); onDelete(p.id); }}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {showForm && (
+        <div className="km-project-form">
+          <input
+            className="km-project-input"
+            placeholder="Nombre del proyecto…"
+            value={newName}
+            autoFocus
+            onChange={e => setNewName(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter") handleCreate(); if (e.key === "Escape") setShowForm(false); }}
+          />
+          <div className="km-color-picker">
+            {PROJECT_COLORS.map(c => (
+              <button
+                key={c}
+                className={`km-color-dot${c === newColor ? " km-color-dot--active" : ""}`}
+                style={{ background: c }}
+                onClick={() => setNewColor(c)}
+              />
+            ))}
+          </div>
+          <div className="km-project-form-actions">
+            <button className="km-project-confirm" onClick={handleCreate}>Crear</button>
+            <button className="km-project-cancel" onClick={() => setShowForm(false)}>Cancelar</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Main widget
+// ---------------------------------------------------------------------------
 
 export function KanbanWidget({ id }: WidgetProps) {
-  const {
-    board,
-    addingColumn, setAddingColumn,
-    newTitle, setNewTitle,
-    editingId, editTitle, setEditTitle,
-    addCard, moveCard, deleteCard, startEdit, confirmEdit,
-    handleAddKeyDown, handleEditKeyDown,
-  } = useKanban();
+  const kanban = useKanban();
 
-  const rootRef    = useRef<HTMLDivElement>(null);
-  const [isNarrow, setIsNarrow] = useState(false);
-  const [activeTab, setActiveTab] = useState<CardStatus>("todo");
+  const rootRef   = useRef<HTMLDivElement>(null);
+  const [isNarrow,  setIsNarrow]  = useState(false);
+  const [activeTab, setActiveTab] = useState<TaskStatus>("todo");
+  const [modalTask, setModalTask] = useState<KanbanTask | null>(null);
+  const [activeTask, setActiveTask] = useState<KanbanTask | null>(null);
+  const [addingCol, setAddingCol] = useState<TaskStatus | null>(null);
+  const [newTitle,  setNewTitle]  = useState("");
 
-  // Responsive: switch to single-column tab mode below breakpoint
+  // Local ordered tasks during drag — null means use server state
+  const [localTasks, setLocalTasks] = useState<KanbanTask[] | null>(null);
+  const displayTasks = localTasks ?? kanban.visibleTasks;
+
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
@@ -32,195 +463,244 @@ export function KanbanWidget({ id }: WidgetProps) {
     return () => ro.disconnect();
   }, []);
 
-  const totalCards = board.cards.length;
-  const doneCards  = board.cards.filter(c => c.status === "done").length;
+  // Sync localTasks when server state changes (but not during drag)
+  useEffect(() => {
+    if (!activeTask) setLocalTasks(null);
+  }, [kanban.visibleTasks, activeTask]);
+
+  const totalCards = displayTasks.length;
+  const doneCards  = displayTasks.filter(t => t.status === "done").length;
   const pctDone    = totalCards > 0 ? Math.round((doneCards / totalCards) * 100) : 0;
 
   useWidgetReport(id, {
-    todo_count:  board.cards.filter(c => c.status === "todo").length,
-    doing_count: board.cards.filter(c => c.status === "doing").length,
+    todo_count:  displayTasks.filter(t => t.status === "todo").length,
+    doing_count: displayTasks.filter(t => t.status === "doing").length,
     done_count:  doneCards,
-    total_cards: totalCards,
+    total_tasks: totalCards,
     pct_done:    pctDone,
   });
 
-  const visibleColumns = isNarrow
-    ? COLUMNS.filter(c => c.id === activeTab)
-    : COLUMNS;
+  function handleDragStart(event: DragStartEvent) {
+    const task = kanban.visibleTasks.find(t => t.id === event.active.id);
+    if (!task) return;
+    setActiveTask(task);
+    setLocalTasks([...kanban.visibleTasks]);
+  }
+
+  function handleDragOver(event: DragOverEvent) {
+    const { active, over } = event;
+    if (!over || !localTasks) return;
+
+    const activeId = active.id as string;
+    const overId   = over.id as string;
+    if (activeId === overId) return;
+
+    const activeTask = localTasks.find(t => t.id === activeId);
+    if (!activeTask) return;
+
+    // Is the target a column id or a task id?
+    const overColumn = COLUMNS.find(c => c.id === overId);
+    const overTask   = localTasks.find(t => t.id === overId);
+
+    if (overColumn) {
+      // Dropped over an empty column — move to that column, append at end
+      if (activeTask.status === overColumn.id) return;
+      setLocalTasks(prev => prev!.map(t =>
+        t.id === activeId ? { ...t, status: overColumn.id } : t,
+      ));
+    } else if (overTask) {
+      // Dropped over another task
+      const targetStatus = overTask.status;
+
+      if (activeTask.status === targetStatus) {
+        // Same column: reorder
+        const colTasks    = localTasks.filter(t => t.status === targetStatus);
+        const activeIdx   = colTasks.findIndex(t => t.id === activeId);
+        const overIdx     = colTasks.findIndex(t => t.id === overId);
+        const reordered   = arrayMove(colTasks, activeIdx, overIdx);
+        setLocalTasks(prev => {
+          const others = prev!.filter(t => t.status !== targetStatus);
+          return [...others, ...reordered];
+        });
+      } else {
+        // Different column: move active to target column, insert before overTask
+        const targetColTasks = localTasks.filter(t => t.status === targetStatus && t.id !== activeId);
+        const overIdx        = targetColTasks.findIndex(t => t.id === overId);
+        const movedTask      = { ...activeTask, status: targetStatus };
+        targetColTasks.splice(overIdx, 0, movedTask);
+        setLocalTasks(prev => {
+          const others = prev!.filter(t => t.status !== targetStatus && t.id !== activeId);
+          return [...others, ...targetColTasks];
+        });
+      }
+    }
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    setActiveTask(null);
+    const { active } = event;
+    if (!localTasks) return;
+
+    const activeId   = active.id as string;
+    const original   = kanban.visibleTasks.find(t => t.id === activeId);
+    const finalTask  = localTasks.find(t => t.id === activeId);
+    if (!original || !finalTask) { setLocalTasks(null); return; }
+
+    // Collect all affected columns and persist new order
+    const affectedStatuses = new Set<TaskStatus>([original.status, finalTask.status]);
+    const reorderItems: { id: string; position: number; status: TaskStatus }[] = [];
+
+    for (const status of affectedStatuses) {
+      localTasks
+        .filter(t => t.status === status)
+        .forEach((t, idx) => reorderItems.push({ id: t.id, position: idx, status }));
+    }
+
+    void kanban.reorderTasks(reorderItems);
+    setLocalTasks(null);
+  }
+
+  function handleAddConfirm(status: TaskStatus, title: string) {
+    if (!title.trim()) { setAddingCol(null); setNewTitle(""); return; }
+    void kanban.createTask(title, status);
+    setAddingCol(null);
+    setNewTitle("");
+  }
+
+  const visibleColumns = isNarrow ? COLUMNS.filter(c => c.id === activeTab) : COLUMNS;
+  const hasSidebar     = !isNarrow;
 
   return (
-    <div className={`kanban-root${isNarrow ? " kanban-root--narrow" : ""}`} ref={rootRef}>
+    <div className={`km-root${isNarrow ? " km-root--narrow" : ""}`} ref={rootRef}>
 
-      {/* ── Header ────────────────────────────────────────────────────────── */}
-      <div className="kanban-header">
-        <span className="kanban-header-title">Kanban</span>
+      {hasSidebar && (
+        <ProjectSidebar
+          projects={kanban.projects}
+          tasks={kanban.tasks}
+          selectedId={kanban.selectedProjectId}
+          onSelect={kanban.selectProject}
+          onCreate={(name, color) => void kanban.createProject(name, color)}
+          onRename={(pid, name)   => void kanban.updateProject(pid, { name })}
+          onDelete={(pid)         => void kanban.deleteProject(pid)}
+        />
+      )}
 
-        <div className="kanban-header-right">
-          {totalCards > 0 && (
-            <span className="kanban-global-stat">
-              <span className="kanban-global-done">{doneCards}</span>
-              <span className="kanban-global-sep">/</span>
-              {totalCards}
-            </span>
+      <div className="km-main">
+        <div className="km-header">
+          <span className="km-header-title">Tareas</span>
+          <div className="km-header-right">
+            {totalCards > 0 && (
+              <span className="km-global-stat">
+                <span className="km-global-done">{doneCards}</span>
+                <span className="km-global-sep">/</span>
+                {totalCards}
+              </span>
+            )}
+            <button
+              className="km-header-add"
+              title="Nueva tarea"
+              onClick={() => setAddingCol(isNarrow ? activeTab : "todo")}
+            >
+              ＋
+            </button>
+          </div>
+        </div>
+
+        {totalCards > 0 && (
+          <div className="km-progress-track">
+            <div className="km-progress-fill" style={{ width: `${pctDone}%` }} />
+          </div>
+        )}
+
+        {isNarrow && (
+          <div className="km-tabs">
+            {COLUMNS.map(col => {
+              const count = displayTasks.filter(t => t.status === col.id).length;
+              return (
+                <button
+                  key={col.id}
+                  className={`km-tab km-tab--${col.id}${activeTab === col.id ? " km-tab--active" : ""}`}
+                  onClick={() => setActiveTab(col.id)}
+                >
+                  <span>{col.icon}</span>
+                  <span>{col.label}</span>
+                  {count > 0 && <span className="km-tab-count">{count}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {kanban.loading && <div className="km-loading">Cargando…</div>}
+        {kanban.error   && <div className="km-error">{kanban.error}</div>}
+
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragStart={handleDragStart}
+          onDragOver={handleDragOver}
+          onDragEnd={handleDragEnd}
+        >
+          <div className="km-board">
+            {visibleColumns.map(col => {
+              const colTasks = displayTasks
+                .filter(t => t.status === col.id)
+                .sort((a, b) => a.position - b.position);
+              return (
+                <KanbanColumn
+                  key={col.id}
+                  col={col}
+                  tasks={colTasks}
+                  totalTasks={totalCards}
+                  projects={kanban.projects}
+                  addingHere={addingCol === col.id}
+                  onAddToggle={() => setAddingCol(v => v === col.id ? null : col.id)}
+                  onAddConfirm={title => handleAddConfirm(col.id, title)}
+                  onOpenModal={setModalTask}
+                  newTitle={newTitle}
+                  setNewTitle={setNewTitle}
+                />
+              );
+            })}
+          </div>
+
+          {createPortal(
+            <DragOverlay dropAnimation={{ duration: 180, easing: "ease" }}>
+              {activeTask && (
+                <TaskCard
+                  task={activeTask}
+                  projects={kanban.projects}
+                  onOpenModal={() => {}}
+                  isOverlay
+                />
+              )}
+            </DragOverlay>,
+            document.body,
           )}
-          <button
-            className="kanban-header-add"
-            title="Nueva tarea"
-            onClick={() => {
-              const target = isNarrow ? activeTab : "todo";
-              setAddingColumn(target);
-            }}
-          >
-            ＋
-          </button>
-        </div>
+        </DndContext>
       </div>
 
-      {/* Progress bar — full width under header */}
-      {totalCards > 0 && (
-        <div className="kanban-progress-track">
-          <div className="kanban-progress-fill" style={{ width: `${pctDone}%` }} />
-        </div>
+      {modalTask && (
+        <TaskModal
+          task={modalTask}
+          projects={kanban.projects}
+          onClose={() => setModalTask(null)}
+          onUpdate={(tid, patch) => {
+            void kanban.updateTask(tid, patch as Parameters<typeof kanban.updateTask>[1]);
+            setModalTask(null);
+          }}
+          onDelete={tid => { void kanban.deleteTask(tid); setModalTask(null); }}
+        />
       )}
-
-      {/* ── Column tabs (narrow mode) ──────────────────────────────────────── */}
-      {isNarrow && (
-        <div className="kanban-tabs">
-          {COLUMNS.map(col => {
-            const count = board.cards.filter(c => c.status === col.id).length;
-            return (
-              <button
-                key={col.id}
-                className={`kanban-tab kanban-tab--${col.id}${activeTab === col.id ? " kanban-tab--active" : ""}`}
-                onClick={() => setActiveTab(col.id)}
-              >
-                <span className="kanban-tab-icon">{col.icon}</span>
-                <span className="kanban-tab-label">{col.label}</span>
-                {count > 0 && <span className="kanban-tab-count">{count}</span>}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* ── Board ─────────────────────────────────────────────────────────── */}
-      <div className="kanban-board">
-        {visibleColumns.map(col => {
-          const cards   = board.cards.filter(c => c.status === col.id);
-          const colPct  = totalCards > 0 ? (cards.length / totalCards) * 100 : 0;
-
-          return (
-            <div key={col.id} className={`kanban-col kanban-col--${col.id}`}>
-
-              {/* Column header */}
-              <div className="kanban-col-header">
-                <span className="kanban-col-icon">{col.icon}</span>
-                <span className="kanban-col-title">{col.label}</span>
-                <span className="kanban-col-count">{cards.length}</span>
-              </div>
-
-              {/* Column distribution bar */}
-              <div className="kanban-col-bar">
-                <div className="kanban-col-bar-fill" style={{ width: `${colPct}%` }} />
-              </div>
-
-              {/* Cards */}
-              <div className="kanban-cards">
-                {cards.length === 0 && addingColumn !== col.id && (
-                  <div className="kanban-empty">
-                    <span className="kanban-empty-icon">{col.emptyIcon}</span>
-                    <span className="kanban-empty-text">{col.emptyText}</span>
-                  </div>
-                )}
-
-                {cards.map(card => (
-                  <div key={card.id} className={`kanban-card kanban-card--${card.status}`}>
-                    {editingId === card.id ? (
-                      <input
-                        className="kanban-edit-input"
-                        value={editTitle}
-                        onChange={e => setEditTitle(e.target.value)}
-                        onKeyDown={e => handleEditKeyDown(e, card.id)}
-                        onBlur={() => confirmEdit(card.id)}
-                        autoFocus
-                      />
-                    ) : (
-                      <>
-                        <span
-                          className="kanban-card-title"
-                          onDoubleClick={() => startEdit(card.id, card.title)}
-                          title="Doble clic para editar"
-                        >
-                          {card.title}
-                        </span>
-
-                        <div className="kanban-card-actions">
-                          {PREV_STATUS[card.status] && (
-                            <button
-                              className="kanban-move-btn"
-                              title="Mover atrás"
-                              onClick={() => moveCard(card.id, PREV_STATUS[card.status]!)}
-                            >
-                              ‹
-                            </button>
-                          )}
-                          {NEXT_STATUS[card.status] && (
-                            <button
-                              className="kanban-move-btn kanban-move-btn--fwd"
-                              title="Mover adelante"
-                              onClick={() => moveCard(card.id, NEXT_STATUS[card.status]!)}
-                            >
-                              ›
-                            </button>
-                          )}
-                          <button
-                            className="kanban-delete-btn"
-                            title="Eliminar"
-                            onClick={() => deleteCard(card.id)}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ))}
-
-                {/* Add form */}
-                {addingColumn === col.id ? (
-                  <div className="kanban-add-form">
-                    <textarea
-                      className="kanban-add-input"
-                      placeholder="Título de la tarea…"
-                      value={newTitle}
-                      rows={2}
-                      onChange={e => setNewTitle(e.target.value)}
-                      onKeyDown={e => handleAddKeyDown(e, col.id as CardStatus)}
-                      autoFocus
-                    />
-                    <div className="kanban-add-actions">
-                      <button className="kanban-add-confirm" onClick={() => addCard(col.id, newTitle)}>
-                        Agregar
-                      </button>
-                      <button className="kanban-add-cancel" onClick={() => { setAddingColumn(null); setNewTitle(""); }}>
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    className="kanban-add-btn"
-                    onClick={() => setAddingColumn(col.id)}
-                  >
-                    <span className="kanban-add-plus">+</span>
-                    <span>Tarea</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleDateString("es", { day: "numeric", month: "short" });
 }

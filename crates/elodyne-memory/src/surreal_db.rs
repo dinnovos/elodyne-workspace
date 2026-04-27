@@ -110,6 +110,37 @@ DEFINE INDEX cs_user_idx ON TABLE canvas_settings FIELDS user_id UNIQUE;
 ";
 
 // ---------------------------------------------------------------------------
+// Schema SQL — kanban
+// ---------------------------------------------------------------------------
+
+const KANBAN_SCHEMA: &str = "
+DEFINE TABLE kanban_projects SCHEMAFULL;
+DEFINE FIELD user_id     ON TABLE kanban_projects TYPE string;
+DEFINE FIELD name        ON TABLE kanban_projects TYPE string;
+DEFINE FIELD color       ON TABLE kanban_projects TYPE string DEFAULT '#6366f1';
+DEFINE FIELD description ON TABLE kanban_projects TYPE option<string>;
+DEFINE FIELD created_at  ON TABLE kanban_projects TYPE datetime;
+
+DEFINE INDEX kp_user_idx ON TABLE kanban_projects FIELDS user_id;
+
+DEFINE TABLE kanban_tasks SCHEMAFULL;
+DEFINE FIELD user_id     ON TABLE kanban_tasks TYPE string;
+DEFINE FIELD project_id  ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD title       ON TABLE kanban_tasks TYPE string;
+DEFINE FIELD description ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD priority    ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD status      ON TABLE kanban_tasks TYPE string DEFAULT 'todo';
+DEFINE FIELD due_date    ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD position    ON TABLE kanban_tasks TYPE int DEFAULT 0;
+DEFINE FIELD created_at  ON TABLE kanban_tasks TYPE datetime;
+DEFINE FIELD updated_at  ON TABLE kanban_tasks TYPE datetime;
+
+DEFINE INDEX kt_user_idx    ON TABLE kanban_tasks FIELDS user_id;
+DEFINE INDEX kt_status_idx  ON TABLE kanban_tasks FIELDS status;
+DEFINE INDEX kt_project_idx ON TABLE kanban_tasks FIELDS project_id;
+";
+
+// ---------------------------------------------------------------------------
 // Connection factory
 // ---------------------------------------------------------------------------
 
@@ -166,6 +197,14 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         .await
         .map_err(|e| {
             let msg = format!("canvas_settings schema init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
+    db.query(KANBAN_SCHEMA)
+        .await
+        .map_err(|e| {
+            let msg = format!("kanban schema init failed: {e}");
             tracing::error!("{msg}");
             MemoryError::Storage(msg)
         })?;

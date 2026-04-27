@@ -8,5 +8,5 @@ export const kanbanDefinition: WidgetDefinition = {
   defaultSize: [560, 460],
   minSize: [400, 300],
   component: KanbanWidget,
-  hidden: true,
+  hidden: false,
 };
