@@ -4,6 +4,7 @@ import type { WidgetRecord, DesktopLayout } from "./types";
 import { LAYOUT_VERSION } from "./types";
 import { saveLayout } from "./persistence";
 import { PAN_ENABLED } from "../engine/viewport";
+import { registry } from "../registry/registry";
 
 export interface DesktopStore {
   widgets: WidgetRecord[];
@@ -66,7 +67,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
 
   addWidget(type, pos = [80, 80], size, config = {}) {
     const id = uid();
-    const defaultSize: Vec2 = size ?? [420, 520];
+    const defaultSize: Vec2 = size ?? registry.get(type)?.defaultSize ?? [420, 520];
     const record: WidgetRecord = {
       id, type, pos,
       size: defaultSize,

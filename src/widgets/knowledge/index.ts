@@ -15,8 +15,8 @@ export const knowledgeDefinition: WidgetDefinition = {
     <line x1="3"  y1="14" x2="10" y2="14" stroke="currentColor" stroke-width="1.5"/>
     <line x1="10" y1="14" x2="17" y2="14" stroke="currentColor" stroke-width="1.5"/>
   </svg>`,
-  defaultSize: [580, 660],
-  minSize:     [400, 420],
+  defaultSize: [820, 500],
+  minSize:     [480, 420],
   component:   KnowledgeWidget,
   hidden: false,
 };

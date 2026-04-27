@@ -104,6 +104,27 @@
   color: var(--text-secondary);
 }
 
+.dock-item--open {
+  background: var(--bg-hover);
+  border-color: var(--border-default);
+}
+
+.dock-item--open .dock-item-icon {
+  color: var(--accent);
+}
+
+.dock-item--open .dock-item-label {
+  color: var(--text-primary);
+}
+
+.dock-item--open::after {
+  content: "↗";
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
 /* ── FAB button ───────────────────────────────────────────────────────────── */
 
 .dock-fab {

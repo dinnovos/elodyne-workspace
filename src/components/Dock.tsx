@@ -4,7 +4,7 @@ import "./Dock.css";
 
 export function Dock() {
   const [open, setOpen] = useState(false);
-  const { addWidgetByType, widgets } = useDock(() => setOpen(false));
+  const { addWidgetByType, openTypes, widgets } = useDock(() => setOpen(false));
 
   return (
     <div className="dock">
@@ -17,7 +17,7 @@ export function Dock() {
               {widgets.map(w => (
                 <button
                   key={w.type}
-                  className="dock-item"
+                  className={`dock-item${openTypes.has(w.type) ? " dock-item--open" : ""}`}
                   onClick={() => addWidgetByType(w.type)}
                 >
                   <span
