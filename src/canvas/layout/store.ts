@@ -174,7 +174,17 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   loadLayout(layout) {
     const maxZ = layout.widgets.reduce((m, w) => Math.max(m, w.zIndex), 10);
     const viewport = PAN_ENABLED ? layout.viewport : { x: 0, y: 0, zoom: 1 };
-    set({ widgets: layout.widgets, viewport, maxZ });
+    // Clamp positions so no widget starts hidden under the app titlebar or off-screen.
+    const vw = window.innerWidth;
+    const vh = window.innerHeight - 32; // ed-world starts at 32px
+    const sanitized = layout.widgets.map(w => ({
+      ...w,
+      pos: [
+        Math.min(Math.max(0, w.pos[0]), Math.max(0, vw  - (w.size[0] ?? 280) - 4)),
+        Math.min(Math.max(0, w.pos[1]), Math.max(0, vh  - (w.size[1] ?? 160) - 4)),
+      ] as Vec2,
+    }));
+    set({ widgets: sanitized, viewport, maxZ });
   },
 
   setWidgetState(id, state) {

@@ -81,8 +81,13 @@ export function initDrag(
     vy = e.clientY - prevMY;
     prevMX = e.clientX;
     prevMY = e.clientY;
-    x = Math.round(e.clientX - ox);
-    y = Math.round(e.clientY - oy);
+
+    const parent = (el.offsetParent as HTMLElement) ?? document.documentElement;
+    const maxX = Math.max(0, parent.offsetWidth  - el.offsetWidth  - 4);
+    const maxY = Math.max(0, parent.offsetHeight - el.offsetHeight - 4);
+
+    x = Math.min(maxX, Math.max(0, Math.round(e.clientX - ox)));
+    y = Math.min(maxY, Math.max(0, Math.round(e.clientY - oy)));
     el.style.left = `${x}px`;
     el.style.top  = `${y}px`;
     onMove?.();
@@ -103,17 +108,12 @@ export function initDrag(
       vx *= 0.84;
       vy *= 0.84;
 
-      if (Math.abs(vx) < 0.15 && Math.abs(vy) < 0.15) {
-        onEnd?.({ x, y });
-        return;
-      }
-
       x += vx;
       y += vy;
 
       const parent = (el.offsetParent as HTMLElement) ?? document.documentElement;
-      const maxX = parent.offsetWidth  - el.offsetWidth  - 4;
-      const maxY = parent.offsetHeight - el.offsetHeight - 4;
+      const maxX = Math.max(0, parent.offsetWidth  - el.offsetWidth  - 4);
+      const maxY = Math.max(0, parent.offsetHeight - el.offsetHeight - 4);
 
       if (x < 0)    { x = 0;    vx *= -0.35; }
       if (y < 0)    { y = 0;    vy *= -0.35; }
@@ -123,6 +123,12 @@ export function initDrag(
       el.style.left = `${Math.round(x)}px`;
       el.style.top  = `${Math.round(y)}px`;
       onMove?.();
+
+      if (Math.abs(vx) < 0.15 && Math.abs(vy) < 0.15) {
+        onEnd?.({ x, y });
+        return;
+      }
+
       rafId = requestAnimationFrame(tick);
     };
 
