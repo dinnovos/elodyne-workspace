@@ -1,0 +1,32 @@
+[package]
+name = "elodyne-memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Memory system: 4 layers, staging, consolidation, router, decay"
+
+[dependencies]
+rig-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+rusqlite = { workspace = true }
+tokio = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+surrealdb = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+sqlx = { workspace = true }
+pgvector = { workspace = true }
+
+[dev-dependencies]
+anyhow = { workspace = true }
+tempfile = "3"
+
+[lints]
+workspace = true

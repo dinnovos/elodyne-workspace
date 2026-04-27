@@ -1,0 +1,332 @@
+// Knowledge graph REST endpoints.
+//
+//   GET    /api/v1/knowledge/nodes               list nodes
+//   POST   /api/v1/knowledge/nodes               create node
+//   GET    /api/v1/knowledge/nodes/:id           get node by id
+//   PATCH  /api/v1/knowledge/nodes/:id           update node
+//   DELETE /api/v1/knowledge/nodes/:id           archive node
+//   GET    /api/v1/knowledge/nodes/:id/edges     outgoing links
+//   GET    /api/v1/knowledge/nodes/:id/backlinks incoming links
+//   POST   /api/v1/knowledge/links               create link
+//   DELETE /api/v1/knowledge/links/:id           delete link
+//   GET    /api/v1/knowledge/search              full-text search
+//   GET    /api/v1/knowledge/graph               full graph (nodes + edges)
+//   GET    /api/v1/knowledge/graph/:id/local     local ego-network
+//   GET    /api/v1/knowledge/stats               graph statistics
+//   GET    /api/v1/knowledge/daily/:date         get or create daily note
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Json};
+use serde::{Deserialize, Serialize};
+
+use elodyne_memory::{
+    KnowledgeNode, NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType,
+};
+
+use crate::state::AppState;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn internal_error(msg: impl ToString) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({ "error": msg.to_string() })),
+    )
+}
+
+fn not_found(msg: impl ToString) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({ "error": msg.to_string() })),
+    )
+}
+
+fn bad_request(msg: impl ToString) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({ "error": msg.to_string() })),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Request/Response types
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ListNodesQuery {
+    pub user_id: Option<String>,
+    pub node_type: Option<String>,
+    pub tag: Option<String>,
+    pub status: Option<String>,
+    pub title_contains: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    pub q: String,
+    pub user_id: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GraphQuery {
+    pub user_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LocalGraphQuery {
+    pub depth: Option<u8>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateNodeRequest {
+    pub title: String,
+    pub content: Option<String>,
+    pub node_type: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub aliases: Option<Vec<String>>,
+    pub user_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateNodeRequest {
+    pub title: Option<String>,
+    pub content: Option<String>,
+    pub node_type: Option<String>,
+    pub status: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub aliases: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateLinkRequest {
+    pub from_id: String,
+    pub to_id: String,
+    pub relation: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchHitResponse {
+    pub node: KnowledgeNode,
+    pub score: f32,
+    pub highlights: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
+
+/// GET /api/v1/knowledge/nodes
+pub async fn list_nodes(
+    State(state): State<AppState>,
+    Query(q): Query<ListNodesQuery>,
+) -> impl IntoResponse {
+    let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
+    let filter = NodeFilter {
+        user_id: Some(uid),
+        node_type: q.node_type,
+        tag: q.tag,
+        status: q.status,
+        title_contains: q.title_contains,
+        limit: q.limit,
+        offset: q.offset,
+    };
+    match state.store.list_nodes(filter).await {
+        Ok(nodes) => {
+            let count = nodes.len();
+            (StatusCode::OK, Json(serde_json::json!({ "nodes": nodes, "count": count }))).into_response()
+        }
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// POST /api/v1/knowledge/nodes
+pub async fn create_node(
+    State(state): State<AppState>,
+    Json(body): Json<CreateNodeRequest>,
+) -> impl IntoResponse {
+    let node_type = match NodeType::try_from(body.node_type.as_deref().unwrap_or("atomic")) {
+        Ok(t) => t,
+        Err(e) => return bad_request(e).into_response(),
+    };
+    let user_id = body.user_id.unwrap_or_else(|| state.user_id.clone());
+    let new_node = NewKnowledgeNode {
+        title: body.title,
+        content: body.content.unwrap_or_default(),
+        node_type,
+        tags: body.tags.unwrap_or_default(),
+        aliases: body.aliases.unwrap_or_default(),
+        properties: serde_json::Value::Object(Default::default()),
+        embedding: None,
+        user_id,
+    };
+    match state.store.create_node(new_node).await {
+        Ok(node) => (StatusCode::CREATED, Json(serde_json::to_value(node).unwrap())).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// GET /api/v1/knowledge/nodes/:id
+pub async fn get_node(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    match state.store.get_node(&id).await {
+        Ok(Some(node)) => (StatusCode::OK, Json(serde_json::to_value(node).unwrap())).into_response(),
+        Ok(None) => not_found(format!("node {id} not found")).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// PATCH /api/v1/knowledge/nodes/:id
+pub async fn update_node(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateNodeRequest>,
+) -> impl IntoResponse {
+    let patch = NodePatch {
+        title: body.title,
+        content: body.content,
+        node_type: body.node_type,
+        status: body.status,
+        tags: body.tags,
+        aliases: body.aliases,
+        properties: None,
+        embedding: None,
+    };
+    match state.store.update_node(&id, patch).await {
+        Ok(node) => (StatusCode::OK, Json(serde_json::to_value(node).unwrap())).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// DELETE /api/v1/knowledge/nodes/:id
+pub async fn archive_node(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    match state.store.archive_node(&id).await {
+        Ok(true) => (StatusCode::OK, Json(serde_json::json!({ "archived": true, "id": id }))).into_response(),
+        Ok(false) => not_found(format!("node {id} not found")).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// GET /api/v1/knowledge/nodes/:id/edges
+pub async fn get_edges(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    match state.store.get_edges(&id).await {
+        Ok(edges) => {
+            let count = edges.len();
+            (StatusCode::OK, Json(serde_json::json!({ "edges": edges, "count": count }))).into_response()
+        }
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// GET /api/v1/knowledge/nodes/:id/backlinks
+pub async fn get_backlinks(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    match state.store.get_backlinks(&id).await {
+        Ok(links) => {
+            let count = links.len();
+            (StatusCode::OK, Json(serde_json::json!({ "backlinks": links, "count": count }))).into_response()
+        }
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// POST /api/v1/knowledge/links
+pub async fn create_link(
+    State(state): State<AppState>,
+    Json(body): Json<CreateLinkRequest>,
+) -> impl IntoResponse {
+    let relation = match RelationType::try_from(body.relation.as_deref().unwrap_or("related")) {
+        Ok(r) => r,
+        Err(e) => return bad_request(e).into_response(),
+    };
+    match state.store.create_link(&body.from_id, &body.to_id, relation, None).await {
+        Ok(link) => (StatusCode::CREATED, Json(serde_json::to_value(link).unwrap())).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// DELETE /api/v1/knowledge/links/:id
+pub async fn delete_link(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    match state.store.delete_link(&id).await {
+        Ok(true) => (StatusCode::OK, Json(serde_json::json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(false) => not_found(format!("link {id} not found")).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// GET /api/v1/knowledge/search?q=...
+pub async fn search_nodes(
+    State(state): State<AppState>,
+    Query(q): Query<SearchQuery>,
+) -> impl IntoResponse {
+    if q.q.trim().is_empty() {
+        return bad_request("query 'q' cannot be empty").into_response();
+    }
+    let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
+    let limit = q.limit.unwrap_or(10).clamp(1, 50);
+    match state.store.search_text(&q.q, &uid, limit).await {
+        Ok(hits) => {
+            let results: Vec<SearchHitResponse> = hits
+                .into_iter()
+                .map(|h| SearchHitResponse { node: h.node, score: h.score, highlights: h.highlights })
+                .collect();
+            let count = results.len();
+            let query = q.q.clone();
+            (StatusCode::OK, Json(serde_json::json!({ "results": results, "count": count, "query": query }))).into_response()
+        }
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// GET /api/v1/knowledge/graph
+pub async fn get_full_graph(
+    State(state): State<AppState>,
+    Query(q): Query<GraphQuery>,
+) -> impl IntoResponse {
+    let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
+    match state.store.get_full_graph(&uid).await {
+        Ok(graph) => (StatusCode::OK, Json(serde_json::to_value(graph).unwrap())).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// GET /api/v1/knowledge/graph/:id/local
+pub async fn get_local_graph(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<LocalGraphQuery>,
+) -> impl IntoResponse {
+    let depth = q.depth.unwrap_or(2);
+    match state.store.get_local_graph(&id, depth).await {
+        Ok(graph) => (StatusCode::OK, Json(serde_json::to_value(graph).unwrap())).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// GET /api/v1/knowledge/stats
+pub async fn get_stats(
+    State(state): State<AppState>,
+    Query(q): Query<GraphQuery>,
+) -> impl IntoResponse {
+    let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
+    match state.store.get_stats(&uid).await {
+        Ok(stats) => (StatusCode::OK, Json(serde_json::to_value(stats).unwrap())).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}
+
+/// GET /api/v1/knowledge/daily/:date
+pub async fn get_or_create_daily(
+    State(state): State<AppState>,
+    Path(date): Path<String>,
+    Query(q): Query<GraphQuery>,
+) -> impl IntoResponse {
+    let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
+    match state.store.get_or_create_daily_note(&uid, &date).await {
+        Ok(node) => (StatusCode::OK, Json(serde_json::to_value(node).unwrap())).into_response(),
+        Err(e) => internal_error(e).into_response(),
+    }
+}

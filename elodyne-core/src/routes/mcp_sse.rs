@@ -1,0 +1,224 @@
+// MCP SSE transport — allows agents to connect to a running elodyne-server
+// directly over HTTP without a separate stdio bridge process.
+//
+// Protocol (MCP spec, SSE transport):
+//   1. Agent sends GET /api/v1/mcp/sse
+//      → Server opens SSE stream, sends: event: endpoint
+//                                        data: /api/v1/mcp/messages?sessionId=<uuid>
+//   2. Agent sends POST /api/v1/mcp/messages?sessionId=<uuid>
+//      with JSON-RPC 2.0 body (initialize / tools/list / tools/call)
+//      → Server sends response via the SSE stream: event: message
+//                                                   data: <json-rpc-response>
+//
+// Claude Code configuration (one-time setup):
+//   claude mcp add elodyne --transport sse http://localhost:3737/api/v1/mcp/sse
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use futures::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::UnboundedReceiverStream;
+use uuid::Uuid;
+
+use crate::routes::mcp::{execute_tool_call, tools_list_value};
+use crate::state::AppState;
+
+// ---------------------------------------------------------------------------
+// Session map — live SSE connections keyed by session id
+// ---------------------------------------------------------------------------
+
+pub type McpSessions = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<String>>>>;
+
+pub fn new_sessions() -> McpSessions {
+    Arc::new(Mutex::new(HashMap::new()))
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC types (internal to this transport)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct McpRequest {
+    #[allow(dead_code)]
+    jsonrpc: String,
+    id: Option<Value>,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+#[derive(Debug, Serialize)]
+struct McpResponse {
+    jsonrpc: &'static str,
+    id: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<RpcError>,
+}
+
+#[derive(Debug, Serialize)]
+struct RpcError {
+    code: i32,
+    message: String,
+}
+
+impl McpResponse {
+    fn ok(id: Value, result: Value) -> Self {
+        Self { jsonrpc: "2.0", id, result: Some(result), error: None }
+    }
+    fn err(id: Value, code: i32, message: impl Into<String>) -> Self {
+        Self {
+            jsonrpc: "2.0",
+            id,
+            result: None,
+            error: Some(RpcError { code, message: message.into() }),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/v1/mcp/sse
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct SessionQuery {
+    #[serde(rename = "sessionId")]
+    pub session_id: String,
+}
+
+pub async fn mcp_sse_handler(
+    State(state): State<AppState>,
+) -> Sse<impl futures::Stream<Item = Result<Event, Infallible>>> {
+    let session_id = Uuid::new_v4().to_string();
+    let (tx, rx) = mpsc::unbounded_channel::<String>();
+
+    state.mcp_sessions.lock().await.insert(session_id.clone(), tx);
+    tracing::info!(session_id = %session_id, "MCP SSE session opened");
+
+    let endpoint_url = format!("/api/v1/mcp/messages?sessionId={session_id}");
+
+    let endpoint_event = futures::stream::once(async move {
+        Ok::<Event, Infallible>(Event::default().event("endpoint").data(endpoint_url))
+    });
+
+    let message_stream = UnboundedReceiverStream::new(rx).map(|msg| {
+        Ok::<Event, Infallible>(Event::default().event("message").data(msg))
+    });
+
+    Sse::new(endpoint_event.chain(message_stream))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/mcp/messages?sessionId=<uuid>
+// ---------------------------------------------------------------------------
+
+pub async fn mcp_messages_handler(
+    State(state): State<AppState>,
+    Query(query): Query<SessionQuery>,
+    Json(body): Json<Value>,
+) -> StatusCode {
+    let req: McpRequest = match serde_json::from_value(body) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(error = %e, "mcp_sse: invalid JSON-RPC message");
+            return StatusCode::BAD_REQUEST;
+        }
+    };
+
+    // Notifications (no id) — no response needed.
+    if req.id.is_none() {
+        return StatusCode::ACCEPTED;
+    }
+
+    let id = req.id.clone().unwrap_or(Value::Null);
+    let response = handle_method(&state, &req.method, id, req.params).await;
+
+    let json_str = match serde_json::to_string(&response) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(error = %e, "mcp_sse: failed to serialize response");
+            return StatusCode::INTERNAL_SERVER_ERROR;
+        }
+    };
+
+    // Send via SSE channel, then clean up dead sessions.
+    let send_result = {
+        let sessions = state.mcp_sessions.lock().await;
+        sessions
+            .get(&query.session_id)
+            .map(|tx| tx.send(json_str))
+    };
+
+    match send_result {
+        None => {
+            tracing::warn!(session_id = %query.session_id, "mcp_sse: unknown session");
+            StatusCode::NOT_FOUND
+        }
+        Some(Err(_)) => {
+            tracing::warn!(session_id = %query.session_id, "mcp_sse: session disconnected");
+            state.mcp_sessions.lock().await.remove(&query.session_id);
+            StatusCode::GONE
+        }
+        Some(Ok(())) => StatusCode::ACCEPTED,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// JSON-RPC method dispatch
+// ---------------------------------------------------------------------------
+
+async fn handle_method(state: &AppState, method: &str, id: Value, params: Value) -> McpResponse {
+    match method {
+        "initialize" => McpResponse::ok(id, json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": { "tools": {} },
+            "serverInfo": {
+                "name": "elodyne",
+                "version": env!("CARGO_PKG_VERSION")
+            }
+        })),
+
+        "tools/list" => McpResponse::ok(id, tools_list_value()),
+
+        "tools/call" => {
+            let name = match params.get("name").and_then(Value::as_str) {
+                Some(n) => n.to_string(),
+                None => {
+                    return McpResponse::err(id, -32602, "invalid params: missing 'name'");
+                }
+            };
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or(Value::Object(Default::default()));
+
+            match execute_tool_call(state, &name, args).await {
+                Ok(text) => McpResponse::ok(id, json!({
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": false
+                })),
+                Err(e) => McpResponse::ok(id, json!({
+                    "content": [{ "type": "text", "text": e }],
+                    "isError": true
+                })),
+            }
+        }
+
+        _ => {
+            tracing::debug!(method = %method, "mcp_sse: unhandled method");
+            McpResponse::err(id, -32601, format!("method not found: {method}"))
+        }
+    }
+}

@@ -1,0 +1,1191 @@
+// KnowledgeStore — SurrealDB-backed personal knowledge graph.
+//
+// Stores notes, projects, research, concepts and their relationships.
+// Designed to replicate the core capabilities of Obsidian as a backend:
+//   - Typed nodes (atomic, research, project, daily, moc, person, concept)
+//   - Bidirectional links between nodes with typed relations
+//   - Full-text search (BM25) on title + content
+//   - Semantic search (HNSW vector index) on embeddings
+//   - Hybrid search (FTS + vector + RRF fusion)
+//   - Backlink traversal
+//   - Local graph (ego-network up to N hops)
+//
+// user_id is required on every node from day 1 so that multi-user support
+// (family members, etc.) can be added later without schema changes.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
+use uuid::Uuid;
+
+use crate::surreal_db::{SurrealDb, rebuild_knowledge_vector_index};
+use crate::traits::MemoryError;
+
+// ---------------------------------------------------------------------------
+// Node types
+// ---------------------------------------------------------------------------
+
+/// Valid node_type values. Stored as strings in SurrealDB.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeType {
+    Atomic,
+    Research,
+    Project,
+    Daily,
+    Moc,
+    Person,
+    Concept,
+}
+
+impl NodeType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Atomic => "atomic",
+            Self::Research => "research",
+            Self::Project => "project",
+            Self::Daily => "daily",
+            Self::Moc => "moc",
+            Self::Person => "person",
+            Self::Concept => "concept",
+        }
+    }
+}
+
+impl std::fmt::Display for NodeType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl TryFrom<&str> for NodeType {
+    type Error = String;
+
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        match s {
+            "atomic" => Ok(Self::Atomic),
+            "research" => Ok(Self::Research),
+            "project" => Ok(Self::Project),
+            "daily" => Ok(Self::Daily),
+            "moc" => Ok(Self::Moc),
+            "person" => Ok(Self::Person),
+            "concept" => Ok(Self::Concept),
+            other => Err(format!(
+                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept"
+            )),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Relation types
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationType {
+    Wikilink,
+    Parent,
+    Child,
+    Related,
+    Cites,
+    TaggedWith,
+    Supports,
+    Contradicts,
+}
+
+impl RelationType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Wikilink => "wikilink",
+            Self::Parent => "parent",
+            Self::Child => "child",
+            Self::Related => "related",
+            Self::Cites => "cites",
+            Self::TaggedWith => "tagged_with",
+            Self::Supports => "supports",
+            Self::Contradicts => "contradicts",
+        }
+    }
+}
+
+impl std::fmt::Display for RelationType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl TryFrom<&str> for RelationType {
+    type Error = String;
+
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
+        match s {
+            "wikilink" => Ok(Self::Wikilink),
+            "parent" => Ok(Self::Parent),
+            "child" => Ok(Self::Child),
+            "related" => Ok(Self::Related),
+            "cites" => Ok(Self::Cites),
+            "tagged_with" => Ok(Self::TaggedWith),
+            "supports" => Ok(Self::Supports),
+            "contradicts" => Ok(Self::Contradicts),
+            other => Err(format!(
+                "invalid relation '{other}'; valid: wikilink, parent, child, related, cites, tagged_with, supports, contradicts"
+            )),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public data types
+// ---------------------------------------------------------------------------
+
+/// A knowledge graph node as returned by the API.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KnowledgeNode {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    pub node_type: String,
+    pub status: String,
+    pub tags: Vec<String>,
+    pub aliases: Vec<String>,
+    pub properties: Value,
+    pub user_id: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// A directed edge between two nodes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KnowledgeLink {
+    pub id: String,
+    pub from_id: String,
+    pub to_id: String,
+    pub relation_type: String,
+    pub created_at: String,
+    pub metadata: Value,
+    /// Title of the source node — populated by get_backlinks, None elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_title: Option<String>,
+    /// Title of the target node — populated by get_edges, None elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_title: Option<String>,
+}
+
+/// Payload for creating a new node.
+#[derive(Debug, Clone)]
+pub struct NewKnowledgeNode {
+    pub title: String,
+    pub content: String,
+    pub node_type: NodeType,
+    pub tags: Vec<String>,
+    pub aliases: Vec<String>,
+    pub properties: Value,
+    pub embedding: Option<Vec<f32>>,
+    pub user_id: String,
+}
+
+/// Fields that can be patched on an existing node.
+#[derive(Debug, Clone, Default)]
+pub struct NodePatch {
+    pub title: Option<String>,
+    pub content: Option<String>,
+    pub node_type: Option<String>,
+    pub status: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub aliases: Option<Vec<String>>,
+    pub properties: Option<Value>,
+    pub embedding: Option<Vec<f32>>,
+}
+
+/// Filter for listing nodes.
+#[derive(Debug, Clone, Default)]
+pub struct NodeFilter {
+    pub user_id: Option<String>,
+    pub node_type: Option<String>,
+    pub status: Option<String>,
+    pub tag: Option<String>,
+    pub title_contains: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+/// Graph data for canvas rendering.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GraphData {
+    pub nodes: Vec<KnowledgeNode>,
+    pub edges: Vec<KnowledgeLink>,
+}
+
+/// A search result entry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KnowledgeSearchHit {
+    pub node: KnowledgeNode,
+    pub score: f32,
+    pub highlights: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Internal SurrealDB record shapes
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct NodeRecord {
+    id: Thing,
+    title: String,
+    content: String,
+    node_type: String,
+    status: String,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    aliases: Vec<String>,
+    #[serde(default)]
+    properties: Value,
+    user_id: String,
+    created_at: SurrealDatetime,
+    updated_at: SurrealDatetime,
+}
+
+impl NodeRecord {
+    fn into_node(self) -> KnowledgeNode {
+        KnowledgeNode {
+            id: thing_to_string(self.id),
+            title: self.title,
+            content: self.content,
+            node_type: self.node_type,
+            status: self.status,
+            tags: self.tags,
+            aliases: self.aliases,
+            properties: self.properties,
+            user_id: self.user_id,
+            created_at: self.created_at.0.to_rfc3339(),
+            updated_at: self.updated_at.0.to_rfc3339(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct LinkRecord {
+    id: Thing,
+    #[serde(rename = "in")]
+    from: Thing,
+    #[serde(rename = "out")]
+    to: Thing,
+    relation_type: String,
+    created_at: SurrealDatetime,
+    #[serde(default)]
+    metadata: Value,
+    #[serde(default)]
+    to_title: Option<String>,
+    #[serde(default)]
+    from_title: Option<String>,
+}
+
+impl LinkRecord {
+    fn into_link(self) -> KnowledgeLink {
+        KnowledgeLink {
+            id: thing_to_string(self.id),
+            from_id: thing_to_string(self.from),
+            to_id: thing_to_string(self.to),
+            relation_type: self.relation_type,
+            created_at: self.created_at.0.to_rfc3339(),
+            metadata: self.metadata,
+            to_title: self.to_title,
+            from_title: self.from_title,
+        }
+    }
+}
+
+/// Convert a SurrealDB `Thing` to "table:raw_id" string without backtick quoting.
+///
+/// SurrealDB's `Id::to_string()` wraps string IDs that contain special chars
+/// (like UUID hyphens) in backticks: `table:\`uuid\``. We strip those so the
+/// IDs round-trip cleanly through the API and back into SurrealQL bindings.
+fn thing_to_string(thing: Thing) -> String {
+    let id_str = thing.id.to_string();
+    let id_clean = id_str.trim_matches('`');
+    format!("{}:{}", thing.tb, id_clean)
+}
+
+// ---------------------------------------------------------------------------
+// KnowledgeStore
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct KnowledgeStore {
+    db: SurrealDb,
+    /// Tracks if the vector index has been built and at what dimension.
+    vector_dim: std::sync::Arc<tokio::sync::Mutex<Option<usize>>>,
+}
+
+impl KnowledgeStore {
+    pub fn new(db: SurrealDb) -> Self {
+        Self {
+            db,
+            vector_dim: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+        }
+    }
+
+    // ── CRUD ────────────────────────────────────────────────────────────────
+
+    /// Create a new knowledge node. Returns the created node.
+    pub async fn create_node(&self, node: NewKnowledgeNode) -> Result<KnowledgeNode, MemoryError> {
+        let id = Uuid::new_v4().to_string();
+
+        if let Some(ref emb) = node.embedding {
+            self.ensure_vector_index(emb.len()).await?;
+        }
+
+        let node_type = node.node_type.as_str().to_owned();
+        // Option<Vec<f32>> cannot be bound directly — SurrealDB 2.x serializer rejects None enums.
+        let embedding: serde_json::Value = node
+            .embedding
+            .map(|v| serde_json::to_value(v).unwrap_or(serde_json::Value::Null))
+            .unwrap_or(serde_json::Value::Null);
+
+        let mut res = self
+            .db
+            .query(
+                "CREATE type::thing('knowledge_node', $id) CONTENT {
+                    title:      $title,
+                    content:    $content,
+                    node_type:  $node_type,
+                    status:     'active',
+                    tags:       $tags,
+                    aliases:    $aliases,
+                    properties: $properties,
+                    embedding:  $embedding,
+                    user_id:    $user_id,
+                    created_at: time::now(),
+                    updated_at: time::now()
+                }",
+            )
+            .bind(("id", id))
+            .bind(("title", node.title))
+            .bind(("content", node.content))
+            .bind(("node_type", node_type))
+            .bind(("tags", node.tags))
+            .bind(("aliases", node.aliases))
+            .bind(("properties", node.properties))
+            .bind(("embedding", embedding))
+            .bind(("user_id", node.user_id))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("create_node failed: {e}")))?;
+
+        let records: Vec<NodeRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("create_node deserialize: {e}")))?;
+
+        records
+            .into_iter()
+            .next()
+            .map(NodeRecord::into_node)
+            .ok_or_else(|| MemoryError::Storage("create_node returned no record".into()))
+    }
+
+    /// Get a node by its ID (format: `knowledge_node:<uuid>`).
+    pub async fn get_node(&self, id: &str) -> Result<Option<KnowledgeNode>, MemoryError> {
+        let clean = strip_table_prefix(id).to_owned();
+        let mut res = self
+            .db
+            .query("SELECT * FROM type::thing('knowledge_node', $id)")
+            .bind(("id", clean))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_node failed: {e}")))?;
+
+        let records: Vec<NodeRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_node deserialize: {e}")))?;
+
+        Ok(records.into_iter().next().map(NodeRecord::into_node))
+    }
+
+    /// Find a node by exact title (first match, active only).
+    pub async fn get_node_by_title(
+        &self,
+        title: &str,
+        user_id: &str,
+    ) -> Result<Option<KnowledgeNode>, MemoryError> {
+        let title = title.to_owned();
+        let user_id = user_id.to_owned();
+        let mut res = self
+            .db
+            .query(
+                "SELECT * FROM knowledge_node
+                 WHERE title = $title AND user_id = $uid AND status != 'archived'
+                 LIMIT 1",
+            )
+            .bind(("title", title))
+            .bind(("uid", user_id))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_node_by_title failed: {e}")))?;
+
+        let records: Vec<NodeRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_node_by_title deserialize: {e}")))?;
+
+        Ok(records.into_iter().next().map(NodeRecord::into_node))
+    }
+
+    /// Update fields on an existing node. Returns the updated node.
+    pub async fn update_node(
+        &self,
+        id: &str,
+        patch: NodePatch,
+    ) -> Result<KnowledgeNode, MemoryError> {
+        let clean = strip_table_prefix(id);
+
+        // Build a SET clause only for fields that are present in the patch.
+        // Use time::now() directly in SurrealQL — binding chrono strings to TYPE datetime fails.
+        let mut sets: Vec<String> = vec!["updated_at = time::now()".into()];
+        if patch.title.is_some() {
+            sets.push("title = $title".into());
+        }
+        if patch.content.is_some() {
+            sets.push("content = $content".into());
+        }
+        if patch.node_type.is_some() {
+            sets.push("node_type = $node_type".into());
+        }
+        if patch.status.is_some() {
+            sets.push("status = $status".into());
+        }
+        if patch.tags.is_some() {
+            sets.push("tags = $tags".into());
+        }
+        if patch.aliases.is_some() {
+            sets.push("aliases = $aliases".into());
+        }
+        if patch.properties.is_some() {
+            sets.push("properties = $properties".into());
+        }
+        if patch.embedding.is_some() {
+            sets.push("embedding = $embedding".into());
+        }
+
+        if let Some(ref emb) = patch.embedding {
+            self.ensure_vector_index(emb.len()).await?;
+        }
+
+        let sql = format!(
+            "UPDATE type::thing('knowledge_node', $id) SET {} RETURN AFTER",
+            sets.join(", ")
+        );
+
+        // Convert Option<T> fields to serde_json::Value — SurrealDB 2.x .bind()
+        // cannot serialize Option::None (enum). Only bind the values that are present;
+        // unused bindings are ignored by SurrealDB when the param is absent from the query.
+        let title_val: serde_json::Value = patch
+            .title
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null);
+        let content_val: serde_json::Value = patch
+            .content
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null);
+        let node_type_val: serde_json::Value = patch
+            .node_type
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null);
+        let status_val: serde_json::Value = patch
+            .status
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null);
+        let tags_val: serde_json::Value = patch
+            .tags
+            .map(|v| {
+                serde_json::Value::Array(v.into_iter().map(serde_json::Value::String).collect())
+            })
+            .unwrap_or(serde_json::Value::Null);
+        let aliases_val: serde_json::Value = patch
+            .aliases
+            .map(|v| {
+                serde_json::Value::Array(v.into_iter().map(serde_json::Value::String).collect())
+            })
+            .unwrap_or(serde_json::Value::Null);
+        let props_val: serde_json::Value = patch.properties.unwrap_or(serde_json::Value::Null);
+        let emb_val: serde_json::Value = patch
+            .embedding
+            .map(|v| serde_json::to_value(v).unwrap_or(serde_json::Value::Null))
+            .unwrap_or(serde_json::Value::Null);
+
+        let clean = clean.to_owned();
+        let mut res = self
+            .db
+            .query(sql)
+            .bind(("id", clean))
+            .bind(("title", title_val))
+            .bind(("content", content_val))
+            .bind(("node_type", node_type_val))
+            .bind(("status", status_val))
+            .bind(("tags", tags_val))
+            .bind(("aliases", aliases_val))
+            .bind(("properties", props_val))
+            .bind(("embedding", emb_val))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("update_node failed: {e}")))?;
+
+        let records: Vec<NodeRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("update_node deserialize: {e}")))?;
+
+        records
+            .into_iter()
+            .next()
+            .map(NodeRecord::into_node)
+            .ok_or_else(|| MemoryError::Storage(format!("node {id} not found for update")))
+    }
+
+    /// Soft-delete a node (set status = 'archived').
+    pub async fn archive_node(&self, id: &str) -> Result<bool, MemoryError> {
+        let clean = strip_table_prefix(id).to_owned();
+
+        let mut res = self
+            .db
+            .query(
+                "UPDATE type::thing('knowledge_node', $id)
+                 SET status = 'archived', updated_at = time::now()
+                 RETURN BEFORE",
+            )
+            .bind(("id", clean))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("archive_node failed: {e}")))?;
+
+        let records: Vec<NodeRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("archive_node deserialize: {e}")))?;
+
+        Ok(!records.is_empty())
+    }
+
+    // ── Links ────────────────────────────────────────────────────────────────
+
+    /// Create a directed link between two nodes.
+    pub async fn create_link(
+        &self,
+        from_id: &str,
+        to_id: &str,
+        relation: RelationType,
+        metadata: Option<Value>,
+    ) -> Result<KnowledgeLink, MemoryError> {
+        let from_clean = strip_table_prefix(from_id).to_owned();
+        let to_clean = strip_table_prefix(to_id).to_owned();
+        let meta = metadata.unwrap_or(Value::Object(Default::default()));
+        let rel = relation.as_str().to_owned();
+
+        let from_thing = surrealdb::sql::thing(&format!("knowledge_node:`{}`", from_clean))
+            .map_err(|e| MemoryError::Storage(format!("invalid from_id: {e}")))?;
+        let to_thing = surrealdb::sql::thing(&format!("knowledge_node:`{}`", to_clean))
+            .map_err(|e| MemoryError::Storage(format!("invalid to_id: {e}")))?;
+
+        let mut res = self
+            .db
+            .query(
+                "RELATE $from->links->$to CONTENT {
+                     relation_type: $rel,
+                     created_at:    time::now(),
+                     metadata:      $meta
+                 }",
+            )
+            .bind(("from", from_thing))
+            .bind(("to", to_thing))
+            .bind(("rel", rel))
+            .bind(("meta", meta))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("create_link failed: {e}")))?;
+
+        let records: Vec<LinkRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("create_link deserialize: {e}")))?;
+
+        records
+            .into_iter()
+            .next()
+            .map(LinkRecord::into_link)
+            .ok_or_else(|| MemoryError::Storage("create_link returned no record".into()))
+    }
+
+    /// Delete a link by its ID (format: `links:<uuid>`).
+    pub async fn delete_link(&self, id: &str) -> Result<bool, MemoryError> {
+        let clean = strip_table_prefix(id).to_owned();
+        let mut res = self
+            .db
+            .query("DELETE type::thing('links', $id) RETURN BEFORE")
+            .bind(("id", clean))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("delete_link failed: {e}")))?;
+
+        let records: Vec<LinkRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("delete_link deserialize: {e}")))?;
+
+        Ok(!records.is_empty())
+    }
+
+    /// Get outgoing links from a node.
+    pub async fn get_edges(&self, node_id: &str) -> Result<Vec<KnowledgeLink>, MemoryError> {
+        let clean = strip_table_prefix(node_id).to_owned();
+
+        let mut res = self
+            .db
+            .query(
+                "SELECT *, out.title AS to_title FROM links
+                 WHERE in = type::thing('knowledge_node', $id)",
+            )
+            .bind(("id", clean))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_edges failed: {e}")))?;
+
+        let records: Vec<LinkRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_edges deserialize: {e}")))?;
+
+        Ok(records.into_iter().map(LinkRecord::into_link).collect())
+    }
+
+    /// Get links that point TO the given node (backlinks).
+    pub async fn get_backlinks(&self, node_id: &str) -> Result<Vec<KnowledgeLink>, MemoryError> {
+        let clean = strip_table_prefix(node_id).to_owned();
+
+        let mut res = self
+            .db
+            .query("SELECT *, `in`.title AS from_title FROM links WHERE out = type::thing('knowledge_node', $id)")
+            .bind(("id", clean))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_backlinks failed: {e}")))?;
+
+        let records: Vec<LinkRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_backlinks deserialize: {e}")))?;
+
+        Ok(records.into_iter().map(LinkRecord::into_link).collect())
+    }
+
+    // ── Search ───────────────────────────────────────────────────────────────
+
+    /// Full-text search on title + content using BM25.
+    pub async fn search_text(
+        &self,
+        query: &str,
+        user_id: &str,
+        limit: usize,
+    ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
+        let query = query.to_owned();
+        let user_id = user_id.to_owned();
+        let mut res = self
+            .db
+            .query(
+                "SELECT *,
+                        search::score(1) + search::score(2) AS _score,
+                        search::highlight('<mark>', '</mark>', 2) AS _hl
+                 FROM knowledge_node
+                 WHERE (title @1@ $q OR content @2@ $q)
+                   AND user_id = $uid
+                   AND status != 'archived'
+                 ORDER BY _score DESC
+                 LIMIT $limit",
+            )
+            .bind(("q", query))
+            .bind(("uid", user_id))
+            .bind(("limit", limit))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("search_text failed: {e}")))?;
+
+        #[derive(Deserialize)]
+        struct Row {
+            id: Thing,
+            title: String,
+            content: String,
+            node_type: String,
+            status: String,
+            #[serde(default)]
+            tags: Vec<String>,
+            #[serde(default)]
+            aliases: Vec<String>,
+            #[serde(default)]
+            properties: Value,
+            user_id: String,
+            created_at: SurrealDatetime,
+            updated_at: SurrealDatetime,
+            #[serde(rename = "_score", default)]
+            score: f32,
+            #[serde(rename = "_hl")]
+            hl: Option<String>,
+        }
+
+        let rows: Vec<Row> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("search_text deserialize: {e}")))?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| KnowledgeSearchHit {
+                node: KnowledgeNode {
+                    id: thing_to_string(r.id),
+                    title: r.title,
+                    content: r.content,
+                    node_type: r.node_type,
+                    status: r.status,
+                    tags: r.tags,
+                    aliases: r.aliases,
+                    properties: r.properties,
+                    user_id: r.user_id,
+                    created_at: r.created_at.0.to_rfc3339(),
+                    updated_at: r.updated_at.0.to_rfc3339(),
+                },
+                score: r.score,
+                highlights: r.hl,
+            })
+            .collect())
+    }
+
+    /// Semantic (vector) search using the HNSW index via the KNN operator.
+    ///
+    /// The `<|k,ef|>` operator activates the HNSW index (O(log n)) instead of
+    /// the full-scan fallback triggered by ORDER BY vector::similarity::cosine().
+    /// ef=100 balances recall vs. speed; increase for higher recall at higher cost.
+    pub async fn search_semantic(
+        &self,
+        query_embedding: &[f32],
+        user_id: &str,
+        limit: usize,
+    ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
+        self.ensure_vector_index(query_embedding.len()).await?;
+
+        let k = limit;
+        let q = query_embedding.to_vec();
+        let user_id = user_id.to_owned();
+        let sql = format!(
+            "SELECT *,
+                    vector::similarity::cosine(embedding, $q) AS _score
+             FROM knowledge_node
+             WHERE embedding <|{k},100|> $q
+               AND user_id = $uid AND status != 'archived'
+             ORDER BY _score DESC
+             LIMIT {k}",
+        );
+        let mut res = self
+            .db
+            .query(sql)
+            .bind(("q", q))
+            .bind(("uid", user_id))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("search_semantic failed: {e}")))?;
+
+        #[derive(Deserialize)]
+        struct Row {
+            id: Thing,
+            title: String,
+            content: String,
+            node_type: String,
+            status: String,
+            #[serde(default)]
+            tags: Vec<String>,
+            #[serde(default)]
+            aliases: Vec<String>,
+            #[serde(default)]
+            properties: Value,
+            user_id: String,
+            created_at: SurrealDatetime,
+            updated_at: SurrealDatetime,
+            #[serde(rename = "_score", default)]
+            score: f32,
+        }
+
+        let rows: Vec<Row> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("search_semantic deserialize: {e}")))?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| KnowledgeSearchHit {
+                node: KnowledgeNode {
+                    id: thing_to_string(r.id),
+                    title: r.title,
+                    content: r.content,
+                    node_type: r.node_type,
+                    status: r.status,
+                    tags: r.tags,
+                    aliases: r.aliases,
+                    properties: r.properties,
+                    user_id: r.user_id,
+                    created_at: r.created_at.0.to_rfc3339(),
+                    updated_at: r.updated_at.0.to_rfc3339(),
+                },
+                score: r.score,
+                highlights: None,
+            })
+            .collect())
+    }
+
+    /// Hybrid search: runs FTS and semantic in parallel then fuses with RRF.
+    pub async fn search_hybrid(
+        &self,
+        query: &str,
+        query_embedding: &[f32],
+        user_id: &str,
+        limit: usize,
+    ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
+        let (fts_hits, sem_hits) = tokio::try_join!(
+            self.search_text(query, user_id, limit * 2),
+            self.search_semantic(query_embedding, user_id, limit * 2),
+        )?;
+
+        // Reciprocal Rank Fusion (k = 60 is the standard constant).
+        let mut scores: HashMap<String, f32> = HashMap::new();
+
+        for (rank, hit) in fts_hits.iter().enumerate() {
+            *scores.entry(hit.node.id.clone()).or_default() += 1.0 / (60.0 + rank as f32 + 1.0);
+        }
+        for (rank, hit) in sem_hits.iter().enumerate() {
+            *scores.entry(hit.node.id.clone()).or_default() += 1.0 / (60.0 + rank as f32 + 1.0);
+        }
+
+        // Merge all candidates into a deduplicated map.
+        let mut candidates: HashMap<String, KnowledgeSearchHit> = HashMap::new();
+        for hit in fts_hits.into_iter().chain(sem_hits) {
+            candidates.entry(hit.node.id.clone()).or_insert(hit);
+        }
+
+        let mut results: Vec<KnowledgeSearchHit> = scores
+            .into_iter()
+            .filter_map(|(id, rrf_score)| {
+                candidates.remove(&id).map(|mut h| {
+                    h.score = rrf_score;
+                    h
+                })
+            })
+            .collect();
+
+        results.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        results.truncate(limit);
+        Ok(results)
+    }
+
+    // ── List & Graph ─────────────────────────────────────────────────────────
+
+    /// List nodes with optional filters.
+    ///
+    /// Status semantics:
+    ///   None    → exclude archived (default view)
+    ///   "all"   → no status filter (returns every status including archived)
+    ///   other   → return only nodes with that exact status (e.g. "archived")
+    pub async fn list_nodes(&self, filter: NodeFilter) -> Result<Vec<KnowledgeNode>, MemoryError> {
+        let limit = filter.limit.unwrap_or(100).min(500);
+        let offset = filter.offset.unwrap_or(0);
+
+        // SurrealDB 2.x .bind() cannot serialize Option::None. Build WHERE clauses
+        // from concrete values only, escaping single-quotes to prevent SurrealQL injection.
+        let mut clauses: Vec<String> = Vec::new();
+
+        if let Some(ref uid) = filter.user_id {
+            clauses.push(format!("user_id = '{}'", uid.replace('\'', "''")));
+        }
+        if let Some(ref t) = filter.node_type {
+            clauses.push(format!("node_type = '{}'", t.replace('\'', "''")));
+        }
+        match filter.status.as_deref() {
+            None => clauses.push("status != 'archived'".to_string()),
+            Some("all") => {}
+            Some(s) => clauses.push(format!("status = '{}'", s.replace('\'', "''"))),
+        }
+        if let Some(ref tag) = filter.tag {
+            clauses.push(format!("tags CONTAINS '{}'", tag.replace('\'', "''")));
+        }
+        if let Some(ref q) = filter.title_contains {
+            let q_clean = q.replace('\'', "''");
+            clauses.push(format!(
+                "string::contains(string::lowercase(title), string::lowercase('{}'))",
+                q_clean
+            ));
+        }
+
+        let where_clause = if clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", clauses.join(" AND "))
+        };
+
+        let sql = format!(
+            "SELECT * FROM knowledge_node {} ORDER BY updated_at DESC LIMIT {} START {}",
+            where_clause, limit, offset
+        );
+
+        let mut res = self
+            .db
+            .query(sql)
+            .await
+            .map_err(|e| MemoryError::Storage(format!("list_nodes failed: {e}")))?;
+
+        let records: Vec<NodeRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("list_nodes deserialize: {e}")))?;
+
+        Ok(records.into_iter().map(NodeRecord::into_node).collect())
+    }
+
+    /// Return the full graph (all active nodes + all links) for canvas rendering.
+    pub async fn get_full_graph(&self, user_id: &str) -> Result<GraphData, MemoryError> {
+        let uid = user_id.to_owned();
+        let nodes = self.list_nodes(NodeFilter {
+            user_id: Some(uid.clone()),
+            status: Some("active".into()),
+            ..Default::default()
+        }).await?;
+        let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        let edges = self.get_links_between(&node_ids).await?;
+        Ok(GraphData { nodes, edges })
+    }
+
+    /// Return the local graph centered on a node up to `depth` hops.
+    /// Uses BFS via plain link queries to avoid SurrealDB graph-traversal depth syntax.
+    pub async fn get_local_graph(
+        &self,
+        node_id: &str,
+        depth: u8,
+    ) -> Result<GraphData, MemoryError> {
+        use std::collections::HashSet;
+
+        #[derive(serde::Deserialize)]
+        struct EdgeEnds {
+            #[serde(rename = "in")]
+            from: Thing,
+            #[serde(rename = "out")]
+            to: Thing,
+        }
+
+        let depth = depth.min(3) as usize;
+        let clean = strip_table_prefix(node_id).to_owned();
+        let center = format!("knowledge_node:{}", clean);
+
+        let mut all_ids: HashSet<String> = HashSet::new();
+        all_ids.insert(center.clone());
+        let mut frontier: Vec<String> = vec![center];
+
+        // BFS: expand by one hop per iteration
+        for _ in 0..depth {
+            if frontier.is_empty() {
+                break;
+            }
+            let id_list = frontier
+                .iter()
+                .map(|id| {
+                    let c = strip_table_prefix(id);
+                    format!("type::thing('knowledge_node', '{c}')")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            let sql = format!(
+                "SELECT in, out FROM links WHERE in IN [{ids}] OR out IN [{ids}] LIMIT 500",
+                ids = id_list
+            );
+
+            let mut res = self
+                .db
+                .query(sql)
+                .await
+                .map_err(|e| MemoryError::Storage(format!("get_local_graph hop failed: {e}")))?;
+
+            let rows: Vec<EdgeEnds> = res
+                .take(0)
+                .map_err(|e| MemoryError::Storage(format!("get_local_graph hop deserialize: {e}")))?;
+
+            let mut new_frontier: Vec<String> = Vec::new();
+            for row in rows {
+                for id in [thing_to_string(row.from), thing_to_string(row.to)] {
+                    if all_ids.insert(id.clone()) {
+                        new_frontier.push(id);
+                    }
+                }
+            }
+            frontier = new_frontier;
+        }
+
+        // Fetch all discovered nodes (excluding archived)
+        let id_list = all_ids
+            .iter()
+            .map(|id| {
+                let c = strip_table_prefix(id);
+                format!("type::thing('knowledge_node', '{c}')")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let sql = format!(
+            "SELECT * FROM knowledge_node WHERE id IN [{id_list}] AND status != 'archived' LIMIT 200"
+        );
+
+        let mut res = self
+            .db
+            .query(sql)
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_local_graph nodes failed: {e}")))?;
+
+        let records: Vec<NodeRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_local_graph deserialize: {e}")))?;
+
+        let nodes: Vec<KnowledgeNode> = records.into_iter().map(NodeRecord::into_node).collect();
+        let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+
+        let edges = self.get_links_between(&node_ids).await?;
+        Ok(GraphData { nodes, edges })
+    }
+
+    /// Graph stats for the desktop.
+    pub async fn get_stats(&self, user_id: &str) -> Result<GraphStats, MemoryError> {
+        #[derive(Deserialize)]
+        struct CountRow {
+            node_type: String,
+            count: usize,
+        }
+
+        let user_id = user_id.to_owned();
+        let mut res = self
+            .db
+            .query(
+                "SELECT node_type, count() AS count
+                 FROM knowledge_node
+                 WHERE user_id = $uid AND status != 'archived'
+                 GROUP BY node_type",
+            )
+            .bind(("uid", user_id))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_stats failed: {e}")))?;
+
+        let type_counts: Vec<CountRow> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_stats deserialize: {e}")))?;
+
+        let total_nodes: usize = type_counts.iter().map(|r| r.count).sum();
+        let by_type: HashMap<String, usize> = type_counts
+            .into_iter()
+            .map(|r| (r.node_type, r.count))
+            .collect();
+
+        let total_edges = self.count_links().await?;
+
+        Ok(GraphStats {
+            total_nodes,
+            total_edges,
+            by_type,
+        })
+    }
+
+    // ── Daily notes ──────────────────────────────────────────────────────────
+
+    /// Get or create the daily note for a given date (YYYY-MM-DD). Idempotent.
+    pub async fn get_or_create_daily_note(
+        &self,
+        user_id: &str,
+        date: &str,
+    ) -> Result<KnowledgeNode, MemoryError> {
+        let title = format!("Daily — {date}");
+
+        if let Some(existing) = self.get_node_by_title(&title, user_id).await? {
+            return Ok(existing);
+        }
+
+        self.create_node(NewKnowledgeNode {
+            title,
+            content: format!("# Daily Note — {date}\n\n"),
+            node_type: NodeType::Daily,
+            tags: vec!["daily".into()],
+            aliases: vec![date.into()],
+            properties: serde_json::json!({ "date": date }),
+            embedding: None,
+            user_id: user_id.into(),
+        })
+        .await
+    }
+
+    // ── Private helpers ──────────────────────────────────────────────────────
+
+    async fn get_links_between(&self, ids: &[&str]) -> Result<Vec<KnowledgeLink>, MemoryError> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let id_list = ids
+            .iter()
+            .map(|id| {
+                let clean = strip_table_prefix(id);
+                format!("type::thing('knowledge_node', '{clean}')")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let sql = format!("SELECT * FROM links WHERE in IN [{id_list}] AND out IN [{id_list}]");
+
+        let mut res = self
+            .db
+            .query(sql)
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_links_between failed: {e}")))?;
+
+        let records: Vec<LinkRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_links_between deserialize: {e}")))?;
+
+        Ok(records.into_iter().map(LinkRecord::into_link).collect())
+    }
+
+    async fn count_links(&self) -> Result<usize, MemoryError> {
+        #[derive(Deserialize)]
+        struct Row {
+            count: usize,
+        }
+        let mut res = self
+            .db
+            .query("SELECT count() AS count FROM links GROUP ALL")
+            .await
+            .map_err(|e| MemoryError::Storage(format!("count_links failed: {e}")))?;
+
+        let rows: Vec<Row> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("count_links deserialize: {e}")))?;
+
+        Ok(rows.first().map(|r| r.count).unwrap_or(0))
+    }
+
+    /// Lazily build/verify HNSW index when the first embedding is written.
+    async fn ensure_vector_index(&self, dim: usize) -> Result<(), MemoryError> {
+        let mut lock = self.vector_dim.lock().await;
+
+        match *lock {
+            Some(d) if d == dim => Ok(()),
+            _ => {
+                rebuild_knowledge_vector_index(&self.db, dim).await?;
+                *lock = Some(dim);
+                Ok(())
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GraphStats
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GraphStats {
+    pub total_nodes: usize,
+    pub total_edges: usize,
+    pub by_type: HashMap<String, usize>,
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn strip_table_prefix(id: &str) -> &str {
+    // "knowledge_node:abc" → "abc", "links:abc" → "abc", "abc" → "abc"
+    id.find(':').map(|i| &id[i + 1..]).unwrap_or(id)
+}

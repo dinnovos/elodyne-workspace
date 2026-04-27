@@ -1,0 +1,123 @@
+// elodyne-core — knowledge graph + MCP SSE sidecar.
+//
+// Runs on port 3335 (or ELODYNE_PORT env var).
+// Data stored at ~/.elodyne/core-db/ (or ELODYNE_DB_PATH env var).
+//
+// Endpoints:
+//   GET  /api/v1/knowledge/nodes           list nodes
+//   POST /api/v1/knowledge/nodes           create node
+//   ...  (full CRUD — see routes/knowledge.rs)
+//   GET  /api/v1/canvas/ws                 Canvas WebSocket (declarative layout)
+//   GET  /api/v1/canvas/state              Last canvas state from frontend
+//   PUT  /api/v1/canvas/layout             Push desired layout to frontend
+//   POST /api/v1/canvas/event              Push real-time event to frontend
+//   GET  /api/v1/mcp/sse                   MCP SSE transport
+//   POST /api/v1/mcp/messages              MCP message handler
+//   GET  /api/v1/health                    health check
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::http::Method;
+use axum::routing::{delete, get, post, put};
+use tower_http::cors::{Any, CorsLayer};
+use tracing_subscriber::EnvFilter;
+
+mod routes;
+mod state;
+
+use routes::{canvas, knowledge, mcp, mcp_sse};
+use state::AppState;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env()
+            .add_directive("elodyne_core=info".parse()?)
+            .add_directive("elodyne_memory=info".parse()?))
+        .init();
+
+    let port: u16 = std::env::var("ELODYNE_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3335);
+
+    let user_id = std::env::var("ELODYNE_USER_ID")
+        .unwrap_or_else(|_| "local-user".to_string());
+
+    let db_path = std::env::var("ELODYNE_DB_PATH").unwrap_or_else(|_| {
+        std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .map(|h| format!("{h}/.elodyne/core-db"))
+            .unwrap_or_else(|_| ".elodyne/core-db".to_string())
+    });
+
+    tracing::info!(port = port, db = %db_path, user_id = %user_id, "elodyne-core starting");
+
+    let surreal = elodyne_memory::open_surreal_connection(std::path::Path::new(&db_path)).await
+        .map_err(|e| anyhow::anyhow!("failed to open SurrealDB at {db_path}: {e}"))?;
+
+    let store = Arc::new(elodyne_memory::KnowledgeStore::new(surreal));
+
+    let state = AppState {
+        store,
+        user_id,
+        mcp_sessions: mcp_sse::new_sessions(),
+        canvas_channel: canvas::new_canvas_channel(),
+        canvas_state: canvas::new_canvas_state(),
+        pending_layout: canvas::new_pending_layout(),
+    };
+
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::PUT, Method::OPTIONS])
+        .allow_headers(Any);
+
+    let app = Router::new()
+        // Health
+        .route("/api/v1/health", get(health))
+        // Knowledge graph
+        .route("/api/v1/knowledge/nodes",                 get(knowledge::list_nodes).post(knowledge::create_node))
+        .route("/api/v1/knowledge/nodes/{id}",             get(knowledge::get_node).patch(knowledge::update_node).delete(knowledge::archive_node))
+        .route("/api/v1/knowledge/nodes/{id}/edges",       get(knowledge::get_edges))
+        .route("/api/v1/knowledge/nodes/{id}/backlinks",   get(knowledge::get_backlinks))
+        .route("/api/v1/knowledge/links",                 post(knowledge::create_link))
+        .route("/api/v1/knowledge/links/{id}",             delete(knowledge::delete_link))
+        .route("/api/v1/knowledge/search",                get(knowledge::search_nodes))
+        .route("/api/v1/knowledge/graph",                 get(knowledge::get_full_graph))
+        .route("/api/v1/knowledge/graph/{id}/local",       get(knowledge::get_local_graph))
+        .route("/api/v1/knowledge/stats",                 get(knowledge::get_stats))
+        .route("/api/v1/knowledge/daily/{date}",           get(knowledge::get_or_create_daily))
+        // Canvas control (declarative)
+        .route("/api/v1/canvas/ws",                       get(canvas::canvas_ws_handler))
+        .route("/api/v1/canvas/state",                    get(canvas::get_state))
+        .route("/api/v1/canvas/layout",                   put(canvas::set_layout).layer(DefaultBodyLimit::max(256 * 1024)))
+        .route("/api/v1/canvas/event",                    post(canvas::send_event))
+        // MCP SSE transport
+        .route("/api/v1/mcp/sse",                         get(mcp_sse::mcp_sse_handler))
+        .route("/api/v1/mcp/messages",                    post(mcp_sse::mcp_messages_handler).layer(DefaultBodyLimit::max(256 * 1024)))
+        // MCP REST (debug)
+        .route("/api/v1/mcp/tools",                       get(mcp::list_tools))
+        .route("/api/v1/mcp/call",                        post(mcp::call_tool).layer(DefaultBodyLimit::max(256 * 1024)))
+        .layer(cors)
+        .with_state(state);
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    tracing::info!(addr = %addr, "listening");
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+
+    Ok(())
+}
+
+async fn health() -> axum::response::Json<serde_json::Value> {
+    axum::response::Json(serde_json::json!({
+        "status": "ok",
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
