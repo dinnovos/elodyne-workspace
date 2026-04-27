@@ -1,0 +1,211 @@
+/* ── Overlay ────────────────────────────────────────────────────────────────── */
+
+.cp-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 36px;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: cp-overlay-in 160ms ease-out both;
+}
+
+@keyframes cp-overlay-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ── Panel ──────────────────────────────────────────────────────────────────── */
+
+.cp-panel {
+  width: 90%;
+  max-width: 480px;
+  background: var(--bg-surface, #0e0e1a);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  box-shadow:
+    0 20px 60px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: cp-panel-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes cp-panel-in {
+  from { opacity: 0; transform: scale(0.96) translateY(-8px); }
+  to   { opacity: 1; transform: scale(1)    translateY(0);    }
+}
+
+/* ── Input row ──────────────────────────────────────────────────────────────── */
+
+.cp-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.cp-search-icon {
+  font-size: 14px;
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.cp-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 13px;
+  font-family: inherit;
+  min-width: 0;
+}
+
+.cp-input::placeholder {
+  color: rgba(255, 255, 255, 0.28);
+}
+
+.cp-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.15);
+  border-top-color: rgba(255, 255, 255, 0.7);
+  border-radius: 50%;
+  animation: cp-spin 0.65s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes cp-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Error ──────────────────────────────────────────────────────────────────── */
+
+.cp-error {
+  padding: 6px 14px;
+  font-size: 11px;
+  color: #ef9a9a;
+  background: rgba(239, 154, 154, 0.08);
+  border-bottom: 1px solid rgba(239, 154, 154, 0.2);
+}
+
+/* ── Results list ───────────────────────────────────────────────────────────── */
+
+.cp-results {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cp-results::-webkit-scrollbar { width: 4px; }
+.cp-results::-webkit-scrollbar-track { background: transparent; }
+.cp-results::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+}
+
+/* ── Item ───────────────────────────────────────────────────────────────────── */
+
+.cp-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 14px;
+  cursor: pointer;
+  transition: background 80ms;
+  user-select: none;
+}
+
+.cp-item:hover,
+.cp-item--selected {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.cp-item-title {
+  flex: 1;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.85);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cp-item-tags {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cp-item-tag {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  padding: 1px 4px;
+  max-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Create option ──────────────────────────────────────────────────────────── */
+
+.cp-item--create {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  margin-top: 2px;
+}
+
+.cp-create-icon {
+  font-size: 14px;
+  color: rgba(130, 200, 255, 0.8);
+  flex-shrink: 0;
+  width: 18px;
+  text-align: center;
+}
+
+.cp-item--create .cp-item-title {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.cp-item--create .cp-item-title strong {
+  color: rgba(130, 200, 255, 0.9);
+  font-weight: 600;
+}
+
+/* ── Empty state ────────────────────────────────────────────────────────────── */
+
+.cp-empty {
+  padding: 18px 14px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.3);
+  text-align: center;
+  list-style: none;
+}
+
+/* ── Footer ─────────────────────────────────────────────────────────────────── */
+
+.cp-footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  justify-content: center;
+  padding: 7px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.22);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}

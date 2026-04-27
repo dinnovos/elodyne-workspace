@@ -1,0 +1,277 @@
+/* ── Memory root ───────────────────────────────────────────────────────────── */
+
+.memory-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  padding: 0;
+}
+
+/* ── Header ────────────────────────────────────────────────────────────────── */
+
+.memory-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.memory-title {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.memory-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.memory-count {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-family: var(--font-data);
+}
+
+.memory-refresh-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+.memory-refresh-btn:hover { color: var(--text-primary); background: var(--bg-hover); }
+.memory-refresh-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.memory-spinner {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent-bright);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+/* ── Error ─────────────────────────────────────────────────────────────────── */
+
+.memory-error {
+  margin: 8px 12px;
+  padding: 6px 10px;
+  font-size: var(--text-xs);
+  color: var(--danger);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-data);
+}
+
+/* ── Empty state ───────────────────────────────────────────────────────────── */
+
+.memory-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+  padding: 24px;
+}
+
+.memory-empty-icon {
+  font-size: 28px;
+  opacity: 0.3;
+  margin-bottom: 4px;
+}
+
+.memory-empty-sub {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+/* ── Scroll container ──────────────────────────────────────────────────────── */
+
+.memory-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.memory-scroll::-webkit-scrollbar { width: 4px; }
+.memory-scroll::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius-full);
+}
+
+/* ── Domain group ──────────────────────────────────────────────────────────── */
+
+.memory-domain {
+  margin-bottom: 2px;
+  animation: fade-in var(--dur-fast) var(--ease-out) both;
+}
+
+.memory-domain-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  cursor: default;
+  user-select: none;
+}
+
+.memory-domain-icon {
+  font-size: 11px;
+  color: var(--accent-bright);
+  flex-shrink: 0;
+}
+
+.memory-domain-name {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: capitalize;
+  letter-spacing: 0.04em;
+  flex: 1;
+}
+
+.memory-domain-count {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-family: var(--font-data);
+  background: var(--bg-overlay);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  padding: 0 6px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+}
+
+/* ── Facts list ────────────────────────────────────────────────────────────── */
+
+.memory-facts {
+  padding: 0 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.memory-fact {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+  animation: slide-up var(--dur-fast) var(--ease-out) both;
+}
+
+.memory-fact:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+}
+
+.memory-fact:hover .memory-fact-actions { opacity: 1; }
+
+.memory-fact-text {
+  flex: 1;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.memory-fact-actions {
+  display: flex;
+  gap: 3px;
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.memory-action-btn {
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+.memory-action-btn:hover { color: var(--text-primary); background: var(--bg-raised); }
+.memory-action-btn--danger:hover { color: var(--danger); }
+
+/* ── Inline edit ───────────────────────────────────────────────────────────── */
+
+.memory-fact-edit {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.memory-edit-textarea {
+  width: 100%;
+  resize: none;
+  background: var(--bg-input);
+  border: 1px solid var(--border-focus);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-size: var(--text-sm);
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+  line-height: 1.5;
+  outline: none;
+}
+
+.memory-edit-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.memory-btn {
+  padding: 3px 10px;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  transition: background var(--dur-fast), opacity var(--dur-fast);
+}
+
+.memory-btn--confirm {
+  background: var(--accent);
+  color: var(--color-white);
+  border-color: var(--accent);
+}
+.memory-btn--confirm:hover { background: var(--accent-bright); }
+
+.memory-btn--cancel {
+  background: transparent;
+  color: var(--text-muted);
+  border-color: var(--border-default);
+}
+.memory-btn--cancel:hover { color: var(--text-primary); background: var(--bg-hover); }

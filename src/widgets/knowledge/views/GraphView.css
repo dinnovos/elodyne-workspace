@@ -1,0 +1,514 @@
+.gv-root {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  background: var(--bg-void, #0a0a0f);
+}
+
+/* ── Loading overlay ───────────────────────────────────────────────────────── */
+
+.gv-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,0.4);
+  z-index: 10;
+  pointer-events: none;
+}
+
+.gv-spinner {
+  width: 24px;
+  height: 24px;
+  border: 2px solid rgba(255,255,255,0.12);
+  border-top-color: #00e5ff;
+  border-radius: 50%;
+  animation: gv-spin 0.7s linear infinite;
+}
+
+@keyframes gv-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Empty state ───────────────────────────────────────────────────────────── */
+
+.gv-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: rgba(255,255,255,0.3);
+  font-size: 12px;
+  text-align: center;
+  padding: 24px;
+  pointer-events: none;
+}
+
+.gv-empty-icon {
+  font-size: 32px;
+  opacity: 0.2;
+  margin-bottom: 4px;
+}
+
+.gv-empty-sub {
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+/* ── Filter pills ──────────────────────────────────────────────────────────── */
+
+.gv-filters {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 5px;
+  z-index: 5;
+}
+
+.gv-filter-reset {
+  font-size: 9.5px;
+  font-family: inherit;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid rgba(255,255,255,0.18);
+  background: rgba(255,255,255,0.08);
+  color: rgba(255,255,255,0.6);
+  cursor: pointer;
+  transition: background 120ms;
+  letter-spacing: 0.02em;
+}
+.gv-filter-reset:hover { background: rgba(255,255,255,0.14); }
+
+.gv-filter-pill {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-family: inherit;
+  padding: 2px 7px 2px 5px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--pill-color, #888) 35%, transparent);
+  background: color-mix(in srgb, var(--pill-color, #888) 12%, transparent);
+  color: var(--pill-color, rgba(255,255,255,0.6));
+  cursor: pointer;
+  text-transform: capitalize;
+  letter-spacing: 0.02em;
+  transition: background 120ms, opacity 120ms;
+}
+.gv-filter-pill:hover {
+  background: color-mix(in srgb, var(--pill-color, #888) 22%, transparent);
+}
+.gv-filter-pill--hidden {
+  opacity: 0.3;
+  background: transparent;
+}
+.gv-filter-pill--hidden:hover { opacity: 0.55; }
+
+.gv-filter-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--pill-color, #888);
+  flex-shrink: 0;
+}
+
+/* ── Hover "+" button ──────────────────────────────────────────────────────── */
+
+.gv-add-btn {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--btn-color, rgba(255,255,255,0.3));
+  background: rgba(8, 8, 18, 0.85);
+  color: var(--btn-color, rgba(255,255,255,0.7));
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 15;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--btn-color, #fff) 25%, transparent);
+  animation: gv-add-btn-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transition: transform 120ms, box-shadow 120ms, background 120ms;
+}
+
+.gv-add-btn:hover {
+  transform: scale(1.18);
+  background: color-mix(in srgb, var(--btn-color, #fff) 18%, rgba(8,8,18,0.95));
+  box-shadow: 0 0 16px color-mix(in srgb, var(--btn-color, #fff) 45%, transparent);
+}
+
+@keyframes gv-add-btn-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+/* ── Quick create form ─────────────────────────────────────────────────────── */
+
+.gv-quick-create {
+  position: absolute;
+  width: 240px;
+  background: rgba(10, 10, 20, 0.94);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 10px;
+  backdrop-filter: blur(20px);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.04) inset;
+  padding: 12px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  animation: gv-qc-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes gv-qc-in {
+  from { opacity: 0; transform: scale(0.92) translateY(-6px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.gv-qc-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+}
+
+.gv-qc-hint {
+  color: rgba(255,255,255,0.3);
+}
+
+.gv-qc-from {
+  color: rgba(255,255,255,0.65);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+
+.gv-qc-input {
+  width: 100%;
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  color: rgba(255,255,255,0.9);
+  outline: none;
+  transition: border-color 120ms;
+  box-sizing: border-box;
+}
+
+.gv-qc-input:focus {
+  border-color: rgba(255,255,255,0.28);
+}
+
+.gv-qc-input::placeholder {
+  color: rgba(255,255,255,0.25);
+}
+
+.gv-qc-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.gv-qc-btn {
+  padding: 4px 12px;
+  font-size: 11px;
+  font-family: inherit;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 120ms, opacity 120ms;
+}
+
+.gv-qc-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.gv-qc-btn--cancel {
+  background: rgba(255,255,255,0.06);
+  border-color: rgba(255,255,255,0.1);
+  color: rgba(255,255,255,0.5);
+}
+.gv-qc-btn--cancel:hover:not(:disabled) {
+  background: rgba(255,255,255,0.1);
+  color: rgba(255,255,255,0.8);
+}
+
+.gv-qc-btn--create {
+  background: rgba(255,255,255,0.12);
+  border-color: rgba(255,255,255,0.2);
+  color: rgba(255,255,255,0.9);
+  font-weight: 500;
+}
+.gv-qc-btn--create:hover:not(:disabled) {
+  background: rgba(255,255,255,0.2);
+}
+
+/* ── Node popup ────────────────────────────────────────────────────────────── */
+
+.gv-popup {
+  position: absolute;
+  width: 268px;
+  background: rgba(12, 12, 22, 0.92);
+  border: 1px solid rgba(255,255,255,0.08);
+  border-top: 2px solid var(--popup-color, rgba(255,255,255,0.2));
+  border-radius: 10px;
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow:
+    0 4px 24px rgba(0,0,0,0.55),
+    0 0 0 1px rgba(255,255,255,0.04) inset;
+  z-index: 20;
+  overflow: hidden;
+  /* entrance animation */
+  opacity: 0;
+  transform: scale(0.93) translateY(4px);
+  transition:
+    opacity 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: all;
+}
+
+.gv-popup--visible {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+/* Header */
+.gv-popup-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 10px;
+}
+
+.gv-popup-type-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--popup-color, #888);
+  flex-shrink: 0;
+  box-shadow: 0 0 6px var(--popup-color, transparent);
+}
+
+.gv-popup-title {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgba(255,255,255,0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: 0.01em;
+}
+
+.gv-popup-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.gv-popup-btn {
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 5px;
+  background: rgba(255,255,255,0.05);
+  color: rgba(255,255,255,0.5);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms, color 120ms, border-color 120ms;
+}
+
+.gv-popup-btn:hover {
+  background: rgba(255,255,255,0.12);
+  color: rgba(255,255,255,0.9);
+  border-color: rgba(255,255,255,0.22);
+}
+
+.gv-popup-btn--close:hover {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #f87171;
+}
+
+/* Divider */
+.gv-popup-divider {
+  height: 1px;
+  background: rgba(255,255,255,0.07);
+  margin: 0 12px;
+}
+
+/* Meta: type badge + tags */
+.gv-popup-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 9px 12px 6px;
+}
+
+.gv-popup-type-badge {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--popup-color, rgba(255,255,255,0.6));
+  background: color-mix(in srgb, var(--popup-color, #888) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--popup-color, #888) 30%, transparent);
+  border-radius: 4px;
+  padding: 1px 6px;
+  text-transform: capitalize;
+  letter-spacing: 0.03em;
+}
+
+.gv-popup-tag {
+  font-size: 10px;
+  color: rgba(255,255,255,0.38);
+  background: rgba(255,255,255,0.06);
+  border-radius: 4px;
+  padding: 1px 6px;
+  letter-spacing: 0.02em;
+}
+
+.gv-popup-tag--more {
+  color: rgba(255,255,255,0.25);
+  background: transparent;
+}
+
+/* Body */
+.gv-popup-body {
+  padding: 6px 12px 10px;
+  min-height: 52px;
+}
+
+.gv-popup-summary {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: rgba(255,255,255,0.52);
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gv-popup-empty {
+  font-size: 11px;
+  color: rgba(255,255,255,0.22);
+  margin: 0;
+  font-style: italic;
+}
+
+/* Skeleton loader */
+.gv-popup-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.gv-popup-skeleton-line {
+  height: 10px;
+  border-radius: 4px;
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0.05) 25%,
+    rgba(255,255,255,0.1) 50%,
+    rgba(255,255,255,0.05) 75%
+  );
+  background-size: 200% 100%;
+  animation: gv-shimmer 1.4s infinite;
+  display: block;
+}
+
+@keyframes gv-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Footer */
+.gv-popup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px 10px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  font-size: 10px;
+  color: rgba(255,255,255,0.25);
+}
+
+.gv-popup-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gv-popup-expand-link {
+  background: none;
+  border: none;
+  font-size: 10px;
+  color: var(--popup-color, rgba(255,255,255,0.4));
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.75;
+  transition: opacity 100ms;
+  letter-spacing: 0.02em;
+}
+.gv-popup-expand-link:hover { opacity: 1; }
+
+.gv-popup-delete-btn {
+  background: none;
+  border: none;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.35;
+  transition: opacity 120ms;
+  line-height: 1;
+}
+.gv-popup-delete-btn:hover { opacity: 0.8; }
+
+.gv-popup-delete-confirm,
+.gv-popup-delete-cancel {
+  font-size: 10px;
+  font-family: inherit;
+  padding: 2px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid;
+  transition: background 100ms, opacity 100ms;
+}
+.gv-popup-delete-confirm:disabled,
+.gv-popup-delete-cancel:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.gv-popup-delete-confirm {
+  background: rgba(239,68,68,0.15);
+  border-color: rgba(239,68,68,0.4);
+  color: #f87171;
+}
+.gv-popup-delete-confirm:hover:not(:disabled) {
+  background: rgba(239,68,68,0.28);
+}
+
+.gv-popup-delete-cancel {
+  background: rgba(255,255,255,0.05);
+  border-color: rgba(255,255,255,0.1);
+  color: rgba(255,255,255,0.45);
+}
+.gv-popup-delete-cancel:hover:not(:disabled) {
+  background: rgba(255,255,255,0.1);
+  color: rgba(255,255,255,0.7);
+}
+
+/* ── Temporal pulse animation reference (used in canvas via Math.sin) ─── */
+/* No CSS animation needed — handled in canvas drawNode */
