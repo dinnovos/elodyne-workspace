@@ -16,6 +16,7 @@ pub struct KanbanProject {
     pub name:        String,
     pub color:       String,
     pub description: Option<String>,
+    pub path:        Option<String>,
     pub created_at:  String,
 }
 
@@ -25,6 +26,7 @@ pub struct NewKanbanProject {
     pub name:        String,
     pub color:       Option<String>,
     pub description: Option<String>,
+    pub path:        Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +34,8 @@ pub struct PatchKanbanProject {
     pub name:        Option<String>,
     pub color:       Option<String>,
     pub description: Option<String>,
+    /// None = don't change; Some(None) = clear; Some(Some(p)) = set to p
+    pub path:        Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,6 +85,7 @@ struct ProjectRow {
     name:        String,
     color:       String,
     description: Option<String>,
+    path:        Option<String>,
     created_at:  SurrealDatetime,
 }
 
@@ -92,6 +97,7 @@ impl From<ProjectRow> for KanbanProject {
             name:        r.name,
             color:       r.color,
             description: r.description,
+            path:        r.path,
             created_at:  r.created_at.to_string(),
         }
     }
@@ -162,7 +168,7 @@ impl KanbanStore {
     }
 
     pub async fn create_project(&self, input: NewKanbanProject) -> Result<KanbanProject, MemoryError> {
-        let id = new_id();
+        let id    = new_id();
         let color = input.color.unwrap_or_else(|| "#6366f1".to_string());
 
         let mut res = self
@@ -174,6 +180,7 @@ impl KanbanStore {
                     name:        $name,
                     color:       $color,
                     description: $description,
+                    path:        $path,
                     created_at:  time::now()
                 } RETURN *",
             )
@@ -182,6 +189,7 @@ impl KanbanStore {
             .bind(("name",        input.name))
             .bind(("color",       color))
             .bind(("description", input.description))
+            .bind(("path",        input.path))
             .await
             .map_err(|e| MemoryError::Storage(format!("kanban_projects create failed: {e}")))?;
 
@@ -196,37 +204,35 @@ impl KanbanStore {
     }
 
     pub async fn update_project(&self, id: &str, patch: PatchKanbanProject) -> Result<(), MemoryError> {
+        let mut sets: Vec<String> = Vec::new();
         let rid = id.to_string();
-        if let Some(name) = patch.name {
-            self.db
-                .query("UPDATE type::thing('kanban_projects', $id) SET name = $name")
-                .bind(("id", rid.clone()))
-                .bind(("name", name))
-                .await
-                .map_err(|e| MemoryError::Storage(format!("kanban_projects update name failed: {e}")))?;
-        }
-        if let Some(color) = patch.color {
-            self.db
-                .query("UPDATE type::thing('kanban_projects', $id) SET color = $color")
-                .bind(("id", rid.clone()))
-                .bind(("color", color))
-                .await
-                .map_err(|e| MemoryError::Storage(format!("kanban_projects update color failed: {e}")))?;
-        }
-        if let Some(description) = patch.description {
-            self.db
-                .query("UPDATE type::thing('kanban_projects', $id) SET description = $description")
-                .bind(("id", rid))
-                .bind(("description", description))
-                .await
-                .map_err(|e| MemoryError::Storage(format!("kanban_projects update description failed: {e}")))?;
-        }
+
+        if patch.name.is_some()        { sets.push("name = $name".to_string()); }
+        if patch.color.is_some()       { sets.push("color = $color".to_string()); }
+        if patch.description.is_some() { sets.push("description = $description".to_string()); }
+        if patch.path.is_some()        { sets.push("path = $path".to_string()); }
+
+        if sets.is_empty() { return Ok(()); }
+
+        let sql = format!(
+            "UPDATE type::thing('kanban_projects', $id) SET {}",
+            sets.join(", ")
+        );
+
+        let mut q = self.db.query(sql).bind(("id", rid));
+        if let Some(v) = patch.name        { q = q.bind(("name",        v)); }
+        if let Some(v) = patch.color       { q = q.bind(("color",       v)); }
+        if let Some(v) = patch.description { q = q.bind(("description", v)); }
+        if let Some(v) = patch.path        { q = q.bind(("path",        v)); }
+
+        q.await
+            .map_err(|e| MemoryError::Storage(format!("kanban_projects update failed: {e}")))?;
+
         Ok(())
     }
 
     pub async fn delete_project(&self, id: &str) -> Result<(), MemoryError> {
         let rid = id.to_string();
-        // Clear project_id from tasks belonging to this project
         self.db
             .query("UPDATE kanban_tasks SET project_id = NONE WHERE project_id = $pid")
             .bind(("pid", rid.clone()))
@@ -260,12 +266,70 @@ impl KanbanStore {
         Ok(rows.into_iter().map(KanbanTask::from).collect())
     }
 
+    /// Filtered task listing used by MCP tools.
+    pub async fn list_tasks_filtered(
+        &self,
+        user_id:    &str,
+        project_id: Option<&str>,
+        status:     Option<&str>,
+        priority:   Option<&str>,
+        limit:      Option<usize>,
+    ) -> Result<Vec<KanbanTask>, MemoryError> {
+        let mut conditions = vec!["user_id = $uid".to_string()];
+
+        if project_id.is_some() { conditions.push("project_id = $project_id".to_string()); }
+        if status.is_some()     { conditions.push("status = $status".to_string()); }
+        if priority.is_some()   { conditions.push("priority = $priority".to_string()); }
+
+        let limit_clause = limit.map(|l| format!(" LIMIT {l}")).unwrap_or_default();
+        let sql = format!(
+            "SELECT * FROM kanban_tasks WHERE {} ORDER BY status, position ASC{}",
+            conditions.join(" AND "),
+            limit_clause
+        );
+
+        let mut q = self.db.query(sql).bind(("uid", user_id.to_string()));
+        if let Some(v) = project_id { q = q.bind(("project_id", v.to_string())); }
+        if let Some(v) = status     { q = q.bind(("status",     v.to_string())); }
+        if let Some(v) = priority   { q = q.bind(("priority",   v.to_string())); }
+
+        let mut res = q
+            .await
+            .map_err(|e| MemoryError::Storage(format!("kanban_tasks filtered list failed: {e}")))?;
+
+        let rows: Vec<TaskRow> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("kanban_tasks filtered deserialize failed: {e}")))?;
+
+        Ok(rows.into_iter().map(KanbanTask::from).collect())
+    }
+
+    pub async fn get_task(&self, id: &str, user_id: &str) -> Result<KanbanTask, MemoryError> {
+        let rid = id.to_string();
+        let uid = user_id.to_string();
+        let mut res = self
+            .db
+            .query("SELECT * FROM type::thing('kanban_tasks', $id) WHERE user_id = $uid")
+            .bind(("id",  rid))
+            .bind(("uid", uid))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("kanban_tasks get failed: {e}")))?;
+
+        let rows: Vec<TaskRow> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("kanban_tasks get deserialize failed: {e}")))?;
+
+        rows.into_iter()
+            .next()
+            .map(KanbanTask::from)
+            .ok_or_else(|| MemoryError::Storage(format!("task '{id}' not found")))
+    }
+
     pub async fn create_task(&self, input: NewKanbanTask) -> Result<KanbanTask, MemoryError> {
-        let id = new_id();
+        let id     = new_id();
         let status = input.status.unwrap_or_else(|| "todo".to_string());
 
-        // Auto-increment position within the target status column
-        let pos_uid = input.user_id.clone();
+        let pos_uid    = input.user_id.clone();
         let pos_status = status.clone();
         let mut pos_res = self
             .db
@@ -360,7 +424,8 @@ impl KanbanStore {
     pub async fn move_task(&self, id: &str, status: &str) -> Result<KanbanTask, MemoryError> {
         let rid = id.to_string();
         let st  = status.to_string();
-        let uid_res = self
+
+        let mut uid_res = self
             .db
             .query("SELECT user_id FROM type::thing('kanban_tasks', $id)")
             .bind(("id", rid.clone()))
@@ -369,7 +434,6 @@ impl KanbanStore {
 
         #[derive(Deserialize)]
         struct UidRow { user_id: String }
-        let mut uid_res = uid_res;
         let uid_rows: Vec<UidRow> = uid_res.take(0).unwrap_or_default();
         let user_id = uid_rows.into_iter().next()
             .ok_or_else(|| MemoryError::Storage("kanban_tasks move: task not found".into()))?
@@ -408,7 +472,6 @@ impl KanbanStore {
     }
 
     /// Set positions for a list of task IDs (used after drag-to-reorder).
-    /// Also updates `status` so cross-column drops are handled in one call.
     pub async fn reorder_tasks(&self, items: &[(String, i64, String)]) -> Result<(), MemoryError> {
         for (id, position, status) in items {
             self.db

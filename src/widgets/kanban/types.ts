@@ -7,6 +7,7 @@ export interface KanbanProject {
   name:        string;
   color:       string;
   description?: string;
+  path?:        string;
   created_at:  string;
 }
 

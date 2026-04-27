@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer } from "react";
-import { apiDelete, apiGet, apiPatch, apiPost, apiPostVoid } from "../../lib/api/client";
+import { apiDelete, apiGet, apiPatch, apiPatchVoid, apiPost, apiPostVoid } from "../../lib/api/client";
 import type {
   KanbanProject, KanbanTask, TaskPriority, TaskStatus,
 } from "./types";
@@ -77,6 +77,19 @@ export function useKanban() {
     }
   }, []);
 
+  const fetchAll = useCallback(async () => {
+    try {
+      const [projects, tasks] = await Promise.all([
+        apiGet<KanbanProject[]>("/api/v1/kanban/projects"),
+        apiGet<KanbanTask[]>("/api/v1/kanban/tasks"),
+      ]);
+      dispatch({ type: "SET_PROJECTS", projects });
+      dispatch({ type: "SET_TASKS",    tasks });
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
+    }
+  }, []);
+
   useEffect(() => {
     void (async () => {
       dispatch({ type: "SET_LOADING", loading: true });
@@ -95,6 +108,15 @@ export function useKanban() {
     })();
   }, []);
 
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const { resource } = (e as CustomEvent<{ resource: string }>).detail;
+      if (resource === "kanban" || resource === "*") void fetchAll();
+    };
+    window.addEventListener("elodyne:data-changed", handler);
+    return () => window.removeEventListener("elodyne:data-changed", handler);
+  }, [fetchAll]);
+
   // ── Projects ───────────────────────────────────────────────────────────────
 
   const createProject = useCallback(async (name: string, color: string) => {
@@ -107,9 +129,9 @@ export function useKanban() {
     }
   }, []);
 
-  const updateProject = useCallback(async (id: string, patch: { name?: string; color?: string }) => {
+  const updateProject = useCallback(async (id: string, patch: { name?: string; color?: string; description?: string | null; path?: string | null }) => {
     try {
-      await apiPatch(`/api/v1/kanban/projects/${id}`, patch);
+      await apiPatchVoid(`/api/v1/kanban/projects/${id}`, patch);
       dispatch({ type: "UPDATE_PROJECT", id, patch });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });

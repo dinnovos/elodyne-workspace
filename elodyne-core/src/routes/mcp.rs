@@ -117,6 +117,141 @@ struct UnlinkArgs {
     id: String,
 }
 
+// ── Kanban arg structs ──────────────────────────────────────────────────────
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanListProjectsArgs {}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanCreateProjectArgs {
+    name: String,
+    /// Hex color, e.g. "#6366f1". Defaults to indigo.
+    #[schemars(default)]
+    color: Option<String>,
+    #[schemars(default)]
+    description: Option<String>,
+    /// Absolute filesystem path to bind this project to a local directory.
+    /// Used by kanban_next_task to auto-resolve the project from a working directory.
+    #[schemars(default)]
+    path: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanUpdateProjectArgs {
+    id: String,
+    #[schemars(default)]
+    name: Option<String>,
+    #[schemars(default)]
+    color: Option<String>,
+    #[schemars(default)]
+    description: Option<String>,
+    /// Set or clear the filesystem path binding.
+    /// Pass null to remove the binding.
+    #[schemars(default)]
+    path: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanDeleteProjectArgs {
+    id: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanListTasksArgs {
+    /// Filter by project id. Omit for all projects.
+    #[schemars(default)]
+    project_id: Option<String>,
+    /// Filter by status: "todo", "doing", or "done".
+    #[schemars(default)]
+    status: Option<String>,
+    /// Filter by priority: "low", "medium", or "high".
+    #[schemars(default)]
+    priority: Option<String>,
+    /// Maximum number of tasks to return. Defaults to 50.
+    #[schemars(default)]
+    limit: Option<u32>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanCreateTaskArgs {
+    title: String,
+    /// "todo" (default), "doing", or "done".
+    #[schemars(default)]
+    status: Option<String>,
+    /// "low", "medium", or "high".
+    #[schemars(default)]
+    priority: Option<String>,
+    #[schemars(default)]
+    description: Option<String>,
+    /// ISO 8601 date string, e.g. "2025-12-31".
+    #[schemars(default)]
+    due_date: Option<String>,
+    #[schemars(default)]
+    project_id: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanUpdateTaskArgs {
+    id: String,
+    #[schemars(default)]
+    title: Option<String>,
+    #[schemars(default)]
+    description: Option<String>,
+    /// "todo", "doing", or "done".
+    #[schemars(default)]
+    status: Option<String>,
+    /// "low", "medium", or "high". Pass null to clear.
+    #[schemars(default)]
+    priority: Option<String>,
+    /// ISO 8601 date. Pass null to clear.
+    #[schemars(default)]
+    due_date: Option<String>,
+    /// Move to a different project. Pass null to unassign.
+    #[schemars(default)]
+    project_id: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanMoveTaskArgs {
+    id: String,
+    /// "todo", "doing", or "done".
+    status: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanDeleteTaskArgs {
+    id: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanGetTaskArgs {
+    /// Task id returned by kanban_list_tasks or kanban_next_task.
+    id: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanNextTaskArgs {
+    /// Absolute filesystem path of the current working directory.
+    /// The server finds the project whose path is the longest prefix of this value.
+    #[schemars(default)]
+    path: Option<String>,
+    /// Explicit project id — takes precedence over path if both are provided.
+    /// Omit both path and project_id to get the next pending task across all projects.
+    #[schemars(default)]
+    project_id: Option<String>,
+}
+
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct CanvasGetStateArgs {}
@@ -132,7 +267,7 @@ struct CanvasSetLayoutArgs {
     background: Option<String>,
     /// Complete desired widget list. If provided, widgets not in this list will be closed.
     /// Each widget: { type, pos?: [x,y], size?: [w,h], minimized?: bool, maximized?: bool, config?: {} }
-    /// Widget types: chat, knowledge, tasks, memory, sessions, kanban, settings, voice.
+    /// Widget types: chat, knowledge, sessions, kanban, settings.
     #[schemars(default)]
     widgets: Option<Vec<serde_json::Value>>,
 }
@@ -223,6 +358,85 @@ const TOOL_DEFS: &[ToolDef] = &[
                       the user explicitly asks to sever a connection.",
         schema_fn: || schema::<UnlinkArgs>(),
     },
+    // ── Kanban ────────────────────────────────────────────────────────────────
+    ToolDef {
+        name: "kanban_list_projects",
+        description: "List all Kanban projects with their id, name, color, description, path binding, \
+                      and creation date. Use this to discover available projects and their ids \
+                      before calling other kanban tools.",
+        schema_fn: || schema::<KanbanListProjectsArgs>(),
+    },
+    ToolDef {
+        name: "kanban_create_project",
+        description: "Create a new Kanban project. Optionally bind it to a local filesystem path \
+                      so that kanban_next_task can auto-resolve it when working in that directory.",
+        schema_fn: || schema::<KanbanCreateProjectArgs>(),
+    },
+    ToolDef {
+        name: "kanban_update_project",
+        description: "Update name, color, description, or filesystem path of an existing project. \
+                      Pass path=null to remove the directory binding.",
+        schema_fn: || schema::<KanbanUpdateProjectArgs>(),
+    },
+    ToolDef {
+        name: "kanban_delete_project",
+        description: "Permanently delete a project. Tasks belonging to it become unassigned (not deleted).",
+        schema_fn: || schema::<KanbanDeleteProjectArgs>(),
+    },
+    ToolDef {
+        name: "kanban_list_tasks",
+        description: "List Kanban tasks with optional filters: project_id, status (todo/doing/done), \
+                      priority (low/medium/high). Returns id, title, status, priority, due_date, \
+                      and project_id for each task. Defaults to limit 50. \
+                      Use kanban_get_task to read the full description of a specific task.",
+        schema_fn: || schema::<KanbanListTasksArgs>(),
+    },
+    ToolDef {
+        name: "kanban_get_task",
+        description: "Get the full details of a single Kanban task by id: title, description, \
+                      status, priority, due_date, project_id, and timestamps. \
+                      Use this after kanban_next_task or kanban_list_tasks when you need the \
+                      complete task content (especially the description, which list views may truncate). \
+                      Prefer kanban_list_tasks when you need multiple tasks at once.",
+        schema_fn: || schema::<KanbanGetTaskArgs>(),
+    },
+    ToolDef {
+        name: "kanban_create_task",
+        description: "Create a new task in the Kanban board. Status defaults to 'todo'. \
+                      Provide project_id to assign it to a project.",
+        schema_fn: || schema::<KanbanCreateTaskArgs>(),
+    },
+    ToolDef {
+        name: "kanban_update_task",
+        description: "Update any field of an existing task: title, description, status, priority, \
+                      due_date, or project assignment. Pass null to clear optional fields.",
+        schema_fn: || schema::<KanbanUpdateTaskArgs>(),
+    },
+    ToolDef {
+        name: "kanban_move_task",
+        description: "Move a task to a different status column: 'todo', 'doing', or 'done'. \
+                      The task is appended at the bottom of the target column.",
+        schema_fn: || schema::<KanbanMoveTaskArgs>(),
+    },
+    ToolDef {
+        name: "kanban_delete_task",
+        description: "Permanently delete a task from the Kanban board.",
+        schema_fn: || schema::<KanbanDeleteTaskArgs>(),
+    },
+    ToolDef {
+        name: "kanban_next_task",
+        description: "Find the next pending task to work on (status='todo', lowest position). \
+                      Three modes: \
+                      (1) pass project_id to target a specific project; \
+                      (2) pass path (absolute working directory) to auto-resolve the project \
+                      via longest-prefix match — ideal when the agent is working in a local repo; \
+                      (3) omit both to get the first todo task across all projects. \
+                      Returns id, title, priority, due date, and a short description excerpt. \
+                      Call kanban_get_task with the returned id to read the full description. \
+                      Returns a plain message if no pending tasks exist.",
+        schema_fn: || schema::<KanbanNextTaskArgs>(),
+    },
+    // ── Canvas ────────────────────────────────────────────────────────────────
     ToolDef {
         name: "canvas_get_state",
         description: "Read the current state of the user's desktop canvas: open widgets with \
@@ -239,7 +453,7 @@ const TOOL_DEFS: &[ToolDef] = &[
                       Fields: 'theme' ('dark'|'light'|'jarvis'), \
                       'background' ('none'|'aurora'|'jarvis'|'nebula'|'orb'|'fire-orb'), \
                       'widgets' (complete desired widget list — widgets absent from the list are closed). \
-                      Widget types: chat, knowledge, tasks, kanban, memory, sessions, settings, voice. \
+                      Widget types: chat, knowledge, kanban, sessions, settings. \
                       Each widget needs: type, x, y, w, h, window_state ('normal'|'minimized'|'maximized'). \
                       Omit 'widgets' to change only theme or background without touching open windows. \
                       Call canvas_get_state first to preserve widgets the user already has open.",
@@ -277,14 +491,33 @@ const KNOWLEDGE_WRITE_TOOLS: &[&str] = &[
     "knowledge_delete", "knowledge_unlink",
 ];
 
+const KANBAN_WRITE_TOOLS: &[&str] = &[
+    "kanban_create_project", "kanban_update_project", "kanban_delete_project",
+    "kanban_create_task", "kanban_update_task", "kanban_move_task", "kanban_delete_task",
+];
+
+fn broadcast_kanban_changed(channel: &crate::routes::canvas::CanvasChannel) {
+    let msg = serde_json::json!({
+        "type": "event",
+        "event_type": "data.changed",
+        "payload": { "resource": "kanban" }
+    }).to_string();
+    let _ = channel.send(msg);
+}
+
 pub async fn execute_tool_call(
     state: &AppState,
     name: &str,
     args: Value,
 ) -> Result<String, String> {
     let result = dispatch(name, args, state).await;
-    if result.is_ok() && KNOWLEDGE_WRITE_TOOLS.contains(&name) {
-        crate::routes::knowledge::broadcast_knowledge_changed(&state.canvas_channel);
+    if result.is_ok() {
+        if KNOWLEDGE_WRITE_TOOLS.contains(&name) {
+            crate::routes::knowledge::broadcast_knowledge_changed(&state.canvas_channel);
+        }
+        if KANBAN_WRITE_TOOLS.contains(&name) {
+            broadcast_kanban_changed(&state.canvas_channel);
+        }
     }
     result
 }
@@ -543,6 +776,238 @@ async fn dispatch(
                 Err("No desktop client connected.".to_string())
             } else {
                 Ok(format!("Event '{event_type}' sent to {clients} client(s)."))
+            }
+        }
+
+        // ── Kanban ────────────────────────────────────────────────────────────
+
+        "kanban_list_projects" => {
+            let projects = state.kanban.list_projects(user_id).await.map_err(|e| e.to_string())?;
+            if projects.is_empty() {
+                return Ok("No projects found.".to_string());
+            }
+            let lines: Vec<String> = projects.iter().map(|p| {
+                let path_str = p.path.as_deref().map(|p| format!(" [path: {p}]")).unwrap_or_default();
+                let desc_str = p.description.as_deref().map(|d| format!(" — {d}")).unwrap_or_default();
+                format!("- [{}] {}{}{}", p.id, p.name, desc_str, path_str)
+            }).collect();
+            Ok(format!("{} project(s):\n{}", projects.len(), lines.join("\n")))
+        }
+
+        "kanban_create_project" => {
+            let name: String = get(&args, "name").ok_or("missing 'name'")?;
+            let input = elodyne_memory::NewKanbanProject {
+                user_id:     user_id.to_string(),
+                name:        name.clone(),
+                color:       get(&args, "color"),
+                description: get(&args, "description"),
+                path:        get(&args, "path"),
+            };
+            let project = state.kanban.create_project(input).await.map_err(|e| e.to_string())?;
+            Ok(format!("Created project '{}' (id: {})", project.name, project.id))
+        }
+
+        "kanban_update_project" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            let path_val: Option<Option<String>> = if args.get("path").is_some() {
+                Some(get(&args, "path"))
+            } else {
+                None
+            };
+            let patch = elodyne_memory::PatchKanbanProject {
+                name:        get(&args, "name"),
+                color:       get(&args, "color"),
+                description: get(&args, "description"),
+                path:        path_val,
+            };
+            state.kanban.update_project(&id, patch).await.map_err(|e| e.to_string())?;
+            Ok(format!("Updated project '{id}'"))
+        }
+
+        "kanban_delete_project" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            state.kanban.delete_project(&id).await.map_err(|e| e.to_string())?;
+            Ok(format!("Deleted project '{id}'"))
+        }
+
+        "kanban_list_tasks" => {
+            let limit = get::<u32>(&args, "limit").unwrap_or(50) as usize;
+            let tasks = state.kanban.list_tasks_filtered(
+                user_id,
+                get::<String>(&args, "project_id").as_deref(),
+                get::<String>(&args, "status").as_deref(),
+                get::<String>(&args, "priority").as_deref(),
+                Some(limit),
+            ).await.map_err(|e| e.to_string())?;
+
+            if tasks.is_empty() {
+                return Ok("No tasks found.".to_string());
+            }
+            let lines: Vec<String> = tasks.iter().map(|t| {
+                let prio  = t.priority.as_deref().map(|p| format!(" [{p}]")).unwrap_or_default();
+                let due   = t.due_date.as_deref().map(|d| format!(" due:{d}")).unwrap_or_default();
+                let proj  = t.project_id.as_deref().map(|p| format!(" proj:{p}")).unwrap_or_default();
+                format!("- [{}] ({}) {}{}{}{}", t.id, t.status, t.title, prio, due, proj)
+            }).collect();
+            Ok(format!("{} task(s):\n{}", tasks.len(), lines.join("\n")))
+        }
+
+        "kanban_get_task" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            let task = state.kanban.get_task(&id, user_id).await.map_err(|e| e.to_string())?;
+            let prio = task.priority.as_deref().unwrap_or("none");
+            let desc = task.description.as_deref()
+                .map(|d| format!("\n  Description: {d}"))
+                .unwrap_or_default();
+            let due  = task.due_date.as_deref()
+                .map(|d| format!("\n  Due: {d}"))
+                .unwrap_or_default();
+            let proj = task.project_id.as_deref()
+                .map(|p| format!("\n  Project: {p}"))
+                .unwrap_or_default();
+            Ok(format!(
+                "Task: '{}'\n  id: {}\n  status: {}\n  priority: {}{}{}{}",
+                task.title, task.id, task.status, prio, desc, due, proj
+            ))
+        }
+
+        "kanban_create_task" => {
+            let title: String = get(&args, "title").ok_or("missing 'title'")?;
+            let input = elodyne_memory::NewKanbanTask {
+                user_id:     user_id.to_string(),
+                project_id:  get(&args, "project_id"),
+                title:       title.clone(),
+                description: get(&args, "description"),
+                priority:    get(&args, "priority"),
+                status:      get(&args, "status"),
+                due_date:    get(&args, "due_date"),
+            };
+            let task = state.kanban.create_task(input).await.map_err(|e| e.to_string())?;
+            Ok(format!("Created task '{}' (id: {}, status: {})", task.title, task.id, task.status))
+        }
+
+        "kanban_update_task" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            let patch = elodyne_memory::PatchKanbanTask {
+                title:       get(&args, "title"),
+                description: if args.get("description").is_some() { Some(get(&args, "description")) } else { None },
+                priority:    if args.get("priority").is_some()    { Some(get(&args, "priority"))    } else { None },
+                status:      get(&args, "status"),
+                due_date:    if args.get("due_date").is_some()    { Some(get(&args, "due_date"))    } else { None },
+                project_id:  if args.get("project_id").is_some()  { Some(get(&args, "project_id")) } else { None },
+            };
+            let task = state.kanban.update_task(&id, patch).await.map_err(|e| e.to_string())?;
+            Ok(format!("Updated task '{}' (id: {})", task.title, task.id))
+        }
+
+        "kanban_move_task" => {
+            let id: String     = get(&args, "id").ok_or("missing 'id'")?;
+            let status: String = get(&args, "status").ok_or("missing 'status'")?;
+            let valid = ["todo", "doing", "done"];
+            if !valid.contains(&status.as_str()) {
+                return Err("status must be 'todo', 'doing', or 'done'".to_string());
+            }
+            let task = state.kanban.move_task(&id, &status).await.map_err(|e| e.to_string())?;
+            Ok(format!("Moved task '{}' to '{}'", task.title, task.status))
+        }
+
+        "kanban_delete_task" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            state.kanban.delete_task(&id).await.map_err(|e| e.to_string())?;
+            Ok(format!("Deleted task '{id}'"))
+        }
+
+        "kanban_next_task" => {
+            let project_id: Option<String> = get(&args, "project_id");
+            let path:        Option<String> = get(&args, "path");
+
+            let resolved_project_id = if let Some(pid) = project_id {
+                pid
+            } else if let Some(ref cwd) = path {
+                let projects = state.kanban.list_projects(user_id).await.map_err(|e| e.to_string())?;
+                // Longest-prefix match against project.path
+                let normalized_cwd = cwd.replace('\\', "/");
+                let best = projects.iter()
+                    .filter_map(|p| {
+                        let proj_path = p.path.as_deref()?.replace('\\', "/");
+                        let norm_cwd  = normalized_cwd.as_str();
+                        if norm_cwd.starts_with(proj_path.as_str()) {
+                            Some((proj_path.len(), p.id.clone(), p.name.clone()))
+                        } else {
+                            None
+                        }
+                    })
+                    .max_by_key(|(len, _, _)| *len);
+
+                match best {
+                    Some((_, id, _)) => id,
+                    None => {
+                        let with_paths: Vec<String> = projects.iter()
+                            .filter_map(|p| p.path.as_ref().map(|pp| format!("  - {} → {}", p.name, pp)))
+                            .collect();
+                        if with_paths.is_empty() {
+                            return Err(format!(
+                                "No project has a path binding. \
+                                 Use kanban_update_project to set the 'path' field for a project, \
+                                 then call kanban_next_task again with the working directory."
+                            ));
+                        }
+                        return Err(format!(
+                            "No project matches path '{cwd}'.\nProjects with path bindings:\n{}",
+                            with_paths.join("\n")
+                        ));
+                    }
+                }
+            } else {
+                // No filter — first todo task across all projects
+                let tasks = state.kanban.list_tasks_filtered(
+                    user_id, None, Some("todo"), None, Some(1),
+                ).await.map_err(|e| e.to_string())?;
+
+                return match tasks.into_iter().next() {
+                    None => Ok("No pending tasks found across all projects.".to_string()),
+                    Some(t) => {
+                        let prio = t.priority.as_deref().unwrap_or("none");
+                        let desc = t.description.as_deref()
+                            .map(|d| format!("\n  Description: {d}"))
+                            .unwrap_or_default();
+                        let due  = t.due_date.as_deref()
+                            .map(|d| format!("\n  Due: {d}"))
+                            .unwrap_or_default();
+                        let proj = t.project_id.as_deref()
+                            .map(|p| format!("\n  Project: {p}"))
+                            .unwrap_or_default();
+                        Ok(format!(
+                            "Next task: '{}'\n  id: {}\n  priority: {}{}{}{}\n\nMark as 'doing' when you start: kanban_move_task(id, 'doing')",
+                            t.title, t.id, prio, desc, due, proj
+                        ))
+                    }
+                };
+            };
+
+            let tasks = state.kanban.list_tasks_filtered(
+                user_id,
+                Some(&resolved_project_id),
+                Some("todo"),
+                None,
+                Some(1),
+            ).await.map_err(|e| e.to_string())?;
+
+            match tasks.into_iter().next() {
+                None => Ok(format!("No pending tasks in project '{resolved_project_id}'.")),
+                Some(t) => {
+                    let prio = t.priority.as_deref().unwrap_or("none");
+                    let desc = t.description.as_deref()
+                        .map(|d| format!("\n  Description: {d}"))
+                        .unwrap_or_default();
+                    let due  = t.due_date.as_deref()
+                        .map(|d| format!("\n  Due: {d}"))
+                        .unwrap_or_default();
+                    Ok(format!(
+                        "Next task: '{}'\n  id: {}\n  priority: {}{}{}\n\nMark as 'doing' when you start: kanban_move_task(id, 'doing')",
+                        t.title, t.id, prio, desc, due
+                    ))
+                }
             }
         }
 

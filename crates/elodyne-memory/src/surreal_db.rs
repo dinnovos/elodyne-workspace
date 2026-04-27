@@ -119,6 +119,7 @@ DEFINE FIELD user_id     ON TABLE kanban_projects TYPE string;
 DEFINE FIELD name        ON TABLE kanban_projects TYPE string;
 DEFINE FIELD color       ON TABLE kanban_projects TYPE string DEFAULT '#6366f1';
 DEFINE FIELD description ON TABLE kanban_projects TYPE option<string>;
+DEFINE FIELD path        ON TABLE kanban_projects TYPE option<string>;
 DEFINE FIELD created_at  ON TABLE kanban_projects TYPE datetime;
 
 DEFINE INDEX kp_user_idx ON TABLE kanban_projects FIELDS user_id;

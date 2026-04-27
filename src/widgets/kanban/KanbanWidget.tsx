@@ -305,25 +305,155 @@ function KanbanColumn({
 }
 
 // ---------------------------------------------------------------------------
+// Project edit modal
+// ---------------------------------------------------------------------------
+
+function ProjectEditModal({
+  project, onClose, onSave,
+}: {
+  project: KanbanProject;
+  onClose: () => void;
+  onSave:  (patch: { name: string; description: string | null; color: string }) => void;
+}) {
+  const [name,        setName]        = useState(project.name);
+  const [description, setDescription] = useState(project.description ?? "");
+  const [color,       setColor]       = useState(project.color);
+
+  const dirty = name.trim() !== project.name
+    || (description.trim() || null) !== (project.description ?? null)
+    || color !== project.color;
+
+  function handleSave() {
+    if (!name.trim()) return;
+    onSave({
+      name:        name.trim(),
+      description: description.trim() || null,
+      color,
+    });
+    onClose();
+  }
+
+  function handleBackdrop(e: React.MouseEvent) {
+    if (e.target !== e.currentTarget) return;
+    onClose();
+  }
+
+  return (
+    <div className="km-backdrop" onClick={handleBackdrop}>
+      <div className="km-modal km-modal--project" onClick={e => e.stopPropagation()}>
+        <div className="km-modal-header">
+          <span className="km-modal-title-text">Editar proyecto</span>
+          <button className="km-modal-close" onClick={onClose}>✕</button>
+        </div>
+
+        <div className="km-modal-body">
+          <div className="km-modal-field">
+            <label className="km-modal-label">Nombre</label>
+            <input
+              className="km-modal-date"
+              value={name}
+              autoFocus
+              onChange={e => setName(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter") handleSave(); if (e.key === "Escape") onClose(); }}
+              placeholder="Nombre del proyecto"
+            />
+          </div>
+
+          <div className="km-modal-field">
+            <label className="km-modal-label">Descripción</label>
+            <textarea
+              className="km-modal-textarea"
+              value={description}
+              rows={3}
+              onChange={e => setDescription(e.target.value)}
+              placeholder="Descripción opcional…"
+            />
+          </div>
+
+          <div className="km-modal-field">
+            <label className="km-modal-label">Color</label>
+            <div className="km-color-picker">
+              {PROJECT_COLORS.map(c => (
+                <button
+                  key={c}
+                  className={`km-color-dot${c === color ? " km-color-dot--active" : ""}`}
+                  style={{ background: c }}
+                  onClick={() => setColor(c)}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="km-modal-footer">
+          <div />
+          <div className="km-modal-footer-right">
+            <button className="km-modal-cancel" onClick={onClose}>Cancelar</button>
+            <button className="km-modal-save" onClick={handleSave} disabled={!dirty || !name.trim()}>
+              Guardar
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Project sidebar
 // ---------------------------------------------------------------------------
 
+const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function pickFolder(): Promise<string | null> {
+  if (!IS_TAURI) return null;
+  try {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const result = await open({ directory: true, multiple: false });
+    return typeof result === "string" ? result : null;
+  } catch {
+    return null;
+  }
+}
+
 function ProjectSidebar({
-  projects, tasks, selectedId, onSelect, onCreate, onRename, onDelete,
+  projects, tasks, selectedId, onSelect, onCreate, onEdit, onDelete, onSetPath,
 }: {
   projects:   KanbanProject[];
   tasks:      KanbanTask[];
   selectedId: string | null;
   onSelect:   (id: string | null) => void;
   onCreate:   (name: string, color: string) => void;
-  onRename:   (id: string, name: string) => void;
+  onEdit:     (id: string, patch: { name: string; description: string | null; color: string }) => void;
   onDelete:   (id: string) => void;
+  onSetPath:  (id: string, path: string | null) => void;
 }) {
-  const [showForm,  setShowForm]  = useState(false);
-  const [newName,   setNewName]   = useState("");
-  const [newColor,  setNewColor]  = useState(PROJECT_COLORS[0]);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName,  setEditName]  = useState("");
+  const [showForm,      setShowForm]      = useState(false);
+  const [newName,       setNewName]       = useState("");
+  const [newColor,      setNewColor]      = useState(PROJECT_COLORS[0]);
+  const [editingProject, setEditingProject] = useState<KanbanProject | null>(null);
+  const [menuAnchor,    setMenuAnchor]    = useState<{ id: string; x: number; y: number } | null>(null);
+
+  // Close menu on outside click
+  useEffect(() => {
+    if (!menuAnchor) return;
+    const close = () => setMenuAnchor(null);
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [menuAnchor]);
+
+  function openMenu(e: React.MouseEvent<HTMLButtonElement>, pid: string) {
+    e.stopPropagation();
+    if (menuAnchor?.id === pid) { setMenuAnchor(null); return; }
+    const rect = e.currentTarget.getBoundingClientRect();
+    setMenuAnchor({ id: pid, x: rect.right, y: rect.bottom });
+  }
+
+  async function handlePickPath(pid: string) {
+    setMenuAnchor(null);
+    const path = await pickFolder();
+    if (path !== null) onSetPath(pid, path);
+  }
 
   function handleCreate() {
     if (!newName.trim()) return;
@@ -369,35 +499,26 @@ function ProjectSidebar({
           <div key={p.id} className={`km-nav-item km-nav-item--project${selectedId === p.id ? " km-nav-item--active" : ""}`}>
             <button className="km-nav-project-btn" onClick={() => onSelect(p.id)}>
               <span className="km-nav-dot" style={{ background: p.color }} />
-              {editingId === p.id ? (
-                <input
-                  className="km-nav-edit"
-                  value={editName}
-                  autoFocus
-                  onClick={e => e.stopPropagation()}
-                  onChange={e => setEditName(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === "Enter")  { onRename(p.id, editName); setEditingId(null); }
-                    if (e.key === "Escape") setEditingId(null);
-                  }}
-                  onBlur={() => { onRename(p.id, editName); setEditingId(null); }}
-                />
-              ) : (
-                <span
-                  className="km-nav-label"
-                  onDoubleClick={() => { setEditingId(p.id); setEditName(p.name); }}
-                >
-                  {p.name}
-                </span>
-              )}
+              <span
+                className="km-nav-label"
+                title={p.description ?? p.path ?? undefined}
+              >
+                {p.name}
+                {p.path && <span className="km-nav-path-dot" title={p.path}>●</span>}
+              </span>
               <span className="km-nav-count">{countFor(p.id)}</span>
             </button>
-            <button
-              className="km-nav-delete"
-              onClick={e => { e.stopPropagation(); onDelete(p.id); }}
-            >
-              ✕
-            </button>
+
+            {/* ⋮ context menu — rendered via portal to escape overflow:hidden */}
+            <div className="km-nav-menu-wrap" onClick={e => e.stopPropagation()}>
+              <button
+                className="km-nav-menu-btn"
+                title="Opciones"
+                onClick={e => openMenu(e, p.id)}
+              >
+                ⋮
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -427,6 +548,58 @@ function ProjectSidebar({
             <button className="km-project-cancel" onClick={() => setShowForm(false)}>Cancelar</button>
           </div>
         </div>
+      )}
+
+      {editingProject && (
+        <ProjectEditModal
+          project={editingProject}
+          onClose={() => setEditingProject(null)}
+          onSave={patch => onEdit(editingProject.id, patch)}
+        />
+      )}
+
+      {/* Context menu portaled to body to escape overflow:hidden containers */}
+      {menuAnchor && createPortal(
+        (() => {
+          const p = projects.find(pr => pr.id === menuAnchor.id);
+          if (!p) return null;
+          return (
+            <div
+              className="km-nav-menu"
+              style={{ position: "fixed", left: menuAnchor.x, top: menuAnchor.y, zIndex: 99999 }}
+              onPointerDown={e => e.stopPropagation()}
+            >
+              <button
+                className="km-nav-menu-item"
+                onClick={() => { setEditingProject(p); setMenuAnchor(null); }}
+              >
+                ✎ Editar proyecto
+              </button>
+              <button
+                className="km-nav-menu-item"
+                onClick={() => void handlePickPath(p.id)}
+              >
+                📁 {p.path ? "Cambiar carpeta" : "Vincular carpeta"}
+              </button>
+              {p.path && (
+                <button
+                  className="km-nav-menu-item"
+                  onClick={() => { onSetPath(p.id, null); setMenuAnchor(null); }}
+                >
+                  ✕ Quitar ruta
+                </button>
+              )}
+              <div className="km-nav-menu-sep" />
+              <button
+                className="km-nav-menu-item km-nav-menu-item--danger"
+                onClick={() => { onDelete(p.id); setMenuAnchor(null); }}
+              >
+                🗑 Eliminar proyecto
+              </button>
+            </div>
+          );
+        })(),
+        document.body,
       )}
     </div>
   );
@@ -580,8 +753,9 @@ export function KanbanWidget({ id }: WidgetProps) {
           selectedId={kanban.selectedProjectId}
           onSelect={kanban.selectProject}
           onCreate={(name, color) => void kanban.createProject(name, color)}
-          onRename={(pid, name)   => void kanban.updateProject(pid, { name })}
+          onEdit={(pid, patch)    => void kanban.updateProject(pid, patch)}
           onDelete={(pid)         => void kanban.deleteProject(pid)}
+          onSetPath={(pid, path)  => void kanban.updateProject(pid, { path })}
         />
       )}
 

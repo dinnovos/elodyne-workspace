@@ -19,6 +19,7 @@ pub struct CreateProjectBody {
     pub name:        String,
     pub color:       Option<String>,
     pub description: Option<String>,
+    pub path:        Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -26,6 +27,7 @@ pub struct UpdateProjectBody {
     pub name:        Option<String>,
     pub color:       Option<String>,
     pub description: Option<String>,
+    pub path:        Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -104,6 +106,7 @@ pub async fn create_project(
         name:        body.name.trim().to_string(),
         color:       body.color,
         description: body.description,
+        path:        body.path,
     };
 
     match state.kanban.create_project(input).await {
@@ -121,6 +124,7 @@ pub async fn update_project(
         name:        body.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         color:       body.color,
         description: body.description,
+        path:        body.path,
     };
 
     match state.kanban.update_project(&id, patch).await {
