@@ -352,11 +352,15 @@ export function KnowledgeWidget({ id, config }: WidgetProps) {
 
         {/* NodeView as modal overlay on top of the graph */}
         {isNode && graphModal && (
-          <div className="kg-modal-backdrop" onClick={handleModalClose}>
-            <div
-              className="kg-modal-panel"
-              onClick={e => e.stopPropagation()}
-            >
+          <div className="kg-modal-backdrop">
+            <div className="kg-modal-panel">
+              <button
+                className="kg-modal-close"
+                onClick={handleModalClose}
+                title="Cerrar"
+              >
+                ✕
+              </button>
               <NodeView
                 node={state.selectedNode}
                 edges={state.selectedEdges}
