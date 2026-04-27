@@ -18,6 +18,8 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
+const TOOL_CALL_TIMEOUT_SECS: u64 = 30;
+
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -235,15 +237,20 @@ async fn handle_method(state: &AppState, method: &str, id: Value, params: Value)
                 .cloned()
                 .unwrap_or(Value::Object(Default::default()));
 
-            match execute_tool_call(state, &name, args).await {
-                Ok(text) => McpResponse::ok(id, json!({
+            let timeout = Duration::from_secs(TOOL_CALL_TIMEOUT_SECS);
+            match tokio::time::timeout(timeout, execute_tool_call(state, &name, args)).await {
+                Ok(Ok(text)) => McpResponse::ok(id, json!({
                     "content": [{ "type": "text", "text": text }],
                     "isError": false
                 })),
-                Err(e) => McpResponse::ok(id, json!({
+                Ok(Err(e)) => McpResponse::ok(id, json!({
                     "content": [{ "type": "text", "text": e }],
                     "isError": true
                 })),
+                Err(_elapsed) => {
+                    tracing::warn!(tool = %name, timeout_secs = TOOL_CALL_TIMEOUT_SECS, "MCP tool call timed out");
+                    McpResponse::err(id, -32000, format!("tool '{name}' timed out after {TOOL_CALL_TIMEOUT_SECS}s"))
+                }
             }
         }
 

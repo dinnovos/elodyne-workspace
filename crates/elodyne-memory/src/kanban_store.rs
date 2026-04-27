@@ -486,11 +486,29 @@ impl KanbanStore {
     }
 
     /// Set positions for a list of task IDs in a single transaction (avoids N+1 queries).
+    ///
+    /// `id` must be a valid UUID (hex digits + hyphens only).
+    /// `status` must be one of "todo" / "doing" / "done".
+    /// Both are validated before any SQL is constructed to prevent injection.
     pub async fn reorder_tasks(&self, items: &[(String, i64, String)]) -> Result<(), MemoryError> {
         if items.is_empty() { return Ok(()); }
 
+        const VALID_STATUSES: &[&str] = &["todo", "doing", "done"];
+
+        for (id, _position, status) in items {
+            if !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+                return Err(MemoryError::Storage(format!("invalid task id: {id}")));
+            }
+            if !VALID_STATUSES.contains(&status.as_str()) {
+                return Err(MemoryError::Storage(format!("invalid status value: {status}")));
+            }
+        }
+
         let mut sql = String::from("BEGIN TRANSACTION;\n");
         for (id, position, status) in items {
+            // id: UUID chars only (validated above) — safe to interpolate
+            // position: i64 — numeric, no injection possible
+            // status: whitelisted enum value (validated above) — safe to interpolate
             sql.push_str(&format!(
                 "UPDATE type::thing('kanban_tasks', '{id}') \
                  SET position = {position}, status = '{status}', updated_at = time::now();\n"

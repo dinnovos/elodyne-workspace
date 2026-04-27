@@ -909,9 +909,14 @@ impl KnowledgeStore {
         let limit = filter.limit.unwrap_or(100).min(500);
         let offset = filter.offset.unwrap_or(0);
 
-        // SurrealDB 2.x .bind() cannot serialize Option::None. Build WHERE clauses
-        // from concrete values only, escaping single-quotes to prevent SurrealQL injection.
+        // SurrealDB 2.x .bind() cannot serialize Option::None, so we build WHERE
+        // clauses dynamically for None-filtered fields. Fields that come from
+        // user input (tag, title_contains) are bound as parameters to prevent
+        // SurrealQL injection. Server-controlled fields (user_id, node_type, status)
+        // use the safe '' escaping as a defence-in-depth measure.
         let mut clauses: Vec<String> = Vec::new();
+        let mut bind_tag: Option<String>   = None;
+        let mut bind_title: Option<String> = None;
 
         if let Some(ref uid) = filter.user_id {
             clauses.push(format!("user_id = '{}'", uid.replace('\'', "''")));
@@ -920,19 +925,20 @@ impl KnowledgeStore {
             clauses.push(format!("node_type = '{}'", t.replace('\'', "''")));
         }
         match filter.status.as_deref() {
-            None => clauses.push("status != 'archived'".to_string()),
+            None       => clauses.push("status != 'archived'".to_string()),
             Some("all") => {}
-            Some(s) => clauses.push(format!("status = '{}'", s.replace('\'', "''"))),
+            Some(s)    => clauses.push(format!("status = '{}'", s.replace('\'', "''"))),
         }
-        if let Some(ref tag) = filter.tag {
-            clauses.push(format!("tags CONTAINS '{}'", tag.replace('\'', "''")));
+        if filter.tag.is_some() {
+            clauses.push("tags CONTAINS $tag".to_string());
+            bind_tag = filter.tag.clone();
         }
-        if let Some(ref q) = filter.title_contains {
-            let q_clean = q.replace('\'', "''");
-            clauses.push(format!(
-                "string::contains(string::lowercase(title), string::lowercase('{}'))",
-                q_clean
-            ));
+        if filter.title_contains.is_some() {
+            clauses.push(
+                "string::contains(string::lowercase(title), string::lowercase($title_q))"
+                    .to_string(),
+            );
+            bind_title = filter.title_contains.clone();
         }
 
         let where_clause = if clauses.is_empty() {
@@ -946,9 +952,11 @@ impl KnowledgeStore {
             where_clause, limit, offset
         );
 
-        let mut res = self
-            .db
-            .query(sql)
+        let mut q = self.db.query(sql);
+        if let Some(v) = bind_tag   { q = q.bind(("tag",     v)); }
+        if let Some(v) = bind_title { q = q.bind(("title_q", v)); }
+
+        let mut res = q
             .await
             .map_err(|e| MemoryError::Storage(format!("list_nodes failed: {e}")))?;
 
