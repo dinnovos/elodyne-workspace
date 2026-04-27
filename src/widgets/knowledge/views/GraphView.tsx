@@ -112,6 +112,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
   const [dims, setDims]           = useState({ w: 0, h: 0 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [canvasBg, setCanvasBg]   = useState("#0a0a0f");
+  const isLightThemeRef           = useRef(false);
 
   // Popup (quick-view on click)
   const [popup, setPopup]               = useState<PopupState | null>(null);
@@ -218,13 +219,14 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
   // ── Theme-aware canvas background ────────────────────────────────────────────
 
   useEffect(() => {
-    const readBg = () => {
+    const readTheme = () => {
       const raw = getComputedStyle(document.documentElement)
         .getPropertyValue("--bg-void").trim();
       if (raw) setCanvasBg(raw);
+      isLightThemeRef.current = document.documentElement.classList.contains("theme-light");
     };
-    readBg();
-    const mo = new MutationObserver(readBg);
+    readTheme();
+    const mo = new MutationObserver(readTheme);
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => mo.disconnect();
   }, []);
@@ -335,11 +337,11 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
     setQuickTitle("");
   }, [closePopup]);
 
-  const handleNodeClick = useCallback((node: NodeObject, event: MouseEvent) => {
+  const handleNodeClick = useCallback((node: NodeObject, _event: MouseEvent) => {
     const n = node as FGNode;
-    if (popup?.nodeId === n.id) { closePopup(); return; }
-    openPopup(n, event.clientX, event.clientY);
-  }, [popup, openPopup, closePopup]);
+    closePopup();
+    onSelectRef.current(n.id);
+  }, [closePopup]);
 
   const handleExpand = useCallback(() => {
     if (!popup) return;
@@ -475,7 +477,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
       } else if (isHovered) {
         ctx.beginPath();
         ctx.arc(x, y, radius + 2.5, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(255,255,255,0.85)";
+        ctx.strokeStyle = isLightThemeRef.current ? "rgba(0,0,0,0.70)" : "rgba(255,255,255,0.85)";
         ctx.lineWidth   = 1.5;
         ctx.stroke();
       }
@@ -488,6 +490,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
         const badgeY     = y - radius * 0.72;
         const badgeColor = connCount >= 10 ? "#ff6b35"
                          : connCount >= 5  ? "#ffd60a"
+                         : isLightThemeRef.current    ? "rgba(0,0,0,0.72)"
                                            : "rgba(255,255,255,0.9)";
         ctx.beginPath();
         ctx.arc(badgeX, badgeY, badgeR, 0, Math.PI * 2);
@@ -560,9 +563,13 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
         const px    = x - pillW / 2;
         const py    = labelY - pillH / 2;
 
-        ctx.fillStyle = (isHovered || isPopupNode)
-          ? `rgba(6,6,14,${0.78 * labelAlpha})`
-          : `rgba(6,6,14,${0.42 * labelAlpha})`;
+        ctx.fillStyle = isLightThemeRef.current
+          ? (isHovered || isPopupNode)
+            ? `rgba(248,244,240,${0.90 * labelAlpha})`
+            : `rgba(248,244,240,${0.66 * labelAlpha})`
+          : (isHovered || isPopupNode)
+            ? `rgba(6,6,14,${0.78 * labelAlpha})`
+            : `rgba(6,6,14,${0.42 * labelAlpha})`;
         ctx.beginPath();
         ctx.moveTo(px + pillR, py);
         ctx.arcTo(px + pillW, py,         px + pillW, py + pillH, pillR);
@@ -590,14 +597,18 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
           : isNeighbor
             ? 0.85 * labelAlpha
             : 0.55 * labelAlpha;
-      ctx.fillStyle = `rgba(255,255,255,${textOpacity})`;
+      ctx.fillStyle = isLightThemeRef.current
+        ? `rgba(0,0,0,${textOpacity})`
+        : `rgba(255,255,255,${textOpacity})`;
       ctx.fillText(label, x, labelY);
 
       // Node type subtitle at high zoom
       if (globalScale > LABEL_DETAIL_ABOVE && !isDimmed) {
         const typeFontSize = fontSize * 0.78;
         ctx.font      = `400 ${typeFontSize}px "Inter", system-ui, sans-serif`;
-        ctx.fillStyle = `rgba(255,255,255,${0.35 * labelAlpha})`;
+        ctx.fillStyle = isLightThemeRef.current
+          ? `rgba(0,0,0,${0.45 * labelAlpha})`
+          : `rgba(255,255,255,${0.35 * labelAlpha})`;
         const typeLabelY = labelY + fontSize * 0.9 + typeFontSize * 0.6;
         ctx.fillText(n.nodeType ?? "", x, typeLabelY);
       }
@@ -608,6 +619,11 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
   );
 
   const getLinkColor = useCallback((link: LinkObject) => {
+    if (isLightThemeRef.current) {
+      if (!hoveredId) return "rgba(0,0,0,0.22)";
+      return connectedLinks.current.has((link as FGLink).id)
+        ? "rgba(0,0,0,0.60)" : "rgba(0,0,0,0.04)";
+    }
     if (!hoveredId) return "rgba(255,255,255,0.12)";
     return connectedLinks.current.has((link as FGLink).id)
       ? "rgba(255,255,255,0.65)" : "rgba(255,255,255,0.03)";

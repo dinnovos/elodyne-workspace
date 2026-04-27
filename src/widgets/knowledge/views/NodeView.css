@@ -985,3 +985,176 @@
   text-align: center;
   padding: 0 8px;
 }
+
+/* ── Light theme overrides ─────────────────────────────────────────────────── */
+
+.theme-light .nv-editor-toolbar {
+  border-bottom-color: rgba(0,0,0,0.08);
+}
+
+.theme-light .nv-toolbar-btn {
+  color: rgba(0,0,0,0.48);
+}
+.theme-light .nv-toolbar-btn:hover {
+  background: rgba(0,0,0,0.07);
+  color: rgba(0,0,0,0.85);
+  border-color: rgba(0,0,0,0.11);
+}
+
+.theme-light .nv-toolbar-sep {
+  background: rgba(0,0,0,0.12);
+}
+
+.theme-light .nv-toolbar-toggle {
+  border-color: rgba(0,0,0,0.13);
+  background: rgba(0,0,0,0.04);
+  color: rgba(0,0,0,0.50);
+}
+.theme-light .nv-toolbar-toggle:hover {
+  background: rgba(0,0,0,0.08);
+  color: rgba(0,0,0,0.76);
+}
+.theme-light .nv-toolbar-toggle--active {
+  background: rgba(0,0,0,0.09);
+  color: rgba(0,0,0,0.87);
+  border-color: rgba(0,0,0,0.20);
+}
+
+.theme-light .nv-view-toggle-group {
+  border-color: rgba(0,0,0,0.13);
+}
+.theme-light .nv-view-toggle-btn {
+  border-right-color: rgba(0,0,0,0.10);
+  color: rgba(0,0,0,0.46);
+}
+.theme-light .nv-view-toggle-btn:hover {
+  background: rgba(0,0,0,0.07);
+  color: rgba(0,0,0,0.78);
+}
+.theme-light .nv-view-toggle-btn--active {
+  background: rgba(0,0,0,0.09);
+  color: rgba(0,0,0,0.88);
+}
+
+.theme-light .nv-connections {
+  border-color: rgba(0,0,0,0.09);
+}
+.theme-light .nv-connections-toggle {
+  background: rgba(0,0,0,0.02);
+  color: rgba(0,0,0,0.46);
+}
+.theme-light .nv-connections-toggle:hover {
+  background: rgba(0,0,0,0.05);
+  color: rgba(0,0,0,0.66);
+}
+.theme-light .nv-connections-body {
+  border-top-color: rgba(0,0,0,0.07);
+}
+
+.theme-light .nv-split-preview {
+  border-left-color: rgba(0,0,0,0.08);
+}
+.theme-light .nv-split-preview::-webkit-scrollbar-thumb {
+  background: rgba(0,0,0,0.15);
+}
+
+.theme-light .nv-content-preview--editing {
+  border-color: rgba(0,0,0,0.11);
+}
+
+.theme-light .nv-nav-chip--back {
+  color: rgba(0,0,0,0.52);
+  border-color: rgba(0,0,0,0.12);
+  background: rgba(0,0,0,0.03);
+}
+.theme-light .nv-nav-chip--back:hover {
+  background: rgba(0,0,0,0.07);
+  color: rgba(0,0,0,0.76);
+  border-color: rgba(0,0,0,0.20);
+}
+
+.theme-light .nv-btn--edit {
+  background: rgba(0,0,0,0.04);
+  border-color: rgba(0,0,0,0.13);
+  color: rgba(0,0,0,0.62);
+}
+.theme-light .nv-btn--edit:hover {
+  background: rgba(0,0,0,0.08);
+  color: rgba(0,0,0,0.85);
+}
+
+.theme-light .nv-word-count {
+  color: rgba(0,0,0,0.34);
+}
+
+.theme-light .nv-draft-indicator {
+  color: rgba(0,0,0,0.30);
+}
+
+.theme-light .nv-status--active   { color: #2e7d52; border-color: rgba(46,125,82,0.30); }
+.theme-light .nv-status--archived { color: #b94040; border-color: rgba(185,64,64,0.30); }
+
+/* Markdown content — light theme */
+.theme-light .nv-md-inline-code {
+  background: rgba(0,0,0,0.05);
+  border-color: rgba(0,0,0,0.10);
+  color: #7b1fa2;
+}
+.theme-light .nv-md-table-wrap {
+  border-color: rgba(0,0,0,0.10);
+}
+.theme-light .nv-md-table th,
+.theme-light .nv-md-table td {
+  border-bottom-color: rgba(0,0,0,0.07);
+}
+.theme-light .nv-md-table th {
+  background: rgba(0,0,0,0.04);
+}
+.theme-light .nv-md-table tr:hover td {
+  background: rgba(0,0,0,0.025);
+}
+.theme-light .nv-md-blockquote {
+  border-left-color: rgba(0,0,0,0.22);
+  background: rgba(0,0,0,0.03);
+}
+.theme-light .nv-content-preview hr {
+  border-top-color: rgba(0,0,0,0.11);
+}
+.theme-light .nv-md-img {
+  border-color: rgba(0,0,0,0.10);
+}
+.theme-light .nv-md-video-wrap {
+  border-color: rgba(0,0,0,0.10);
+}
+.theme-light .nv-md-link {
+  color: #1558b0;
+  text-decoration-color: rgba(21,88,176,0.38);
+}
+.theme-light .nv-md-link:hover {
+  text-decoration-color: #1558b0;
+}
+.theme-light .nv-md-checkbox {
+  border-color: rgba(0,0,0,0.26);
+}
+.theme-light .nv-md-checkbox--checked {
+  background: rgba(46,125,82,0.14);
+  border-color: #2e7d52;
+}
+
+/* Tag suggestions */
+.theme-light .nv-tag-suggestions {
+  border-color: rgba(0,0,0,0.12);
+  box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+}
+.theme-light .nv-tag-suggest-item {
+  color: rgba(0,0,0,0.56);
+}
+.theme-light .nv-tag-suggest-item:hover {
+  background: rgba(0,0,0,0.06);
+  color: rgba(0,0,0,0.86);
+}
+.theme-light .nv-tag-suggest-item--active {
+  background: rgba(0,0,0,0.08);
+  border-color: rgba(0,0,0,0.18);
+  color: rgba(0,0,0,0.90);
+}
