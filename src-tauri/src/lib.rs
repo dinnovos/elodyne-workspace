@@ -1,5 +1,3 @@
-mod tasks;
-
 use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -50,24 +48,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_layout,
             load_layout,
-            tasks::list_projects,
-            tasks::create_project,
-            tasks::update_project,
-            tasks::delete_project,
-            tasks::list_tasks,
-            tasks::list_unassigned_tasks,
-            tasks::create_task,
-            tasks::update_task,
-            tasks::move_task,
-            tasks::delete_task,
         ])
         .setup(|app| {
-            let data_dir = app.path().app_data_dir().expect("app_data_dir unavailable");
-            std::fs::create_dir_all(&data_dir).expect("failed to create app data dir");
-            let db_path = data_dir.join("tasks.db");
-            let conn = tasks::open(&db_path).expect("failed to open tasks.db");
-            app.manage(tasks::TasksDb(Mutex::new(conn)));
-
             // In release builds, launch the bundled elodyne-core sidecar.
             // In dev mode, start it manually: cargo run -p elodyne-core
             #[cfg(not(dev))]
