@@ -1,0 +1,55 @@
+/* Elodyne Desktop — Keyframes & Animations */
+
+@keyframes widget-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes widget-leave {
+  to {
+    opacity: 0;
+    transform: scale(0.93);
+    filter: blur(4px);
+  }
+}
+
+@keyframes widget-minimize {
+  to {
+    opacity: 0.6;
+    transform: scale(0.95) translateY(4px);
+  }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 12px var(--accent-glow); }
+  50%       { box-shadow: 0 0 28px var(--accent-glow); }
+}
+
+@keyframes widget-land {
+  0%   { transform: scale(1);     }
+  35%  { transform: scale(1.013); }
+  65%  { transform: scale(0.998); }
+  100% { transform: scale(1);     }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes widget-land {
+    0%, 100% { transform: scale(1); }
+  }
+}

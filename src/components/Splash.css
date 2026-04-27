@@ -1,0 +1,26 @@
+.ed-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: var(--bg-void);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 600ms var(--ease-out);
+}
+
+.ed-splash.is-fading {
+  opacity: 0;
+}
+
+.ed-splash-wordmark {
+  font-family: var(--font-ui);
+  font-size: var(--text-lg);
+  font-weight: 300;
+  letter-spacing: 0.4em;
+  text-transform: lowercase;
+  color: var(--text-muted);
+  animation: fade-in 350ms var(--ease-out) 80ms both;
+}

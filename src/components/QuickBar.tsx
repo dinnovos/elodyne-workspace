@@ -1,0 +1,260 @@
+import { useRef, useState } from "react";
+import { useVoice } from "../voice/VoiceContext";
+import { useStt } from "../hooks/useStt";
+import { useTheme, THEMES } from "../hooks/useTheme";
+import { useOpacity } from "../hooks/useOpacity";
+import { useBackground } from "../hooks/useBackground";
+import { useClickOutside } from "../hooks/useClickOutside";
+import { BACKGROUNDS } from "../canvas/renderer/backgrounds";
+import { showToast } from "../hooks/toastStore";
+import { SERVER_URL } from "../config";
+import "./QuickBar.css";
+
+const LIVE_SESSION_ID = "quickbar-live";
+const LIVE_USER_ID    = "desktop-user";
+
+// ---------------------------------------------------------------------------
+// Settings menu — theme, opacity, background
+// ---------------------------------------------------------------------------
+
+function SettingsMenu({ onClose }: { onClose: () => void }) {
+  const { theme, setTheme }           = useTheme();
+  const { opacity, setOpacity }       = useOpacity();
+  const { background, setBackground } = useBackground();
+
+  return (
+    <div className="qb-menu">
+      {/* Theme swatches */}
+      <div className="qb-menu-section">
+        <span className="qb-menu-label">Tema</span>
+        <div className="qb-menu-swatches">
+          {THEMES.map(t => (
+            <button
+              key={t.id}
+              className={`qb-swatch${theme === t.id ? " qb-swatch--active" : ""}`}
+              title={t.label}
+              style={{ "--swatch-color": t.color } as React.CSSProperties}
+              onClick={() => { setTheme(t.id); onClose(); }}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div className="qb-menu-divider" />
+
+      {/* Opacity slider */}
+      <div className="qb-menu-section">
+        <span className="qb-menu-label">Opacidad  <strong>{opacity}%</strong></span>
+        <input
+          type="range"
+          className="qb-menu-slider"
+          min={0} max={100} step={1}
+          value={opacity}
+          onChange={e => setOpacity(Number(e.target.value))}
+          style={{ "--val": opacity } as React.CSSProperties}
+        />
+      </div>
+
+      <div className="qb-menu-divider" />
+
+      {/* Background picker */}
+      <div className="qb-menu-section">
+        <span className="qb-menu-label">Fondo</span>
+        <div className="qb-menu-backgrounds">
+          {BACKGROUNDS.map(b => (
+            <button
+              key={b.id}
+              className={`qb-bg-card${background === b.id ? " qb-bg-card--active" : ""}`}
+              title={b.label}
+              onClick={() => { setBackground(b.id); onClose(); }}
+            >
+              <span className="qb-bg-preview" style={{ background: b.color }} />
+              <span className="qb-bg-label">{b.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// QuickBar
+// ---------------------------------------------------------------------------
+
+export function QuickBar() {
+  const [input, setInput]       = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [pending, setPending]   = useState(false);
+  const textareaRef             = useRef<HTMLTextAreaElement>(null);
+  const menuRef                 = useRef<HTMLDivElement>(null);
+  const voice                   = useVoice();
+
+  useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
+
+  const { sttState, startRecording, stopRecording } = useStt(text => {
+    setInput(prev => prev ? `${prev} ${text}` : text);
+    textareaRef.current?.focus();
+  });
+
+  async function submit() {
+    const msg = input.trim();
+    if (!msg || pending) return;
+
+    setInput("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+    setPending(true);
+
+    try {
+      const res = await fetch(`${SERVER_URL}/api/v1/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: "elodyne-quickbar",
+          user_id:    "desktop-user",
+          message:    msg,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json() as { response?: string };
+        if (data.response?.trim()) showToast(data.response);
+      }
+    } catch {
+      // silent — network errors don't need to surface here
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  }
+
+  function handleInput(e: React.FormEvent<HTMLTextAreaElement>) {
+    const el = e.currentTarget;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }
+
+  const isLiveActive     = voice.sessionState === "active" || voice.sessionState === "connecting";
+  const isLiveConnecting = voice.sessionState === "connecting";
+
+  function toggleLive() {
+    if (isLiveActive) {
+      voice.stopSession();
+    } else {
+      void voice.startSession(LIVE_SESSION_ID, LIVE_USER_ID, "manual");
+    }
+  }
+
+  return (
+    <div className="quickbar">
+      {/* Settings menu — opens above */}
+      <div ref={menuRef} className="qb-menu-anchor">
+        {menuOpen && <SettingsMenu onClose={() => setMenuOpen(false)} />}
+
+        <div className={[
+          "quickbar-inner",
+          pending           ? "quickbar-inner--pending"   : "",
+          voice.isListening ? "quickbar-inner--listening" : "",
+          voice.isSpeaking  ? "quickbar-inner--speaking"  : "",
+          isLiveActive      ? "quickbar-inner--live"       : "",
+        ].filter(Boolean).join(" ")}>
+
+          {/* Menu toggle — left side */}
+          <button
+            className={`quickbar-btn quickbar-btn--menu${menuOpen ? " quickbar-btn--active" : ""}`}
+            title="Ajustes del canvas"
+            onClick={() => setMenuOpen(v => !v)}
+          >
+            <svg viewBox="0 0 16 16" fill="currentColor" width="14" height="14">
+              <circle cx="8" cy="3"  r="1.4"/>
+              <circle cx="8" cy="8"  r="1.4"/>
+              <circle cx="8" cy="13" r="1.4"/>
+            </svg>
+          </button>
+
+          <div className="qb-separator" />
+
+          {/* Text input */}
+          <textarea
+            ref={textareaRef}
+            className="quickbar-input"
+            placeholder={pending ? "Procesando…" : "Pídeme algo aquí"}
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onInput={handleInput}
+            disabled={pending}
+            rows={1}
+          />
+
+          {/* STT — press and hold */}
+          <button
+            className={`quickbar-btn quickbar-btn--stt quickbar-btn--${sttState}`}
+            title={
+              sttState === "recording"    ? "Suelta para transcribir" :
+              sttState === "transcribing" ? "Transcribiendo…"         :
+              sttState === "error"        ? "Error de micrófono"      :
+                                            "Mantén para dictar"
+            }
+            onMouseDown={startRecording}
+            onMouseUp={stopRecording}
+            onMouseLeave={() => { if (sttState === "recording") void stopRecording(); }}
+            onTouchStart={e => { e.preventDefault(); void startRecording(); }}
+            onTouchEnd={e =>   { e.preventDefault(); void stopRecording();  }}
+            disabled={sttState === "transcribing"}
+          >
+            {sttState === "transcribing" ? (
+              <span className="quickbar-spinner" />
+            ) : (
+              <svg viewBox="0 0 20 20" fill="currentColor" width="15" height="15">
+                <path d="M10 13a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H3a7 7 0 0 0 6 6.93V19h2v-2.07A7 7 0 0 0 17 10h-2z"/>
+              </svg>
+            )}
+          </button>
+
+          {/* Live — tap to toggle real-time voice */}
+          <button
+            className={[
+              "quickbar-btn quickbar-btn--live",
+              isLiveActive     ? "quickbar-btn--live-on"         : "",
+              isLiveConnecting ? "quickbar-btn--live-connecting" : "",
+              voice.isSpeaking ? "quickbar-btn--live-speaking"   : "",
+            ].join(" ")}
+            title={isLiveActive ? "Detener sesión en vivo" : "Iniciar sesión de voz en vivo"}
+            onClick={toggleLive}
+            disabled={isLiveConnecting || voice.sessionState === "closing" || !voice.serverVoiceEnabled}
+          >
+            {isLiveConnecting ? (
+              <svg className="quickbar-live-spin" viewBox="0 0 24 24" fill="none" width="15" height="15">
+                <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3"
+                  strokeDasharray="31.4 31.4" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 20 20" fill="currentColor" width="15" height="15">
+                <rect x="1"  y="8"  width="2.5" height="4"  rx="1"/>
+                <rect x="5"  y="5"  width="2.5" height="10" rx="1"/>
+                <rect x="9"  y="2"  width="2.5" height="16" rx="1"/>
+                <rect x="13" y="5"  width="2.5" height="10" rx="1"/>
+                <rect x="17" y="8"  width="2.5" height="4"  rx="1"/>
+              </svg>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Live status label */}
+      {isLiveActive && (
+        <div className="quickbar-live-status">
+          {voice.isSpeaking  ? "Elodyne hablando…" :
+           voice.isListening ? "Escuchando…"        :
+                               "Sesión activa"}
+        </div>
+      )}
+    </div>
+  );
+}
