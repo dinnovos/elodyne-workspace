@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback, useMemo } from "react";
+import React, { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
@@ -217,6 +217,22 @@ function useMarkdownComponents(): Components {
   }), []);
 }
 
+// ── Memoized markdown renderer ────────────────────────────────────────────────
+
+const MarkdownPreview = React.memo(function MarkdownPreview({
+  content,
+  components,
+}: {
+  content: string;
+  components: Components;
+}) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]} components={components}>
+      {content}
+    </ReactMarkdown>
+  );
+}, (prev, next) => prev.content === next.content);
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function NodeView({
@@ -247,6 +263,14 @@ export function NodeView({
   const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
   const [tagSuggestIdx, setTagSuggestIdx]   = useState(-1);
   const tagDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Debounced content for split-mode preview — avoids re-parsing on every keystroke
+  const [debouncedContent, setDebouncedContent] = useState(editContent);
+  useEffect(() => {
+    if (viewMode !== "split") return;
+    const t = setTimeout(() => setDebouncedContent(editContent), 250);
+    return () => clearTimeout(t);
+  }, [editContent, viewMode]);
 
   // B6: draft system
   const [draftBanner, setDraftBanner]       = useState(false);
@@ -695,13 +719,7 @@ export function NodeView({
           {(!isEditMode || viewMode === "preview") && (
             <div className={`nv-content-preview${isEditMode ? " nv-content-preview--editing" : ""}`}>
               {contentToShow ? (
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  rehypePlugins={[rehypeRaw]}
-                  components={mdComponents}
-                >
-                  {contentToShow}
-                </ReactMarkdown>
+                <MarkdownPreview content={contentToShow} components={mdComponents} />
               ) : (
                 <p className="nv-content-empty">
                   {isEditMode
@@ -729,10 +747,8 @@ export function NodeView({
               </div>
               <div className="nv-split-preview">
                 <div className="nv-content-preview nv-content-preview--split">
-                  {editContent ? (
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]} components={mdComponents}>
-                      {editContent}
-                    </ReactMarkdown>
+                  {debouncedContent ? (
+                    <MarkdownPreview content={debouncedContent} components={mdComponents} />
                   ) : (
                     <p className="nv-content-empty">Sin contenido aún.</p>
                   )}
