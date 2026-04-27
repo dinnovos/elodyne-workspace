@@ -101,3 +101,42 @@
     transform: rotate(360deg);
   }
 }
+
+/* ── Light theme overrides ───────────────────────────────────────────────────── */
+
+.theme-light .lg-root {
+  border-color: rgba(0, 0, 0, 0.09);
+}
+
+.theme-light .lg-header {
+  background: rgba(0, 0, 0, 0.03);
+}
+.theme-light .lg-header:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.theme-light .lg-header-title {
+  color: rgba(0, 0, 0, 0.50);
+}
+
+.theme-light .lg-node-count {
+  color: rgba(0, 0, 0, 0.35);
+}
+
+.theme-light .lg-chevron {
+  color: rgba(0, 0, 0, 0.35);
+}
+
+.theme-light .lg-canvas {
+  background: #f4f4f8;
+}
+
+.theme-light .lg-loading,
+.theme-light .lg-empty {
+  color: rgba(0, 0, 0, 0.35);
+}
+
+.theme-light .lg-spinner {
+  border-color: rgba(0, 0, 0, 0.10);
+  border-top-color: rgba(0, 0, 0, 0.45);
+}

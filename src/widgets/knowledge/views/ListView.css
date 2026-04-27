@@ -315,3 +315,10 @@
   background: rgba(255, 255, 255, 0.12);
   color: rgba(255, 255, 255, 0.9);
 }
+
+/* ── Light theme overrides ───────────────────────────────────────────────────── */
+
+.theme-light .lv-tag--clickable:hover {
+  background: rgba(0, 0, 0, 0.10);
+  color: rgba(0, 0, 0, 0.88);
+}
