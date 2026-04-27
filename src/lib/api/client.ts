@@ -57,6 +57,15 @@ export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export async function apiPatchVoid(path: string, body: unknown): Promise<void> {
+  const res = await fetch(`${SERVER_URL}${path}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  await throwIfError(res);
+}
+
 export async function apiDelete(path: string): Promise<void> {
   const res = await fetch(`${SERVER_URL}${path}`, { method: "DELETE" });
   await throwIfError(res);
