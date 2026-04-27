@@ -51,6 +51,15 @@ fn bad_request(msg: impl ToString) -> (StatusCode, Json<serde_json::Value>) {
     )
 }
 
+pub fn broadcast_knowledge_changed(channel: &crate::routes::canvas::CanvasChannel) {
+    let msg = serde_json::json!({
+        "type": "event",
+        "event_type": "data.changed",
+        "payload": { "resource": "knowledge" }
+    }).to_string();
+    let _ = channel.send(msg);
+}
+
 // ---------------------------------------------------------------------------
 // Request/Response types
 // ---------------------------------------------------------------------------
@@ -166,7 +175,10 @@ pub async fn create_node(
         user_id,
     };
     match state.store.create_node(new_node).await {
-        Ok(node) => (StatusCode::CREATED, Json(serde_json::to_value(node).unwrap())).into_response(),
+        Ok(node) => {
+            broadcast_knowledge_changed(&state.canvas_channel);
+            (StatusCode::CREATED, Json(serde_json::to_value(node).unwrap())).into_response()
+        }
         Err(e) => internal_error(e).into_response(),
     }
 }
@@ -197,7 +209,10 @@ pub async fn update_node(
         embedding: None,
     };
     match state.store.update_node(&id, patch).await {
-        Ok(node) => (StatusCode::OK, Json(serde_json::to_value(node).unwrap())).into_response(),
+        Ok(node) => {
+            broadcast_knowledge_changed(&state.canvas_channel);
+            (StatusCode::OK, Json(serde_json::to_value(node).unwrap())).into_response()
+        }
         Err(e) => internal_error(e).into_response(),
     }
 }
@@ -205,7 +220,10 @@ pub async fn update_node(
 /// DELETE /api/v1/knowledge/nodes/:id
 pub async fn archive_node(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
     match state.store.archive_node(&id).await {
-        Ok(true) => (StatusCode::OK, Json(serde_json::json!({ "archived": true, "id": id }))).into_response(),
+        Ok(true) => {
+            broadcast_knowledge_changed(&state.canvas_channel);
+            (StatusCode::OK, Json(serde_json::json!({ "archived": true, "id": id }))).into_response()
+        }
         Ok(false) => not_found(format!("node {id} not found")).into_response(),
         Err(e) => internal_error(e).into_response(),
     }
@@ -243,7 +261,10 @@ pub async fn create_link(
         Err(e) => return bad_request(e).into_response(),
     };
     match state.store.create_link(&body.from_id, &body.to_id, relation, None).await {
-        Ok(link) => (StatusCode::CREATED, Json(serde_json::to_value(link).unwrap())).into_response(),
+        Ok(link) => {
+            broadcast_knowledge_changed(&state.canvas_channel);
+            (StatusCode::CREATED, Json(serde_json::to_value(link).unwrap())).into_response()
+        }
         Err(e) => internal_error(e).into_response(),
     }
 }
@@ -251,7 +272,10 @@ pub async fn create_link(
 /// DELETE /api/v1/knowledge/links/:id
 pub async fn delete_link(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
     match state.store.delete_link(&id).await {
-        Ok(true) => (StatusCode::OK, Json(serde_json::json!({ "deleted": true, "id": id }))).into_response(),
+        Ok(true) => {
+            broadcast_knowledge_changed(&state.canvas_channel);
+            (StatusCode::OK, Json(serde_json::json!({ "deleted": true, "id": id }))).into_response()
+        }
         Ok(false) => not_found(format!("link {id} not found")).into_response(),
         Err(e) => internal_error(e).into_response(),
     }
