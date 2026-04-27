@@ -178,6 +178,12 @@ export function ListView({
             <div className="lv-card-header">
               <NodeTypeIcon type={node.node_type} className="lv-card-icon" />
               <span className="lv-card-title">{node.title}</span>
+              {node.created_by === "agent" && (
+                <span
+                  className="lv-agent-badge"
+                  title={node.agent_context ?? "Creado por el agente"}
+                >✦</span>
+              )}
               <span
                 className="lv-card-type"
                 style={{ color: NODE_TYPE_COLORS[node.node_type] }}

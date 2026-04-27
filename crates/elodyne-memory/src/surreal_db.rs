@@ -69,14 +69,19 @@ DEFINE FIELD status     ON TABLE knowledge_node TYPE string DEFAULT 'active';
 DEFINE FIELD tags       ON TABLE knowledge_node TYPE array<string> DEFAULT [];
 DEFINE FIELD aliases    ON TABLE knowledge_node TYPE array<string> DEFAULT [];
 DEFINE FIELD properties ON TABLE knowledge_node FLEXIBLE TYPE object DEFAULT {};
-DEFINE FIELD embedding  ON TABLE knowledge_node TYPE option<array<float>>;
-DEFINE FIELD user_id    ON TABLE knowledge_node TYPE string;
-DEFINE FIELD created_at ON TABLE knowledge_node TYPE datetime;
-DEFINE FIELD updated_at ON TABLE knowledge_node TYPE datetime;
+DEFINE FIELD embedding     ON TABLE knowledge_node TYPE option<array<float>>;
+DEFINE FIELD user_id       ON TABLE knowledge_node TYPE string;
+DEFINE FIELD created_by    ON TABLE knowledge_node TYPE string DEFAULT 'user';
+DEFINE FIELD agent_context ON TABLE knowledge_node TYPE option<string>;
+DEFINE FIELD created_at    ON TABLE knowledge_node TYPE datetime;
+DEFINE FIELD updated_at    ON TABLE knowledge_node TYPE datetime;
 
-DEFINE INDEX kn_user_idx   ON TABLE knowledge_node FIELDS user_id;
-DEFINE INDEX kn_status_idx ON TABLE knowledge_node FIELDS status;
-DEFINE INDEX kn_type_idx   ON TABLE knowledge_node FIELDS node_type;
+DEFINE INDEX kn_user_idx      ON TABLE knowledge_node FIELDS user_id;
+DEFINE INDEX kn_status_idx    ON TABLE knowledge_node FIELDS status;
+DEFINE INDEX kn_type_idx      ON TABLE knowledge_node FIELDS node_type;
+DEFINE INDEX kn_user_type_idx ON TABLE knowledge_node FIELDS user_id, node_type;
+DEFINE INDEX kn_user_stat_idx ON TABLE knowledge_node FIELDS user_id, status;
+DEFINE INDEX kn_tags_idx      ON TABLE knowledge_node FIELDS tags;
 
 DEFINE ANALYZER kn_analyzer TOKENIZERS class FILTERS lowercase, ascii;
 DEFINE INDEX kn_title_fts   ON TABLE knowledge_node
@@ -125,20 +130,25 @@ DEFINE FIELD created_at  ON TABLE kanban_projects TYPE datetime;
 DEFINE INDEX kp_user_idx ON TABLE kanban_projects FIELDS user_id;
 
 DEFINE TABLE kanban_tasks SCHEMAFULL;
-DEFINE FIELD user_id     ON TABLE kanban_tasks TYPE string;
-DEFINE FIELD project_id  ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD title       ON TABLE kanban_tasks TYPE string;
-DEFINE FIELD description ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD priority    ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD status      ON TABLE kanban_tasks TYPE string DEFAULT 'todo';
-DEFINE FIELD due_date    ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD position    ON TABLE kanban_tasks TYPE int DEFAULT 0;
-DEFINE FIELD created_at  ON TABLE kanban_tasks TYPE datetime;
-DEFINE FIELD updated_at  ON TABLE kanban_tasks TYPE datetime;
+DEFINE FIELD user_id       ON TABLE kanban_tasks TYPE string;
+DEFINE FIELD project_id    ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD title         ON TABLE kanban_tasks TYPE string;
+DEFINE FIELD description   ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD priority      ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD status        ON TABLE kanban_tasks TYPE string DEFAULT 'todo';
+DEFINE FIELD due_date      ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD position      ON TABLE kanban_tasks TYPE int DEFAULT 0;
+DEFINE FIELD created_by    ON TABLE kanban_tasks TYPE string DEFAULT 'user';
+DEFINE FIELD agent_context ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD created_at    ON TABLE kanban_tasks TYPE datetime;
+DEFINE FIELD updated_at    ON TABLE kanban_tasks TYPE datetime;
 
-DEFINE INDEX kt_user_idx    ON TABLE kanban_tasks FIELDS user_id;
-DEFINE INDEX kt_status_idx  ON TABLE kanban_tasks FIELDS status;
-DEFINE INDEX kt_project_idx ON TABLE kanban_tasks FIELDS project_id;
+DEFINE INDEX kt_user_idx        ON TABLE kanban_tasks FIELDS user_id;
+DEFINE INDEX kt_status_idx      ON TABLE kanban_tasks FIELDS status;
+DEFINE INDEX kt_project_idx     ON TABLE kanban_tasks FIELDS project_id;
+DEFINE INDEX kt_user_status_idx ON TABLE kanban_tasks FIELDS user_id, status;
+DEFINE INDEX kt_user_pos_idx    ON TABLE kanban_tasks FIELDS user_id, position;
+DEFINE INDEX kp_user_name_idx   ON TABLE kanban_projects FIELDS user_id, name;
 ";
 
 // ---------------------------------------------------------------------------

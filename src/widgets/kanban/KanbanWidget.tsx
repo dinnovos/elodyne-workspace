@@ -192,7 +192,15 @@ function TaskCard({
       {pm && <div className="km-card-stripe" style={{ background: pm.color }} />}
 
       <div className="km-card-body">
-        <span className="km-card-title">{task.title}</span>
+        <div className="km-card-title-row">
+          <span className="km-card-title">{task.title}</span>
+          {task.created_by === "agent" && (
+            <span
+              className="km-agent-badge"
+              title={task.agent_context ?? "Creado por el agente"}
+            >✦</span>
+          )}
+        </div>
 
         {task.description && (
           <p className="km-card-desc">{task.description}</p>

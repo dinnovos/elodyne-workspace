@@ -167,13 +167,15 @@ pub async fn create_task(
     }
 
     let input = NewKanbanTask {
-        user_id:     state.user_id.clone(),
-        project_id:  body.project_id,
-        title:       body.title.trim().to_string(),
-        description: body.description,
-        priority:    body.priority,
-        status:      body.status,
-        due_date:    body.due_date,
+        user_id:       state.user_id.clone(),
+        project_id:    body.project_id,
+        title:         body.title.trim().to_string(),
+        description:   body.description,
+        priority:      body.priority,
+        status:        body.status,
+        due_date:      body.due_date,
+        created_by:    None,
+        agent_context: None,
     };
 
     match state.kanban.create_task(input).await {

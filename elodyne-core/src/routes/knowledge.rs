@@ -173,6 +173,8 @@ pub async fn create_node(
         properties: serde_json::Value::Object(Default::default()),
         embedding: None,
         user_id,
+        created_by: None,
+        agent_context: None,
     };
     match state.store.create_node(new_node).await {
         Ok(node) => {

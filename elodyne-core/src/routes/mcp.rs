@@ -57,6 +57,9 @@ struct SaveArgs {
     /// Use knowledge_search first to find the right node IDs.
     #[schemars(default)]
     links: Option<Vec<String>>,
+    /// Optional: why you created this node (shown to the user as agent attribution).
+    #[schemars(default)]
+    agent_context: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -194,6 +197,9 @@ struct KanbanCreateTaskArgs {
     due_date: Option<String>,
     #[schemars(default)]
     project_id: Option<String>,
+    /// Optional: why you created this task (shown to the user as agent attribution).
+    #[schemars(default)]
+    agent_context: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -624,6 +630,7 @@ async fn dispatch(
             let node_type_str: String = get(&args, "node_type").unwrap_or_else(|| "atomic".to_string());
             let tags: Vec<String> = get(&args, "tags").unwrap_or_default();
             let links: Vec<String> = get(&args, "links").unwrap_or_default();
+            let agent_context: Option<String> = get(&args, "agent_context");
 
             let node_type = elodyne_memory::NodeType::try_from(node_type_str.as_str())
                 .map_err(|e| e.to_string())?;
@@ -645,6 +652,8 @@ async fn dispatch(
                 properties: serde_json::Value::Object(Default::default()),
                 embedding: None,
                 user_id: user_id.to_string(),
+                created_by: Some("agent".to_string()),
+                agent_context,
             };
             let node = store.create_node(new_node).await.map_err(|e| e.to_string())?;
 
@@ -874,13 +883,15 @@ async fn dispatch(
         "kanban_create_task" => {
             let title: String = get(&args, "title").ok_or("missing 'title'")?;
             let input = elodyne_memory::NewKanbanTask {
-                user_id:     user_id.to_string(),
-                project_id:  get(&args, "project_id"),
-                title:       title.clone(),
-                description: get(&args, "description"),
-                priority:    get(&args, "priority"),
-                status:      get(&args, "status"),
-                due_date:    get(&args, "due_date"),
+                user_id:       user_id.to_string(),
+                project_id:    get(&args, "project_id"),
+                title:         title.clone(),
+                description:   get(&args, "description"),
+                priority:      get(&args, "priority"),
+                status:        get(&args, "status"),
+                due_date:      get(&args, "due_date"),
+                created_by:    Some("agent".to_string()),
+                agent_context: get(&args, "agent_context"),
             };
             let task = state.kanban.create_task(input).await.map_err(|e| e.to_string())?;
             Ok(format!("Created task '{}' (id: {}, status: {})", task.title, task.id, task.status))

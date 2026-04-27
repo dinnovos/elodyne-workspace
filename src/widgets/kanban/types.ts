@@ -12,17 +12,19 @@ export interface KanbanProject {
 }
 
 export interface KanbanTask {
-  id:          string;
-  user_id:     string;
-  project_id?: string;
-  title:       string;
-  description?: string;
-  priority?:   TaskPriority;
-  status:      TaskStatus;
-  due_date?:   string;
-  position:    number;
-  created_at:  string;
-  updated_at:  string;
+  id:             string;
+  user_id:        string;
+  project_id?:    string;
+  title:          string;
+  description?:   string;
+  priority?:      TaskPriority;
+  status:         TaskStatus;
+  due_date?:      string;
+  position:       number;
+  created_by:     "user" | "agent";
+  agent_context?: string;
+  created_at:     string;
+  updated_at:     string;
 }
 
 export const COLUMNS: {

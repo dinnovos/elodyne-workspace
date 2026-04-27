@@ -153,6 +153,8 @@ pub struct KnowledgeNode {
     pub aliases: Vec<String>,
     pub properties: Value,
     pub user_id: String,
+    pub created_by: String,
+    pub agent_context: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -185,6 +187,8 @@ pub struct NewKnowledgeNode {
     pub properties: Value,
     pub embedding: Option<Vec<f32>>,
     pub user_id: String,
+    pub created_by: Option<String>,
+    pub agent_context: Option<String>,
 }
 
 /// Fields that can be patched on an existing node.
@@ -245,6 +249,10 @@ struct NodeRecord {
     #[serde(default)]
     properties: Value,
     user_id: String,
+    #[serde(default)]
+    created_by: Option<String>,
+    #[serde(default)]
+    agent_context: Option<String>,
     created_at: SurrealDatetime,
     updated_at: SurrealDatetime,
 }
@@ -261,6 +269,8 @@ impl NodeRecord {
             aliases: self.aliases,
             properties: self.properties,
             user_id: self.user_id,
+            created_by: self.created_by.unwrap_or_else(|| "user".to_string()),
+            agent_context: self.agent_context,
             created_at: self.created_at.0.to_rfc3339(),
             updated_at: self.updated_at.0.to_rfc3339(),
         }
@@ -346,21 +356,25 @@ impl KnowledgeStore {
             .map(|v| serde_json::to_value(v).unwrap_or(serde_json::Value::Null))
             .unwrap_or(serde_json::Value::Null);
 
+        let created_by = node.created_by.unwrap_or_else(|| "user".to_string());
+
         let mut res = self
             .db
             .query(
                 "CREATE type::thing('knowledge_node', $id) CONTENT {
-                    title:      $title,
-                    content:    $content,
-                    node_type:  $node_type,
-                    status:     'active',
-                    tags:       $tags,
-                    aliases:    $aliases,
-                    properties: $properties,
-                    embedding:  $embedding,
-                    user_id:    $user_id,
-                    created_at: time::now(),
-                    updated_at: time::now()
+                    title:         $title,
+                    content:       $content,
+                    node_type:     $node_type,
+                    status:        'active',
+                    tags:          $tags,
+                    aliases:       $aliases,
+                    properties:    $properties,
+                    embedding:     $embedding,
+                    user_id:       $user_id,
+                    created_by:    $created_by,
+                    agent_context: $agent_context,
+                    created_at:    time::now(),
+                    updated_at:    time::now()
                 }",
             )
             .bind(("id", id))
@@ -372,6 +386,8 @@ impl KnowledgeStore {
             .bind(("properties", node.properties))
             .bind(("embedding", embedding))
             .bind(("user_id", node.user_id))
+            .bind(("created_by", created_by))
+            .bind(("agent_context", node.agent_context))
             .await
             .map_err(|e| MemoryError::Storage(format!("create_node failed: {e}")))?;
 
@@ -708,6 +724,10 @@ impl KnowledgeStore {
             #[serde(default)]
             properties: Value,
             user_id: String,
+            #[serde(default)]
+            created_by: Option<String>,
+            #[serde(default)]
+            agent_context: Option<String>,
             created_at: SurrealDatetime,
             updated_at: SurrealDatetime,
             #[serde(rename = "_score", default)]
@@ -733,6 +753,8 @@ impl KnowledgeStore {
                     aliases: r.aliases,
                     properties: r.properties,
                     user_id: r.user_id,
+                    created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
+                    agent_context: r.agent_context,
                     created_at: r.created_at.0.to_rfc3339(),
                     updated_at: r.updated_at.0.to_rfc3339(),
                 },
@@ -789,6 +811,10 @@ impl KnowledgeStore {
             #[serde(default)]
             properties: Value,
             user_id: String,
+            #[serde(default)]
+            created_by: Option<String>,
+            #[serde(default)]
+            agent_context: Option<String>,
             created_at: SurrealDatetime,
             updated_at: SurrealDatetime,
             #[serde(rename = "_score", default)]
@@ -812,6 +838,8 @@ impl KnowledgeStore {
                     aliases: r.aliases,
                     properties: r.properties,
                     user_id: r.user_id,
+                    created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
+                    agent_context: r.agent_context,
                     created_at: r.created_at.0.to_rfc3339(),
                     updated_at: r.updated_at.0.to_rfc3339(),
                 },
@@ -1103,6 +1131,8 @@ impl KnowledgeStore {
             properties: serde_json::json!({ "date": date }),
             embedding: None,
             user_id: user_id.into(),
+            created_by: None,
+            agent_context: None,
         })
         .await
     }

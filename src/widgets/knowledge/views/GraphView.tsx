@@ -22,6 +22,8 @@ interface FGNode extends NodeObject {
   radius: number;
   createdAt: string;
   updatedAt: string;
+  createdBy: "user" | "agent";
+  agentContext?: string;
 }
 
 interface FGLink extends LinkObject {
@@ -172,6 +174,8 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
           radius:         count > 5 ? NODE_RADIUS * 1.25 : NODE_RADIUS,
           createdAt:      n.created_at,
           updatedAt:      n.updated_at,
+          createdBy:      n.created_by ?? "user",
+          agentContext:   n.agent_context,
         };
       }),
       links: graphData.edges
@@ -503,6 +507,23 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
         ctx.textBaseline  = "middle";
         ctx.fillStyle     = connCount >= 5 ? "#000" : "#0a0a0f";
         ctx.fillText(connCount > 99 ? "99+" : String(connCount), badgeX, badgeY);
+      }
+
+      // === Agent badge (top-left corner, accent ✦) ===
+      if (n.createdBy === "agent" && !isDimmed) {
+        const abx = x - radius * 0.72;
+        const aby = y - radius * 0.72;
+        const abR = 4.5 / globalScale;
+        ctx.beginPath();
+        ctx.arc(abx, aby, abR, 0, Math.PI * 2);
+        ctx.fillStyle = "#6366f1";
+        ctx.fill();
+        const abFontSize = Math.max(2.5, 3 / globalScale);
+        ctx.font         = `700 ${abFontSize}px sans-serif`;
+        ctx.textAlign    = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle    = "#ffffff";
+        ctx.fillText("✦", abx, aby);
       }
 
       // === Age badge (bottom-right corner, green for new nodes) ===
