@@ -1,0 +1,137 @@
+mod tasks;
+
+use std::sync::Mutex;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Manager, RunEvent, WindowEvent,
+};
+#[cfg(not(dev))]
+use tauri_plugin_shell::ShellExt;
+
+struct CoreProcess(Mutex<Option<tauri_plugin_shell::process::CommandChild>>);
+
+#[tauri::command]
+fn save_layout(app: tauri::AppHandle, layout: String) -> Result<(), String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("desktop-layout.json");
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    std::fs::write(&path, layout).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn load_layout(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("desktop-layout.json");
+
+    if path.exists() {
+        std::fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_shell::init())
+        .manage(CoreProcess(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![
+            save_layout,
+            load_layout,
+            tasks::list_projects,
+            tasks::create_project,
+            tasks::update_project,
+            tasks::delete_project,
+            tasks::list_tasks,
+            tasks::list_unassigned_tasks,
+            tasks::create_task,
+            tasks::update_task,
+            tasks::move_task,
+            tasks::delete_task,
+        ])
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir().expect("app_data_dir unavailable");
+            std::fs::create_dir_all(&data_dir).expect("failed to create app data dir");
+            let db_path = data_dir.join("tasks.db");
+            let conn = tasks::open(&db_path).expect("failed to open tasks.db");
+            app.manage(tasks::TasksDb(Mutex::new(conn)));
+
+            // In release builds, launch the bundled elodyne-core sidecar.
+            // In dev mode, start it manually: cargo run -p elodyne-core
+            #[cfg(not(dev))]
+            {
+                let sidecar = app.shell().sidecar("elodyne-core")?;
+                let (_, child) = sidecar.spawn()?;
+                *app.state::<CoreProcess>().0.lock().unwrap() = Some(child);
+            }
+
+            #[cfg(dev)]
+            eprintln!("[elodyne] Dev mode: start elodyne-core on port 3335 manually");
+
+            let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "Mostrar", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+
+            TrayIconBuilder::new()
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "quit" => {
+                        if let Some(child) =
+                            app.state::<CoreProcess>().0.lock().unwrap().take()
+                        {
+                            let _ = child.kill();
+                        }
+                        app.exit(0);
+                    }
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                })
+                .build(app)?;
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error building tauri app")
+        .run(|_app, event| {
+            if let RunEvent::ExitRequested { api, .. } = event {
+                api.prevent_exit();
+            }
+        });
+}
