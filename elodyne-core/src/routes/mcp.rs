@@ -51,6 +51,12 @@ struct SaveArgs {
     node_type: Option<String>,
     #[schemars(default)]
     tags: Option<Vec<String>>,
+    /// IDs of existing nodes to link this new node to.
+    /// REQUIRED when node_type is "daily" — daily notes must be associated
+    /// with at least one existing node (project, person, concept, etc.).
+    /// Use knowledge_search first to find the right node IDs.
+    #[schemars(default)]
+    links: Option<Vec<String>>,
 }
 
 #[allow(dead_code)]
@@ -158,7 +164,10 @@ const TOOL_DEFS: &[ToolDef] = &[
         name: "knowledge_save",
         description: "Save a note or analysis to the USER'S personal knowledge graph (elodyne). \
                       Use when the user explicitly asks to save, remember, or store something \
-                      in their own persistent memory.",
+                      in their own persistent memory. \
+                      IMPORTANT: if node_type is 'daily', you MUST provide at least one id in \
+                      'links' — call knowledge_search first to find a relevant node to connect it to. \
+                      Daily notes without a link will be rejected.",
         schema_fn: || schema::<SaveArgs>(),
     },
     ToolDef {
@@ -345,8 +354,19 @@ async fn dispatch(
             let content: String = get(&args, "content").ok_or("missing 'content'")?;
             let node_type_str: String = get(&args, "node_type").unwrap_or_else(|| "atomic".to_string());
             let tags: Vec<String> = get(&args, "tags").unwrap_or_default();
+            let links: Vec<String> = get(&args, "links").unwrap_or_default();
+
             let node_type = elodyne_memory::NodeType::try_from(node_type_str.as_str())
                 .map_err(|e| e.to_string())?;
+
+            if node_type == elodyne_memory::NodeType::Daily && links.is_empty() {
+                return Err(
+                    "daily notes must be linked to at least one existing node. \
+                     Use knowledge_search to find a relevant node (project, person, concept, etc.) \
+                     and include its id in the 'links' field.".to_string()
+                );
+            }
+
             let new_node = elodyne_memory::NewKnowledgeNode {
                 title: title.clone(),
                 content,
@@ -358,7 +378,21 @@ async fn dispatch(
                 user_id: user_id.to_string(),
             };
             let node = store.create_node(new_node).await.map_err(|e| e.to_string())?;
-            Ok(format!("Saved: '{}' (id: {})", node.title, node.id))
+
+            let mut linked = 0usize;
+            for to_id in &links {
+                if store.create_link(&node.id, to_id, elodyne_memory::RelationType::Related, None)
+                    .await.is_ok()
+                {
+                    linked += 1;
+                }
+            }
+
+            if linked > 0 {
+                Ok(format!("Saved: '{}' (id: {}) — linked to {} node(s)", node.title, node.id, linked))
+            } else {
+                Ok(format!("Saved: '{}' (id: {})", node.title, node.id))
+            }
         }
 
         "knowledge_update" => {
