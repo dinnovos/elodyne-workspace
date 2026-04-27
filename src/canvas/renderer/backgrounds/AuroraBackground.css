@@ -1,0 +1,81 @@
+.aurora-root {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.aurora-blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(100px);
+  mix-blend-mode: screen;
+  will-change: transform;
+}
+
+.aurora-b1 {
+  width: 65%;
+  height: 55%;
+  background: radial-gradient(circle, var(--accent-glow) 0%, transparent 70%);
+  top: -8%;
+  left: -8%;
+  animation: aurora-1 22s ease-in-out infinite alternate;
+}
+
+.aurora-b2 {
+  width: 55%;
+  height: 50%;
+  background: radial-gradient(circle, rgba(0, 200, 232, 0.22) 0%, transparent 70%);
+  top: 15%;
+  right: -8%;
+  animation: aurora-2 28s ease-in-out infinite alternate;
+}
+
+.aurora-b3 {
+  width: 50%;
+  height: 60%;
+  background: radial-gradient(circle, rgba(0, 215, 143, 0.18) 0%, transparent 70%);
+  bottom: -10%;
+  left: 15%;
+  animation: aurora-3 20s ease-in-out infinite alternate;
+}
+
+.aurora-b4 {
+  width: 40%;
+  height: 40%;
+  background: radial-gradient(circle, rgba(240, 80, 140, 0.16) 0%, transparent 70%);
+  top: 35%;
+  left: 38%;
+  animation: aurora-4 24s ease-in-out infinite alternate;
+}
+
+.aurora-b5 {
+  width: 35%;
+  height: 45%;
+  background: radial-gradient(circle, rgba(80, 140, 255, 0.20) 0%, transparent 70%);
+  bottom: 5%;
+  right: 10%;
+  animation: aurora-5 18s ease-in-out infinite alternate;
+}
+
+@keyframes aurora-1 {
+  from { transform: translate(0%, 0%)  scale(1);    }
+  to   { transform: translate(18%, 22%) scale(1.22); }
+}
+@keyframes aurora-2 {
+  from { transform: translate(0%, 0%)   scale(1);   }
+  to   { transform: translate(-22%, 18%) scale(0.88); }
+}
+@keyframes aurora-3 {
+  from { transform: translate(0%, 0%)   scale(1);    }
+  to   { transform: translate(12%, -28%) scale(1.18); }
+}
+@keyframes aurora-4 {
+  from { transform: translate(0%, 0%)   scale(1);    }
+  to   { transform: translate(-18%, -22%) scale(1.12); }
+}
+@keyframes aurora-5 {
+  from { transform: translate(0%, 0%)  scale(1);    }
+  to   { transform: translate(-14%, 20%) scale(1.15); }
+}

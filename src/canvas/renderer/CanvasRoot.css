@@ -1,0 +1,71 @@
+.ed-stage {
+  position: fixed;
+  inset: 0;
+  overflow: clip;
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  cursor: grab;
+}
+
+/* Separate background layer so opacity can be controlled independently */
+.ed-bg-layer {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-void);
+  opacity: var(--bg-layer-opacity, 1);
+  pointer-events: none;
+  z-index: -1;
+  transition: opacity 120ms ease;
+}
+
+/* Widgets reset the cursor so their content feels normal */
+.ed-widget {
+  cursor: default;
+}
+
+.ed-world {
+  position: absolute;
+  top: 32px; /* leave room for custom TitleBar */
+  left: 0;
+  right: 0;
+  bottom: 0;
+  transform-origin: 0 0;
+  /* Smooth viewport transitions */
+  transition: transform 300ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* While actively panning/zooming — disable transition for responsiveness */
+.ed-world.is-panning {
+  transition: none;
+}
+
+/* Empty canvas hint */
+.ed-canvas-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  user-select: none;
+  text-align: center;
+}
+
+.ed-canvas-empty-title {
+  font-size: var(--text-lg);
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.ed-canvas-empty-hint {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  margin: 0;
+  max-width: 280px;
+  line-height: 1.5;
+}

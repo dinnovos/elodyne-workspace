@@ -1,0 +1,343 @@
+/* ── Widget shell ──────────────────────────────────────────────────────────── */
+
+.ed-widget {
+  position: absolute;
+  top: 0; left: 0;
+  min-width: 280px;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--widget-shadow), 0 1px 0 var(--widget-shine) inset;
+  color: var(--text-primary);
+  overflow: hidden;
+  -webkit-font-smoothing: subpixel-antialiased;
+
+  transform-origin: center center;
+  animation: widget-enter 400ms var(--ease-out) both;
+
+  transition:
+    background   var(--dur-mid) var(--ease-out),
+    border-color var(--dur-mid) var(--ease-out),
+    box-shadow   var(--dur-mid) var(--ease-out);
+}
+
+/* ── Glass edge highlight (top light refraction) ──────────────────────────── */
+
+.ed-widget::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 1px;
+  background: var(--glass-edge-highlight);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity var(--dur-mid) var(--ease-out);
+}
+
+/* ── Active widget: focused, most opaque, full blur, highlight visible ─────── */
+
+.ed-widget.is-active {
+  background: var(--glass-active-bg);
+  backdrop-filter: var(--glass-active-blur);
+  -webkit-backdrop-filter: var(--glass-active-blur);
+  border-color: var(--glass-active-border);
+  box-shadow: var(--widget-shadow-lift), 0 1px 0 var(--widget-shine) inset;
+}
+
+.ed-widget.is-active::before {
+  opacity: 1;
+}
+
+/* ── Idle widgets: recede, more transparent, softer blur ──────────────────── */
+
+.ed-widget.is-idle {
+  background: var(--glass-idle-bg);
+  backdrop-filter: var(--glass-idle-blur);
+  -webkit-backdrop-filter: var(--glass-idle-blur);
+  border-color: var(--glass-idle-border);
+  box-shadow: var(--widget-shadow);
+}
+
+.ed-widget.is-idle:hover {
+  border-color: var(--glass-active-border);
+  box-shadow: var(--widget-shadow-lift), 0 1px 0 var(--widget-shine) inset;
+}
+
+/* Dragging — accent border, max shadow, glass frozen */
+.ed-widget.is-dragging {
+  cursor: grabbing;
+  background: var(--glass-active-bg) !important;
+  backdrop-filter: var(--glass-active-blur) !important;
+  -webkit-backdrop-filter: var(--glass-active-blur) !important;
+  box-shadow:
+    var(--widget-shadow-drag),
+    0 0 0 1.5px var(--accent),
+    0 1px 0 var(--widget-shine) inset;
+  border-color: var(--accent-border) !important;
+  transition: none;
+}
+
+/* Landing spring — triggered by drag.ts after momentum settles */
+.ed-widget.is-landing {
+  animation: widget-land 320ms var(--ease-spring);
+}
+
+/* ── Minimized — collapse to titlebar, keep original width ────────────────── */
+
+.ed-widget.is-minimized {
+  min-height: unset !important;
+  height: auto !important;
+  width: fit-content !important;
+  min-width: 170px !important;
+  overflow: visible;
+}
+
+.ed-widget.is-minimized .ed-widget-content,
+.ed-widget.is-minimized .ed-resize-handle {
+  display: none;
+}
+
+.ed-widget.is-minimized .ed-widget-titlebar {
+  border-bottom: none;
+  border-radius: var(--radius-lg);
+}
+
+
+/* ── Maximized — smooth position/size + glass transitions ─────────────────── */
+
+.ed-widget.is-maximized {
+  border-radius: var(--radius-md);
+  min-width: unset;
+  min-height: unset;
+  transition:
+    left          var(--dur-mid) var(--ease-out),
+    top           var(--dur-mid) var(--ease-out),
+    width         var(--dur-mid) var(--ease-out),
+    height        var(--dur-mid) var(--ease-out),
+    border-radius var(--dur-mid) var(--ease-out),
+    background      var(--dur-mid) var(--ease-out),
+    backdrop-filter var(--dur-slow) var(--ease-out),
+    border-color    var(--dur-mid) var(--ease-out),
+    box-shadow      var(--dur-mid) var(--ease-out);
+}
+
+/* Restore animation: spring back to saved rect */
+.ed-widget:not(.is-maximized):not(.is-dragging) {
+  transition:
+    left   var(--dur-mid) var(--ease-spring),
+    top    var(--dur-mid) var(--ease-spring),
+    width  var(--dur-mid) var(--ease-spring),
+    height var(--dur-mid) var(--ease-spring),
+    background   var(--dur-mid) var(--ease-out),
+    border-color var(--dur-mid) var(--ease-out),
+    box-shadow   var(--dur-mid) var(--ease-out);
+}
+
+/* During drag: zero transitions — engine writes DOM directly every frame */
+.ed-widget.is-dragging {
+  transition: none;
+}
+
+/* Leave animation */
+.ed-widget.is-leaving {
+  animation: widget-leave var(--dur-fast) var(--ease-out) forwards;
+  pointer-events: none;
+}
+
+/* ── Titlebar ──────────────────────────────────────────────────────────────── */
+
+.ed-widget-titlebar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  height: 36px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  cursor: grab;
+  user-select: none;
+}
+
+.ed-widget-titlebar:active { cursor: grabbing; }
+
+/* Drag grip — 6-dot grid, centered, appears on widget hover */
+.ed-widget-titlebar::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 10px;
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+  background-image:
+    radial-gradient(circle, var(--border-strong) 1.5px, transparent 1.5px),
+    radial-gradient(circle, var(--border-strong) 1.5px, transparent 1.5px),
+    radial-gradient(circle, var(--border-strong) 1.5px, transparent 1.5px),
+    radial-gradient(circle, var(--border-strong) 1.5px, transparent 1.5px),
+    radial-gradient(circle, var(--border-strong) 1.5px, transparent 1.5px),
+    radial-gradient(circle, var(--border-strong) 1.5px, transparent 1.5px);
+  background-size: 8px 5px;
+  background-position:
+    0 0, 8px 0,
+    0 5px, 8px 5px,
+    0 10px, 8px 10px;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.ed-widget:hover .ed-widget-titlebar::before { opacity: 0.5; }
+.ed-widget-titlebar:active::before { opacity: 0; }
+
+/* macOS traffic lights */
+.wt-controls {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.wt-btn {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: filter var(--dur-fast), transform var(--dur-fast);
+  /* Stop drag propagation — handled in JSX via stopPropagation */
+}
+
+.wt-btn:hover  { filter: brightness(0.75); transform: scale(1.12); }
+.wt-btn:active { filter: brightness(0.60); transform: scale(0.90); }
+
+.wt-close { background: var(--wt-close, #ff5f57); }
+.wt-min   { background: var(--wt-min,   #ffbd2e); }
+.wt-max   { background: var(--wt-max,   #28c840); }
+
+/* Ghost controls for visual balance (right side) */
+.wt-ghost {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wt-title {
+  flex: 1;
+  text-align: center;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Content ───────────────────────────────────────────────────────────────── */
+
+.ed-widget-content {
+  flex: 1;
+  overflow: auto;
+  /* No padding — each widget controls its own internal spacing */
+  font-size: var(--text-md);
+  line-height: 1.6;
+  min-height: 0; /* required for flex child with overflow:auto */
+}
+
+.ed-widget-content::-webkit-scrollbar { width: 5px; height: 5px; }
+.ed-widget-content::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius-full);
+}
+.ed-widget-content::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+}
+
+.ed-widget-unknown {
+  padding: 16px;
+  color: var(--danger);
+  font-family: var(--font-data);
+  font-size: var(--text-sm);
+}
+
+/* ── Resizing state ────────────────────────────────────────────────────────── */
+
+.ed-widget.is-resizing {
+  cursor: se-resize;
+  user-select: none;
+  box-shadow:
+    var(--widget-shadow-drag),
+    0 0 0 1.5px var(--accent),
+    0 1px 0 var(--widget-shine) inset;
+  border-color: var(--accent-border);
+  transition: none;
+}
+
+/* ── Resize handle (SE corner) ─────────────────────────────────────────────── */
+
+.ed-resize-handle {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  /* Large invisible hit area for easy grabbing */
+  width: 24px;
+  height: 24px;
+  cursor: se-resize;
+  z-index: 2;
+  touch-action: none;
+}
+
+/* Visible grip lines — inset from the hit area */
+.ed-resize-handle::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+  background-image:
+    linear-gradient(135deg,
+      transparent 40%,
+      var(--border-strong) 40%,
+      var(--border-strong) 50%,
+      transparent 50%,
+      transparent 65%,
+      var(--border-strong) 65%,
+      var(--border-strong) 75%,
+      transparent 75%
+    );
+}
+
+.ed-widget:hover .ed-resize-handle::after { opacity: 1; }
+.ed-widget.is-resizing .ed-resize-handle::after {
+  opacity: 1;
+  background-image:
+    linear-gradient(135deg,
+      transparent 40%,
+      var(--accent-bright) 40%,
+      var(--accent-bright) 50%,
+      transparent 50%,
+      transparent 65%,
+      var(--accent-bright) 65%,
+      var(--accent-bright) 75%,
+      transparent 75%
+    );
+}
