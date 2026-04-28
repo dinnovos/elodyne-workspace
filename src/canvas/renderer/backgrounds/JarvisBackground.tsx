@@ -1,66 +1,59 @@
 import { useEffect, useRef } from "react";
 
-const FG  = "rgba(160,160,165,";
-const AC  = "rgba(160,160,165,";
-const HL  = "rgba(180,180,185,";
-const DIM = "rgba(130,130,135,";
+const TAU = Math.PI * 2;
+const C1  = (a: number) => `rgba(0,212,245,${a})`;
+const C2  = (a: number) => `rgba(0,175,215,${a})`;
+const C3  = (a: number) => `rgba(0,130,175,${a})`;
+const HL  = (a: number) => `rgba(160,245,255,${a})`;
+const WH  = (a: number) => `rgba(220,250,255,${a})`;
+const ri  = (a: number, b: number) => Math.floor(a + Math.random() * (b - a));
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
-const CONSOLE_LINES: string[] = [
-  "[THINK]  analyzing user intent...",
-  "[MEMORY] querying episodic store",
-  "[MEMORY] found 4 relevant facts",
-  "[TOOL]   web_search(\"market trends\")",
-  "[FETCH]  GET api.data.io/v2/latest",
-  "[OK]     200 · 218ms · 3.1kb",
-  "[THINK]  cross-referencing entities",
-  "[TOOL]   remember(key=\"user_pref\")",
-  "[OK]     memory written · conf 0.91",
-  "[THINK]  ranking candidate responses",
-  "[OUTPUT] generating final answer...",
-  "[SCHED]  next sync in 3600s",
-  "[TOOL]   file_read(\"config.yaml\")",
-  "[OK]     parsed 42 keys",
-  "[MEMORY] embedding span #2847",
-  "[OK]     vector stored · dim 1536",
-  "[THINK]  detecting intent shift",
-  "[TOOL]   notify(user, priority=low)",
-  "[OK]     notification queued",
-  "[FETCH]  GET /api/v1/sessions",
-  "[OK]     200 · 31ms · 14 sessions",
-  "[THINK]  consolidating working mem",
-  "[MEMORY] pruning low-salience facts",
-  "[OK]     12 facts retained",
-  "[TOOL]   http_request(POST /hook)",
-  "[OK]     200 · hmac verified",
-  "[THINK]  re-ranking skill index",
-  "[OK]     84 skills active",
-  "[MEMORY] entity graph: 203 nodes",
-  "[THINK]  budget check: 0.0041 usd",
-  "[SCHED]  heartbeat ok · uptime 4h",
-  "[TOOL]   clipboard.read()",
-  "[OK]     52 bytes · text/plain",
-  "[THINK]  inferring user context...",
-  "[MEMORY] temporal link: +2 edges",
-  "[OK]     confidence delta +0.07",
+interface PanelData {
+  tl: { arcs: number[]; targets: number[] };
+  tr: { value: number; target: number };
+  bl: { bars: number[]; targets: number[] };
+  br: { value: number; target: number };
+}
+
+interface LogLine { text: string; indent: number }
+
+const LOG_TEMPLATES: LogLine[] = [
+  { text: "SYS READY : NOMINAL",  indent: 0 },
+  { text: "SECTOR #%N : ONLINE",  indent: 0 },
+  { text: "  PWR    : %V MW",     indent: 1 },
+  { text: "  SYNC   : %P%",       indent: 1 },
+  { text: "FIREWALL 0x%H OK",     indent: 0 },
+  { text: "NEURAL SYNC DONE",     indent: 0 },
+  { text: "  LATENCY: %Lms",      indent: 1 },
+  { text: "VEC SEARCH 1536D",     indent: 0 },
+  { text: "AGENT #%N EXEC",       indent: 0 },
+  { text: "  STATUS : OK",        indent: 1 },
+  { text: "MEM 0x%H ALLOC",       indent: 0 },
+  { text: "SCAN 2.4GHz...",       indent: 0 },
+  { text: "  DELTA  : +%P%",      indent: 1 },
+  { text: "CORE TEMP: %V°C",      indent: 0 },
+  { text: "ROUTING VIA 0x%H",     indent: 0 },
+  { text: "  RELAY  : UP",        indent: 1 },
+  { text: "INGEST BATCH OK",      indent: 0 },
+  { text: "PROC LOAD: %P%",       indent: 0 },
+  { text: "SECTOR #%N : IDLE",    indent: 0 },
+  { text: "  QUEUE  : %N TASKS",  indent: 1 },
+  { text: "EMBED DIM: 1536",      indent: 0 },
+  { text: "GRAPH UPD: +%N NODES", indent: 0 },
+  { text: "  LINKS  : %N NEW",    indent: 1 },
+  { text: "CONFLICT SCAN OK",     indent: 0 },
 ];
 
-// Simplified world-map dot cloud (lon/lat pairs, normalized -1..1)
-const MAP_DOTS: [number, number][] = (() => {
-  const pts: [number, number][] = [];
-  // North America
-  for (let i = 0; i < 60; i++) pts.push([-0.85 + Math.random()*0.35, 0.15 + Math.random()*0.40]);
-  // South America
-  for (let i = 0; i < 40; i++) pts.push([-0.65 + Math.random()*0.20, -0.50 + Math.random()*0.45]);
-  // Europe
-  for (let i = 0; i < 35; i++) pts.push([-0.05 + Math.random()*0.20,  0.30 + Math.random()*0.30]);
-  // Africa
-  for (let i = 0; i < 50; i++) pts.push([-0.05 + Math.random()*0.20, -0.40 + Math.random()*0.65]);
-  // Asia
-  for (let i = 0; i < 80; i++) pts.push([ 0.15 + Math.random()*0.55,  0.05 + Math.random()*0.55]);
-  // Oceania
-  for (let i = 0; i < 20; i++) pts.push([ 0.60 + Math.random()*0.20, -0.40 + Math.random()*0.25]);
-  return pts;
-})();
+function fillTemplate(tpl: LogLine): LogLine {
+  const text = tpl.text
+    .replace("%N", String(ri(10, 99)))
+    .replace("%V", rnd(20, 99).toFixed(1))
+    .replace("%P", rnd(60, 99).toFixed(1))
+    .replace("%H", Math.floor(Math.random() * 0xFFFF).toString(16).toUpperCase().padStart(4, "0"))
+    .replace("%L", String(ri(4, 28)));
+  return { text, indent: tpl.indent };
+}
 
 export function JarvisBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -71,546 +64,615 @@ export function JarvisBackground() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let animId = 0, t = 0;
-    let W = 0, H = 0;
+    let animId = 0, t = 0, scanY = 0, refreshTimer = 0;
+    let W = 0, H = 0, R = 0, cx = 0, cy = 0;
 
-    // ── Console typewriter state ───────────────────────────────────────────────
-    interface ConLine { text: string; shown: number; y: number; done: boolean }
-    let conLines: ConLine[] = [];
-    let conMsgIdx = 0, typeTimer = 0, scrollLeft = 0;
-    const TYPE_SPD = 2, LINE_H = 12, PAUSE = 20, SCROLL_STEP = 1.6;
+    // ── Corner panel data ──────────────────────────────────────────────────────
+    const data: PanelData = {
+      tl: { arcs: [0.72, 0.48, 0.85, 0.31], targets: [0.72, 0.48, 0.85, 0.31] },
+      tr: { value: 0.65, target: 0.65 },
+      bl: { bars: [0.55, 0.82, 0.38, 0.67, 0.44], targets: [0.55, 0.82, 0.38, 0.67, 0.44] },
+      br: { value: 55, target: 55 },
+    };
 
-    const nextMsg = () => CONSOLE_LINES[conMsgIdx++ % CONSOLE_LINES.length];
+    // ── Side panel state ───────────────────────────────────────────────────────
+    const logLines: LogLine[] = [];
+    let logTimer = 0;
+    // Pre-seed with a few lines so panel isn't empty on first render
+    for (let i = 0; i < 6; i++) logLines.push(fillTemplate(LOG_TEMPLATES[i % LOG_TEMPLATES.length]));
 
-    // ── Scrolling data columns (top-center panel) ──────────────────────────────
-    interface DataCol { rows: string[]; offset: number; speed: number }
-    let dataCols: DataCol[] = [];
+    const refreshData = () => {
+      data.tl.targets = data.tl.arcs.map(() => rnd(0.15, 0.95));
+      data.tr.target  = rnd(0.20, 0.95);
+      data.bl.targets = data.bl.bars.map(() => rnd(0.10, 0.95));
+      data.br.target  = ri(20, 90);
+    };
 
-    // ── Data table rows ────────────────────────────────────────────────────────
-    let midTable:  string[][] = [];
-    let botTable:  string[][] = [];
-    let rightCols: string[][] = [];
+    // ── Corner bracket frame ───────────────────────────────────────────────────
+    const brackets = (x: number, y: number, w: number, h: number, a = 0.55) => {
+      const S = 12;
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = C1(a);
+      ([[x,y,1,1],[x+w,y,-1,1],[x,y+h,1,-1],[x+w,y+h,-1,-1]] as const).forEach(([bx,by,dx,dy]) => {
+        ctx.beginPath(); ctx.moveTo(bx+dx*S,by); ctx.lineTo(bx,by); ctx.lineTo(bx,by+dy*S); ctx.stroke();
+      });
+      ctx.strokeStyle = C3(0.18); ctx.lineWidth = 0.5;
+      ctx.strokeRect(x, y, w, h);
+    };
 
-    // ── Bar chart + bell curve ─────────────────────────────────────────────────
-    let barH: number[] = [];
-    let barTarget: number[] = [];
+    // ── Hex background grid ────────────────────────────────────────────────────
+    const drawHexGrid = () => {
+      const hr = 22, hh = hr * Math.sqrt(3) / 2;
+      ctx.lineWidth = 0.45;
+      for (let row = -2; row < H / (hh * 2) + 3; row++) {
+        for (let col = -2; col < W / (hr * 1.5) + 3; col++) {
+          const hx = col * hr * 1.5;
+          const hy = row * hh * 2 + (col % 2 ? hh : 0);
+          ctx.strokeStyle = C3(0.045);
+          ctx.beginPath();
+          for (let i = 0; i < 6; i++) {
+            const a = (Math.PI / 3) * i;
+            i === 0
+              ? ctx.moveTo(hx + hr * Math.cos(a), hy + hr * Math.sin(a))
+              : ctx.lineTo(hx + hr * Math.cos(a), hy + hr * Math.sin(a));
+          }
+          ctx.closePath(); ctx.stroke();
+        }
+      }
+    };
 
-    // ── Globe ─────────────────────────────────────────────────────────────────
-    let globeAngle = 0;
+    // ── Very faint outer decoration rings ─────────────────────────────────────
+    const drawOuterDecor = () => {
+      [1.62, 1.45, 1.26, 1.08].forEach((f, i) => {
+        ctx.strokeStyle = C3(0.03 + i * 0.015);
+        ctx.lineWidth = 0.5;
+        ctx.beginPath(); ctx.arc(cx, cy, R * f, 0, TAU); ctx.stroke();
+      });
+    };
 
-    // ── Scan line ─────────────────────────────────────────────────────────────
-    let scanY = 0;
+    // ── Main HUD ring with tick marks and bright arc ───────────────────────────
+    const drawMainRing = () => {
+      const ro = R, ri2 = R * 0.90;
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
-    const ri  = (a: number, b: number) => Math.floor(a + Math.random() * (b - a));
-    const rn  = (d: number) => String(ri(0, Math.pow(10, d))).padStart(d, "0");
-    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
-
-    const panelRect = (x: number, y: number, w: number, h: number, ao = 0.20) => {
-      ctx.strokeStyle = `${FG}${ao})`;
-      ctx.lineWidth = 0.7;
-      ctx.strokeRect(x + 0.5, y + 0.5, w, h);
-      // corner brackets
-      const s = 10, bo = ao + 0.15;
-      ctx.strokeStyle = `${HL}${bo})`;
-      ctx.lineWidth = 1.2;
-      const corners: [number, number, number, number][] = [
-        [x, y, 1, 1], [x+w, y, -1, 1], [x, y+h, 1, -1], [x+w, y+h, -1, -1],
-      ];
-      corners.forEach(([cx, cy, dx, dy]) => {
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.10);
+      for (let i = 0; i < 240; i++) {
+        const a   = (TAU / 240) * i;
+        const big = i % 12 === 0, med = i % 4 === 0;
+        const len = big ? 14 : med ? 8 : 3.5;
+        const al  = big ? 0.65 : med ? 0.35 : 0.16;
+        ctx.strokeStyle = C1(al); ctx.lineWidth = big ? 1.3 : 0.7;
         ctx.beginPath();
-        ctx.moveTo(cx + dx * s, cy);
-        ctx.lineTo(cx, cy);
-        ctx.lineTo(cx, cy + dy * s);
-        ctx.stroke();
-      });
-    };
-
-    const panelLabel = (x: number, y: number, label: string) => {
-      ctx.font = `500 8px "JetBrains Mono", monospace`;
-      ctx.fillStyle = `${DIM}0.55)`;
-      ctx.textAlign = "left";
-      ctx.fillText(label, x + 4, y - 3);
-    };
-
-    // ── Build / reset scene ────────────────────────────────────────────────────
-    const buildScene = () => {
-      scanY = 0;
-      globeAngle = 0;
-
-      // Data columns: 5 cols × 40 rows of random numbers
-      dataCols = Array.from({ length: 5 }, (_, i) => ({
-        rows:  Array.from({ length: 40 }, () => rn(ri(8, 11))),
-        offset: 0,
-        speed:  0.18 + i * 0.06,
-      }));
-
-      midTable  = Array.from({ length: 12 }, () => [rn(10), rn(2), rn(10), rn(10), rn(10)]);
-      botTable  = Array.from({ length: 5  }, () => Array.from({ length: 8 }, () => rn(10)));
-      rightCols = Array.from({ length: 6  }, () => Array.from({ length: 18 }, () => rn(10)));
-
-      barH      = Array.from({ length: 22 }, () => rnd(0.1, 0.9));
-      barTarget = Array.from({ length: 22 }, () => rnd(0.1, 0.9));
-
-      // Pre-fill console
-      conLines = [];
-      conMsgIdx = 0; scrollLeft = 0;
-      const conRows = Math.floor(H * 0.22 / LINE_H);
-      for (let i = 0; i < conRows; i++) {
-        const msg = nextMsg();
-        conLines.push({ text: msg, shown: msg.length, y: H * 0.05 + LINE_H * (i + 1), done: true });
-      }
-      conLines.push({ text: nextMsg(), shown: 0, y: H * 0.05 + LINE_H * (conRows + 1), done: false });
-      typeTimer = TYPE_SPD;
-    };
-
-    // ── Draw: background fill ──────────────────────────────────────────────────
-    const drawBg = () => {
-      ctx.clearRect(0, 0, W, H);
-      // subtle grid
-      ctx.strokeStyle = `${FG}0.06)`;
-      ctx.lineWidth = 0.5;
-      const G = 40;
-      for (let x = 0; x < W; x += G) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-      for (let y = 0; y < H; y += G) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-    };
-
-    // ── Draw: progress bars (top-left) ────────────────────────────────────────
-    const drawProgressPanel = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "SYSTEM PARAMETERS");
-      panelRect(px, py, pw, ph);
-      const rows = 5;
-      const rowH = ph / (rows + 1);
-      const bw = pw * 0.55, bx = px + pw * 0.36, barHt = 4;
-      const labels = ["PROC LOAD", "MEMORY  ", "NETWORK ", "RENDER  ", "LATENCY "];
-      for (let i = 0; i < rows; i++) {
-        const ry = py + rowH * (i + 1);
-        const fill = 0.3 + 0.55 * Math.abs(Math.sin(t * (0.3 + i * 0.1) + i));
-        const pct  = (fill * 100).toFixed(0) + "%";
-        // label
-        ctx.fillStyle = `${AC}0.55)`;
-        ctx.font = `400 8px "JetBrains Mono", monospace`;
-        ctx.textAlign = "left";
-        ctx.fillText(labels[i], px + 6, ry + 4);
-        // track
-        ctx.fillStyle = `${FG}0.08)`;
-        ctx.fillRect(bx, ry, bw, barHt);
-        // three segments separated
-        const seg = bw / 3 - 1;
-        [0, 1, 2].forEach(s => {
-          const sx = bx + s * (seg + 1.5);
-          const sf = Math.min(1, Math.max(0, fill * 3 - s));
-          if (sf <= 0) return;
-          const grad = ctx.createLinearGradient(sx, 0, sx + seg * sf, 0);
-          grad.addColorStop(0, `${AC}0.15)`);
-          grad.addColorStop(1, `${AC}0.65)`);
-          ctx.fillStyle = grad;
-          ctx.fillRect(sx, ry, seg * sf, barHt);
-        });
-        // value
-        ctx.fillStyle = `${HL}0.50)`;
-        ctx.font = `400 8px "JetBrains Mono", monospace`;
-        ctx.textAlign = "right";
-        ctx.fillText(pct, px + pw - 4, ry + 4);
-      }
-    };
-
-    // ── Draw: console typewriter (left-center panel) ───────────────────────────
-    const updateConsole = () => {
-      if (scrollLeft > 0) {
-        const step = Math.min(scrollLeft, SCROLL_STEP);
-        conLines.forEach(l => { l.y -= step; });
-        scrollLeft -= step;
-        conLines = conLines.filter(l => l.y > 0);
-      }
-      typeTimer--;
-      if (typeTimer <= 0) {
-        const cur = conLines[conLines.length - 1];
-        if (!cur || cur.done) {
-          scrollLeft += LINE_H;
-          // panel bottom reference stored in draw
-          conLines.push({ text: nextMsg(), shown: 0, y: conLineBottom, done: false });
-          typeTimer = TYPE_SPD;
-        } else {
-          cur.shown++;
-          if (cur.shown >= cur.text.length) { cur.done = true; typeTimer = PAUSE; }
-          else typeTimer = TYPE_SPD;
-        }
-      }
-    };
-    let conLineBottom = 0;
-
-    const drawConsolePanel = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "SYS LOG");
-      panelRect(px, py, pw, ph);
-      ctx.font = `400 9px "JetBrains Mono", monospace`;
-      ctx.textAlign = "left";
-      const blink = Math.floor(t * 7) % 2 === 0;
-      conLineBottom = py + ph - 6;
-      conLines.forEach(l => {
-        if (l.y < py + 4 || l.y > py + ph + 2) return;
-        const fade = Math.min(1, (l.y - py) / 20);
-        const alpha = l.done ? 0.20 * fade : 0.45 * fade;
-        ctx.fillStyle = `${AC}${alpha})`;
-        const txt = l.text.slice(0, l.shown) + (!l.done && blink ? "█" : "");
-        ctx.fillText(txt, px + 5, l.y);
-      });
-    };
-
-    // ── Draw: scrolling number columns (top-center) ────────────────────────────
-    const drawDataColumns = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "DATA STREAM");
-      panelRect(px, py, pw, ph);
-      ctx.save();
-      ctx.rect(px + 1, py + 1, pw - 2, ph - 2);
-      ctx.clip();
-      const colW = pw / dataCols.length;
-      dataCols.forEach((col, ci) => {
-        col.offset = (col.offset + col.speed) % LINE_H;
-        const cx2 = px + ci * colW + 3;
-        ctx.font = `400 9px "JetBrains Mono", monospace`;
-        ctx.textAlign = "left";
-        for (let ri2 = -1; ri2 * LINE_H < ph + LINE_H; ri2++) {
-          const rowIdx = (Math.floor(col.offset / LINE_H) + ri2 + col.rows.length * 10) % col.rows.length;
-          const ry = py + ri2 * LINE_H - (col.offset % LINE_H) + LINE_H;
-          const distTop = ry - py, distBot = (py + ph) - ry;
-          const fade = Math.min(1, Math.min(distTop, distBot) / 20);
-          ctx.fillStyle = `${FG}${0.18 * fade})`;
-          ctx.fillText(col.rows[rowIdx], cx2, ry);
-        }
-      });
-      ctx.restore();
-    };
-
-    // ── Draw: mid-left data table ──────────────────────────────────────────────
-    const drawMidTable = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "DATASET ANALYSIS");
-      panelRect(px, py, pw, ph);
-      // randomly refresh a cell
-      if (Math.random() < 0.04) {
-        const r = ri(0, midTable.length), c = ri(0, midTable[0].length);
-        midTable[r][c] = rn(c === 1 ? 2 : 10);
-      }
-      const rowH2 = ph / (midTable.length + 1);
-      const colW2 = pw / (midTable[0].length + 0.5);
-      ctx.font = `400 9px "JetBrains Mono", monospace`;
-      midTable.forEach((row, ri2) => {
-        row.forEach((cell, ci) => {
-          const cx2 = px + 6 + ci * colW2;
-          const ry  = py + rowH2 * (ri2 + 1) + 4;
-          const isHot = Math.sin(t * 0.7 + ri2 * 0.3 + ci * 0.5) > 0.85;
-          ctx.fillStyle = isHot ? `${HL}0.65)` : `${FG}0.22)`;
-          ctx.textAlign = "left";
-          ctx.fillText(cell, cx2, ry);
-        });
-        // divider line
-        if (ri2 < midTable.length - 1) {
-          ctx.strokeStyle = `${FG}0.06)`;
-          ctx.lineWidth = 0.5;
-          ctx.beginPath(); ctx.moveTo(px + 3, py + rowH2*(ri2+1) + rowH2*0.7); ctx.lineTo(px+pw-3, py+rowH2*(ri2+1)+rowH2*0.7); ctx.stroke();
-        }
-      });
-    };
-
-    // ── Draw: wireframe globe + world map ──────────────────────────────────────
-    const drawGlobe = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "GEO NETWORK");
-      panelRect(px, py, pw, ph);
-      const cx2 = px + pw * 0.42, cy2 = py + ph * 0.5, R = Math.min(pw, ph) * 0.36;
-      globeAngle += 0.003;
-
-      // Latitude lines
-      ctx.strokeStyle = `${FG}0.08)`;
-      ctx.lineWidth = 0.6;
-      for (let lat = -75; lat <= 75; lat += 25) {
-        const rl = R * Math.cos((lat * Math.PI) / 180);
-        const yl = cy2 - R * Math.sin((lat * Math.PI) / 180);
-        ctx.beginPath(); ctx.ellipse(cx2, yl, rl, rl * 0.25, 0, 0, Math.PI * 2); ctx.stroke();
-      }
-      // Longitude lines
-      for (let lon = 0; lon < 180; lon += 30) {
-        const ang = (lon * Math.PI) / 180 + globeAngle;
-        ctx.beginPath();
-        ctx.ellipse(cx2, cy2, R * Math.abs(Math.cos(ang)), R, 0, 0, Math.PI * 2);
+        ctx.moveTo(Math.cos(a) * ro,       Math.sin(a) * ro);
+        ctx.lineTo(Math.cos(a) * (ro+len), Math.sin(a) * (ro+len));
         ctx.stroke();
       }
-      // Outer ring
-      ctx.strokeStyle = `${AC}0.30)`;
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.arc(cx2, cy2, R, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = `${AC}0.12)`;
-      ctx.beginPath(); ctx.arc(cx2, cy2, R * 1.08, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = `${AC}0.06)`;
-      ctx.beginPath(); ctx.arc(cx2, cy2, R * 1.18, 0, Math.PI * 2); ctx.stroke();
-
-      // World map dots projected on sphere
-      MAP_DOTS.forEach(([lon, lat]) => {
-        const adjLon = lon + globeAngle / Math.PI;
-        const nx2 = Math.cos(lat * Math.PI) * Math.sin(adjLon * Math.PI);
-        const ny2 = Math.sin(lat * Math.PI);
-        const nz = Math.cos(lat * Math.PI) * Math.cos(adjLon * Math.PI);
-        if (nz < -0.1) return; // hidden side
-        const sx = cx2 + nx2 * R;
-        const sy = cy2 - ny2 * R;
-        const brightness = 0.15 + nz * 0.45;
-        ctx.fillStyle = `${HL}${brightness})`;
-        ctx.beginPath(); ctx.arc(sx, sy, 1.1, 0, Math.PI * 2); ctx.fill();
-      });
-
-      // Rotating target ring
-      ctx.save();
-      ctx.translate(cx2, cy2);
-      ctx.rotate(globeAngle * 2);
-      ctx.strokeStyle = `${AC}0.25)`;
-      ctx.lineWidth = 0.8;
-      ctx.setLineDash([4, 6]);
-      ctx.beginPath(); ctx.arc(0, 0, R * 0.65, 0, Math.PI * 2); ctx.stroke();
-      ctx.setLineDash([]);
       ctx.restore();
 
-      // Metrics on the right side of globe panel
-      const mx = px + pw * 0.72;
-      const labels2 = ["LAT", "LON", "ALT", "SPD", "HDG", "RNG"];
-      const vals2   = [
-        (40 + Math.sin(t*0.4)*5).toFixed(4),
-        (120 + Math.cos(t*0.3)*8).toFixed(4),
-        (850 + Math.sin(t*0.6)*30).toFixed(1)+"m",
-        (320 + Math.cos(t*0.5)*15).toFixed(1)+"km/h",
-        (270 + Math.sin(t*0.2)*10).toFixed(0)+"°",
-        (1842 + Math.cos(t*0.7)*50).toFixed(0)+"km",
-      ];
-      ctx.font = `400 8px "JetBrains Mono", monospace`;
-      labels2.forEach((lbl, i) => {
-        const ry = py + ph * 0.18 + i * (ph * 0.13);
-        ctx.fillStyle = `${DIM}0.55)`;
-        ctx.textAlign = "left";
-        ctx.fillText(lbl, mx, ry);
-        ctx.fillStyle = `${HL}0.55)`;
-        ctx.textAlign = "right";
-        ctx.fillText(vals2[i], px + pw - 4, ry);
-      });
-    };
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-t * 0.06);
+      ctx.strokeStyle = C2(0.28); ctx.lineWidth = 0.9;
+      ctx.setLineDash([8, 10]);
+      ctx.beginPath(); ctx.arc(0, 0, ro * 1.055, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]); ctx.restore();
 
-    // ── Draw: right data columns ───────────────────────────────────────────────
-    const drawRightCols = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "MATRIX");
-      panelRect(px, py, pw, ph);
-      if (Math.random() < 0.06) {
-        const r = ri(0, rightCols.length), c = ri(0, rightCols[0].length);
-        rightCols[r][c] = rn(10);
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-t * 0.16);
+      for (let i = 0; i < 96; i++) {
+        const a   = (TAU / 96) * i;
+        const big = i % 8 === 0;
+        ctx.strokeStyle = C2(big ? 0.50 : 0.18); ctx.lineWidth = big ? 1.1 : 0.65;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * ri2,       Math.sin(a) * ri2);
+        ctx.lineTo(Math.cos(a) * (ri2 - (big ? 10 : 4)), Math.sin(a) * (ri2 - (big ? 10 : 4)));
+        ctx.stroke();
       }
-      ctx.save();
-      ctx.rect(px + 1, py + 1, pw - 2, ph - 2);
-      ctx.clip();
-      const colW2 = pw / rightCols.length;
-      rightCols.forEach((col, ci) => {
-        const colX = px + ci * colW2 + 3;
-        col.forEach((cell, ri2) => {
-          const ry = py + 14 + ri2 * 12;
-          if (ry > py + ph - 4) return;
-          const hot = Math.sin(t * 0.9 + ri2 * 0.4 + ci * 0.7) > 0.88;
-          ctx.font = `400 9px "JetBrains Mono", monospace`;
-          ctx.fillStyle = hot ? `${HL}0.65)` : `${FG}0.18)`;
-          ctx.textAlign = "left";
-          ctx.fillText(cell, colX, ry);
-        });
-      });
       ctx.restore();
+
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.22);
+      ctx.strokeStyle = C1(0.09); ctx.lineWidth = ro - ri2;
+      ctx.setLineDash([18, 10]);
+      ctx.beginPath(); ctx.arc(0, 0, (ro + ri2) / 2, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]); ctx.restore();
+
+      const progress = 0.52 + 0.34 * Math.abs(Math.sin(t * 0.38));
+      const aStart   = -Math.PI / 2 + t * 0.22;
+      const aEnd     = aStart + TAU * progress;
+
+      ctx.shadowBlur = 22; ctx.shadowColor = C1(0.8);
+      ctx.strokeStyle = C1(0.55); ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.arc(cx, cy, ro, aStart, aEnd); ctx.stroke();
+
+      ctx.shadowBlur = 12; ctx.shadowColor = C1(0.9);
+      ctx.strokeStyle = C1(0.82); ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.arc(cx, cy, ro, aStart, aEnd); ctx.stroke();
+
+      ctx.shadowBlur = 6; ctx.shadowColor = HL(1.0);
+      ctx.strokeStyle = HL(0.95); ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.arc(cx, cy, ro, aStart, aEnd); ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      for (let i = 0; i < 6; i++) {
+        const a = (TAU / 6) * i + t * 0.15;
+        ctx.shadowBlur = 10; ctx.shadowColor = C1(0.9);
+        ctx.strokeStyle = C1(0.80); ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(cx, cy, ro * 1.015, a - 0.12, a + 0.12); ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
     };
 
-    // ── Draw: bottom wide table ────────────────────────────────────────────────
-    const drawBotTable = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "QUERY RESULTS");
-      panelRect(px, py, pw, ph);
-      if (Math.random() < 0.05) {
-        const r = ri(0, botTable.length), c = ri(0, botTable[0].length);
-        botTable[r][c] = rn(10);
-      }
-      const rowH2 = (ph - 12) / (botTable.length + 1);
-      const colW2 = pw / (botTable[0].length + 0.4);
-      ctx.font = `400 9px "JetBrains Mono", monospace`;
-      botTable.forEach((row, ri2) => {
-        row.forEach((cell, ci) => {
-          const cx2 = px + 4 + ci * colW2;
-          const ry  = py + 14 + rowH2 * (ri2 + 0.8);
-          const hot = Math.sin(t * 0.6 + ri2 * 0.5 + ci * 0.3) > 0.88;
-          ctx.fillStyle = hot ? `${HL}0.65)` : `${FG}0.20)`;
-          ctx.textAlign = "left";
-          ctx.fillText(cell, cx2, ry);
-        });
-      });
-    };
+    // ── Radar sweep ────────────────────────────────────────────────────────────
+    const drawRadar = () => {
+      const rR = R * 0.84, sweepA = t * 0.85, trailLen = Math.PI * 0.55;
 
-    // ── Draw: bell curve chart ─────────────────────────────────────────────────
-    const drawBellCurve = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "DISTRIBUTION");
-      panelRect(px, py, pw, ph);
-      const bx = px + 6, bw2 = pw - 12, by = py + ph - 10, bh2 = ph - 20;
-      const mu = 0.5 + 0.15 * Math.sin(t * 0.3);
-      const sigma = 0.12 + 0.04 * Math.cos(t * 0.5);
-      // axis
-      ctx.strokeStyle = `${FG}0.18)`;
-      ctx.lineWidth = 0.6;
-      ctx.beginPath(); ctx.moveTo(bx, py + 8); ctx.lineTo(bx, by); ctx.lineTo(bx + bw2, by); ctx.stroke();
-      // fill
-      ctx.beginPath();
-      ctx.moveTo(bx, by);
-      for (let i = 0; i <= bw2; i++) {
-        const xi = i / bw2;
-        const gauss = Math.exp(-0.5 * ((xi - mu) / sigma) ** 2);
-        ctx.lineTo(bx + i, by - gauss * bh2 * 0.85);
-      }
-      ctx.lineTo(bx + bw2, by);
-      ctx.closePath();
-      const grad = ctx.createLinearGradient(0, by - bh2, 0, by);
-      grad.addColorStop(0, `${AC}0.35)`);
-      grad.addColorStop(1, `${AC}0.04)`);
+      ctx.save(); ctx.translate(cx, cy);
+      const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, rR);
+      grad.addColorStop(0, C1(0.08));
+      grad.addColorStop(0.7, C1(0.04));
+      grad.addColorStop(1, C1(0.00));
       ctx.fillStyle = grad;
-      ctx.fill();
-      // line
-      ctx.strokeStyle = `${HL}0.60)`;
-      ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let i = 0; i <= bw2; i++) {
-        const xi = i / bw2;
-        const gauss = Math.exp(-0.5 * ((xi - mu) / sigma) ** 2);
-        i === 0 ? ctx.moveTo(bx + i, by - gauss * bh2 * 0.85) : ctx.lineTo(bx + i, by - gauss * bh2 * 0.85);
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, rR, sweepA - trailLen, sweepA);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = C2(0.22); ctx.lineWidth = 0.7;
+      ctx.beginPath(); ctx.arc(cx, cy, rR, 0, TAU); ctx.stroke();
+
+      ctx.shadowBlur = 12; ctx.shadowColor = C1(0.85);
+      ctx.strokeStyle = C1(0.70); ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(sweepA) * rR, cy + Math.sin(sweepA) * rR);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      for (let i = 0; i < 5; i++) {
+        const ba = (TAU / 5) * i + 0.4;
+        const br2 = rR * (0.3 + 0.6 * ((i * 0.618) % 1));
+        const bx = cx + Math.cos(ba) * br2, by = cy + Math.sin(ba) * br2;
+        const age = ((sweepA - ba) % TAU + TAU) % TAU;
+        const fade = Math.max(0, 1 - age / (Math.PI * 0.8));
+        if (fade > 0.05) {
+          ctx.shadowBlur = 8; ctx.shadowColor = C1(fade);
+          ctx.fillStyle = C1(fade * 0.9);
+          ctx.beginPath(); ctx.arc(bx, by, 3, 0, TAU); ctx.fill();
+          ctx.shadowBlur = 0;
+        }
       }
-      ctx.stroke();
     };
 
-    // ── Draw: bar chart ────────────────────────────────────────────────────────
-    const drawBarChart = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "SIGNAL");
-      panelRect(px, py, pw, ph);
-      const bx = px + 4, bw2 = pw - 8, by = py + ph - 8, bh2 = ph - 16;
-      const n = barH.length, bw = bw2 / n - 1;
-      barH.forEach((h, i) => {
-        barH[i] += (barTarget[i] - h) * 0.04;
-        if (Math.abs(barH[i] - barTarget[i]) < 0.01) barTarget[i] = rnd(0.05, 0.95);
-        const hh = h * bh2;
-        const bright = 0.25 + h * 0.45;
-        ctx.fillStyle = `${AC}${bright})`;
-        ctx.fillRect(bx + i * (bw + 1), by - hh, bw, hh);
-      });
-      // baseline
-      ctx.strokeStyle = `${FG}0.18)`;
-      ctx.lineWidth = 0.6;
-      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + bw2, by); ctx.stroke();
-    };
-
-    // ── Draw: scan line overlay ────────────────────────────────────────────────
-    const drawScan = () => {
-      scanY = (scanY + 0.6) % H;
-      const sg = ctx.createLinearGradient(0, scanY - 40, 0, scanY + 40);
-      sg.addColorStop(0,   `${FG}0)`);
-      sg.addColorStop(0.45,`${FG}0.025)`);
-      sg.addColorStop(0.5, `${FG}0.05)`);
-      sg.addColorStop(0.55,`${FG}0.025)`);
-      sg.addColorStop(1,   `${FG}0)`);
-      ctx.fillStyle = sg;
-      ctx.fillRect(0, scanY - 40, W, 80);
-    };
-
-    // ── Top-right circular HUD ─────────────────────────────────────────────────
-    const drawHUD = (px: number, py: number, pw: number, ph: number) => {
-      panelLabel(px, py, "CORE STATUS");
-      panelRect(px, py, pw, ph);
-      const cx2 = px + pw * 0.38, cy2 = py + ph * 0.5;
-      const R = Math.min(pw, ph) * 0.35;
-      // rings
-      [1, 0.72, 0.48].forEach((f, i) => {
-        ctx.strokeStyle = `${AC}${0.12 + i * 0.05})`;
-        ctx.lineWidth = 0.7;
-        ctx.beginPath(); ctx.arc(cx2, cy2, R*f, 0, Math.PI*2); ctx.stroke();
-      });
-      // dashed outer ring
-      ctx.save();
-      ctx.translate(cx2, cy2);
-      ctx.rotate(t * 0.4);
-      ctx.strokeStyle = `${FG}0.20)`;
-      ctx.lineWidth = 0.8;
-      ctx.setLineDash([5, 7]);
-      ctx.beginPath(); ctx.arc(0, 0, R * 1.14, 0, Math.PI*2); ctx.stroke();
+    // ── Inner concentric rings ─────────────────────────────────────────────────
+    const drawInnerRings = () => {
+      const rA = R * 0.72;
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-t * 0.18);
+      ctx.strokeStyle = C2(0.28); ctx.lineWidth = 0.9;
+      ctx.setLineDash([12, 7]);
+      ctx.beginPath(); ctx.arc(0, 0, rA, 0, TAU); ctx.stroke();
       ctx.setLineDash([]);
+      [0, Math.PI/2, Math.PI, Math.PI*1.5].forEach(a => {
+        ctx.shadowBlur = 10; ctx.shadowColor = C1(0.85);
+        ctx.strokeStyle = C1(0.80); ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(0, 0, rA, a - 0.22, a + 0.22); ctx.stroke();
+        ctx.shadowBlur = 0;
+      });
       ctx.restore();
-      // radar sweep
-      const sweepEnd = t * 0.8, sweepStart = sweepEnd - Math.PI * 0.5;
-      ctx.save();
-      ctx.beginPath(); ctx.moveTo(cx2, cy2); ctx.arc(cx2, cy2, R, sweepStart, sweepEnd); ctx.closePath();
-      const cg = ctx.createRadialGradient(cx2, cy2, 0, cx2, cy2, R);
-      cg.addColorStop(0, `${AC}0)`);
-      cg.addColorStop(1, `${AC}0.10)`);
-      ctx.fillStyle = cg; ctx.fill();
-      ctx.strokeStyle = `${HL}0.50)`; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(cx2, cy2);
-      ctx.lineTo(cx2 + R * Math.cos(sweepEnd), cy2 + R * Math.sin(sweepEnd));
-      ctx.stroke();
+
+      const rB = R * 0.56;
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.26);
+      const SEG = 48;
+      for (let i = 0; i < SEG; i++) {
+        const a   = (TAU / SEG) * i;
+        const lit = Math.sin(t * 1.4 + i * 0.45) > 0.45;
+        ctx.strokeStyle = lit ? C1(0.80) : C2(0.20);
+        ctx.lineWidth   = lit ? 2.8 : 1.1;
+        if (lit) { ctx.shadowBlur = 6; ctx.shadowColor = C1(0.7); }
+        ctx.beginPath(); ctx.arc(0, 0, rB, a, a + TAU/SEG - 0.06); ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
       ctx.restore();
-      // crosshairs
-      ctx.strokeStyle = `${AC}0.28)`;
-      ctx.lineWidth = 0.6;
-      ctx.beginPath(); ctx.moveTo(cx2 - R, cy2); ctx.lineTo(cx2 + R, cy2); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx2, cy2 - R); ctx.lineTo(cx2, cy2 + R); ctx.stroke();
-      // status text right of HUD
-      const sx = px + pw * 0.65;
-      const rows2 = [
-        ["PROC", `${(45 + Math.sin(t*0.7)*25).toFixed(1)}%`],
-        ["MEM",  `${(58 + Math.cos(t*0.5)*15).toFixed(1)}%`],
-        ["NET",  `${(Math.abs(Math.sin(t*1.1))*940).toFixed(0)}KB/s`],
-        ["LAT",  `${(14 + Math.abs(Math.sin(t*2))*7).toFixed(0)}ms`],
-        ["NODES",`${84 + (Math.floor(t) % 8)}`],
-        ["UPTIME","4h 12m"],
+
+      const rC = R * 0.38;
+      ctx.strokeStyle = C2(0.30); ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.arc(cx, cy, rC, 0, TAU); ctx.stroke();
+      const arcC = -Math.PI/2 + t * 0.55;
+      ctx.shadowBlur = 14; ctx.shadowColor = C1(0.9);
+      ctx.strokeStyle = C1(0.88); ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(cx, cy, rC, arcC, arcC + Math.PI * 0.85); ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.08);
+      for (let i = 0; i < 8; i++) {
+        const a = (TAU / 8) * i;
+        ctx.strokeStyle = C2(0.16); ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * rC, Math.sin(a) * rC);
+        ctx.lineTo(Math.cos(a) * rA, Math.sin(a) * rA);
+        ctx.stroke();
+        const pulse = 0.5 + 0.5 * Math.sin(t * 2 + i);
+        ctx.shadowBlur = 6 * pulse; ctx.shadowColor = C1(pulse);
+        ctx.fillStyle = C1(0.60 + 0.30 * pulse);
+        ctx.beginPath(); ctx.arc(Math.cos(a)*rC, Math.sin(a)*rC, 2.5, 0, TAU); ctx.fill();
+        ctx.fillStyle = C2(0.35);
+        ctx.beginPath(); ctx.arc(Math.cos(a)*rA, Math.sin(a)*rA, 2, 0, TAU); ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+      ctx.restore();
+    };
+
+    // ── Arc reactor core ───────────────────────────────────────────────────────
+    const drawCore = () => {
+      const cR = R * 0.19;
+
+      ctx.shadowBlur = 28; ctx.shadowColor = C1(0.75);
+      ctx.strokeStyle = C1(0.65); ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(cx, cy, cR, 0, TAU); ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(t * 0.75);
+      for (let i = 0; i < 6; i++) {
+        const a   = (TAU / 6) * i;
+        const al  = 0.38 + 0.28 * Math.abs(Math.sin(t * 1.8 + i));
+        ctx.strokeStyle = C1(al); ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * cR * 0.28, Math.sin(a) * cR * 0.28);
+        ctx.lineTo(Math.cos(a + Math.PI/6) * cR * 0.86, Math.sin(a + Math.PI/6) * cR * 0.86);
+        ctx.lineTo(Math.cos(a - Math.PI/6) * cR * 0.86, Math.sin(a - Math.PI/6) * cR * 0.86);
+        ctx.closePath(); ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-t * 1.1);
+      ctx.strokeStyle = C2(0.50); ctx.lineWidth = 1;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.arc(0, 0, cR * 0.62, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]); ctx.restore();
+
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, cR * 0.40);
+      g.addColorStop(0, WH(0.92));
+      g.addColorStop(0.45, C1(0.65));
+      g.addColorStop(1, C1(0.00));
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, cR * 0.40, 0, TAU); ctx.fill();
+
+      ctx.shadowBlur = 22; ctx.shadowColor = WH(0.9);
+      ctx.strokeStyle = WH(0.90); ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(cx, cy, cR * 0.20, 0, TAU); ctx.stroke();
+      ctx.shadowBlur = 0;
+    };
+
+    // ── 8 data labels around main ring ─────────────────────────────────────────
+    const LABEL_KEYS = ["CPU","MEM","NET","LAT","PROC","VEC","SYN","I/O"];
+    let labelVals = LABEL_KEYS.map(() => "---");
+    const updateLabels = () => {
+      labelVals = [
+        `${(30+Math.sin(t*0.7)*20).toFixed(1)}%`,
+        `${(55+Math.cos(t*0.5)*15).toFixed(1)}%`,
+        `${(Math.abs(Math.sin(t*1.1))*840).toFixed(0)}KB`,
+        `${(12+Math.abs(Math.sin(t*2.1))*8).toFixed(0)}ms`,
+        `${(70+Math.sin(t*0.9)*20).toFixed(0)}`,
+        `1536`,
+        `OK`,
+        `${(Math.abs(Math.cos(t*0.8))*520).toFixed(0)}MB`,
       ];
-      ctx.font = `400 8px "JetBrains Mono", monospace`;
-      rows2.forEach(([k, v], i) => {
-        const ry = py + ph * 0.18 + i * (ph / 7.5);
-        ctx.fillStyle = `${DIM}0.55)`; ctx.textAlign = "left";  ctx.fillText(k, sx, ry);
-        ctx.fillStyle = `${HL}0.55)`; ctx.textAlign = "right"; ctx.fillText(v, px + pw - 4, ry);
+    };
+
+    const drawRingLabels = () => {
+      updateLabels();
+      const lr = R * 1.14;
+      ctx.font = `500 9px "JetBrains Mono", monospace`;
+      LABEL_KEYS.forEach((key, i) => {
+        const a  = (TAU / 8) * i - Math.PI / 2;
+        const lx = cx + Math.cos(a) * lr;
+        const ly = cy + Math.sin(a) * lr;
+        ctx.textAlign = "center";
+        ctx.fillStyle = C2(0.40);
+        ctx.fillText(key, lx, ly - 7);
+        ctx.fillStyle = HL(0.70);
+        ctx.fillText(labelVals[i], lx, ly + 4);
       });
     };
 
-    // ── Main draw loop ─────────────────────────────────────────────────────────
+    // ── Panel TL: 4 arc gauges ─────────────────────────────────────────────────
+    const drawTLPanel = (px: number, py: number) => {
+      const pw = 168, ph = 132;
+      brackets(px, py, pw, ph);
+      ctx.fillStyle = C2(0.38); ctx.font = `600 8px "JetBrains Mono", monospace`;
+      ctx.textAlign = "left"; ctx.fillText("SYSTEM LOAD", px + 6, py + 13);
+
+      const positions: [number, number][] = [
+        [px+34, py+52], [px+90, py+52], [px+146, py+52],
+        [px+62,  py+102],
+      ];
+      const gR = 20;
+      data.tl.arcs.forEach((v, i) => {
+        data.tl.arcs[i] += (data.tl.targets[i] - v) * 0.018;
+        const [gx, gy] = positions[i];
+        ctx.strokeStyle = C3(0.18); ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.arc(gx, gy, gR, Math.PI*0.65, Math.PI*2.35); ctx.stroke();
+        const fe = Math.PI*0.65 + Math.PI*1.7 * data.tl.arcs[i];
+        ctx.shadowBlur = 7; ctx.shadowColor = C1(0.8);
+        ctx.strokeStyle = C1(0.85); ctx.lineWidth = 3.5;
+        ctx.beginPath(); ctx.arc(gx, gy, gR, Math.PI*0.65, fe); ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = HL(0.75); ctx.font = `600 8px "JetBrains Mono", monospace`;
+        ctx.textAlign = "center";
+        ctx.fillText((data.tl.arcs[i]*100).toFixed(0), gx, gy+3);
+      });
+      const labels = ["ALG","MEM","NET","GPU"];
+      labels.forEach((lbl, i) => {
+        const by = py + 28 + i * 22;
+        const fill = 0.25 + 0.65 * Math.abs(Math.sin(t*0.6+i*0.8));
+        ctx.fillStyle = C3(0.14); ctx.fillRect(px+100, by, 58, 4);
+        ctx.shadowBlur = 3; ctx.shadowColor = C1(0.7);
+        ctx.fillStyle = C1(0.70); ctx.fillRect(px+100, by, 58*fill, 4);
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = C2(0.40); ctx.font = `500 8px "JetBrains Mono", monospace`;
+        ctx.textAlign = "left"; ctx.fillText(lbl, px+100, by-3);
+      });
+    };
+
+    // ── Panel TR: large dial + mini bars ──────────────────────────────────────
+    const drawTRPanel = (px: number, py: number) => {
+      const pw = 168, ph = 132;
+      brackets(px, py, pw, ph);
+      ctx.fillStyle = C2(0.38); ctx.font = `600 8px "JetBrains Mono", monospace`;
+      ctx.textAlign = "left"; ctx.fillText("CORE STATUS", px + 6, py + 13);
+
+      data.tr.value += (data.tr.target - data.tr.value) * 0.018;
+      const dR = 44, dCx = px + pw*0.62, dCy = py + ph*0.58;
+      const gs = Math.PI*1.12, ge = Math.PI*1.88;
+      const gv = gs + (ge - gs) * data.tr.value;
+
+      ctx.strokeStyle = C3(0.18); ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(dCx, dCy, dR, gs, ge); ctx.stroke();
+      ctx.shadowBlur = 10; ctx.shadowColor = C1(0.85);
+      ctx.strokeStyle = C1(0.88); ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(dCx, dCy, dR, gs, gv); ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      for (let i = 0; i <= 10; i++) {
+        const a  = gs + (ge - gs) * (i / 10);
+        const lg = i % 2 === 0;
+        ctx.strokeStyle = C2(lg ? 0.52 : 0.24); ctx.lineWidth = lg ? 1.2 : 0.7;
+        ctx.beginPath();
+        ctx.moveTo(dCx + Math.cos(a)*(dR-5),  dCy + Math.sin(a)*(dR-5));
+        ctx.lineTo(dCx + Math.cos(a)*(dR+(lg?9:4)), dCy + Math.sin(a)*(dR+(lg?9:4)));
+        ctx.stroke();
+      }
+      ctx.fillStyle = WH(0.92); ctx.font = `700 17px "JetBrains Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.fillText((data.tr.value*100).toFixed(0), dCx, dCy+6);
+      ctx.fillStyle = C2(0.50); ctx.font = `400 7px "JetBrains Mono", monospace`;
+      ctx.fillText("%", dCx, dCy+17);
+
+      ctx.shadowBlur = 8; ctx.shadowColor = WH(0.9);
+      ctx.strokeStyle = WH(0.88); ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(dCx, dCy);
+      ctx.lineTo(dCx + Math.cos(gv)*(dR-10), dCy + Math.sin(gv)*(dR-10)); ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      for (let i = 0; i < 5; i++) {
+        const by = py + 24 + i * 22;
+        const fill = 0.2 + 0.7 * Math.abs(Math.sin(t*0.8+i*0.7));
+        ctx.fillStyle = C3(0.14); ctx.fillRect(px+7, by, 52, 4);
+        ctx.shadowBlur = 3; ctx.shadowColor = C1(0.7);
+        ctx.fillStyle = i%2===0 ? C1(0.72) : C2(0.55);
+        ctx.fillRect(px+7, by, 52*fill, 4); ctx.shadowBlur = 0;
+      }
+    };
+
+    // ── Panel BL: waveform + bar graph ────────────────────────────────────────
+    const drawBLPanel = (px: number, py: number) => {
+      const pw = 168, ph = 112;
+      brackets(px, py, pw, ph);
+      ctx.fillStyle = C2(0.38); ctx.font = `600 8px "JetBrains Mono", monospace`;
+      ctx.textAlign = "left"; ctx.fillText("SIGNAL ANALYSIS", px + 6, py + 13);
+
+      ctx.shadowBlur = 7; ctx.shadowColor = C1(0.75);
+      ctx.strokeStyle = C1(0.72); ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      for (let x2 = 0; x2 <= pw - 14; x2++) {
+        const xn = x2 / (pw - 14);
+        const yv = (py + ph*0.48) + Math.sin(xn*Math.PI*7 + t*3.2) * 14 * Math.sin(xn*Math.PI);
+        x2 === 0 ? ctx.moveTo(px+7+x2, yv) : ctx.lineTo(px+7+x2, yv);
+      }
+      ctx.stroke(); ctx.shadowBlur = 0;
+
+      data.bl.bars.forEach((v, i) => {
+        data.bl.bars[i] += (data.bl.targets[i] - v) * 0.015;
+        const bx  = px + 12 + i * (pw / 5.8);
+        const bht = (ph * 0.32) * data.bl.bars[i];
+        const lit = Math.sin(t*1.3+i*0.9) > 0.55;
+        ctx.shadowBlur = lit ? 5 : 0; ctx.shadowColor = C1(0.8);
+        ctx.fillStyle = lit ? C1(0.85) : C2(0.40);
+        ctx.fillRect(bx, py+ph-10-bht, pw/7.5, bht);
+        ctx.shadowBlur = 0;
+      });
+    };
+
+    // ── Panel BR: gauge + data grid ───────────────────────────────────────────
+    const drawBRPanel = (px: number, py: number) => {
+      const pw = 168, ph = 112;
+      brackets(px, py, pw, ph);
+      ctx.fillStyle = C2(0.38); ctx.font = `600 8px "JetBrains Mono", monospace`;
+      ctx.textAlign = "left"; ctx.fillText("CORE METRICS", px + 6, py + 13);
+
+      data.br.value += (data.br.target - data.br.value) * 0.015;
+      const gR = 34, gCx = px+52, gCy = py+ph*0.60;
+      const gs = Math.PI*1.18, ge = Math.PI*1.82;
+      const gv = gs + (ge - gs) * (data.br.value / 100);
+
+      ctx.strokeStyle = C3(0.18); ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(gCx, gCy, gR, gs, ge); ctx.stroke();
+      ctx.shadowBlur = 10; ctx.shadowColor = C1(0.85);
+      ctx.strokeStyle = C1(0.88); ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.arc(gCx, gCy, gR, gs, gv); ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      ctx.shadowBlur = 8; ctx.shadowColor = WH(0.85);
+      ctx.strokeStyle = WH(0.88); ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(gCx, gCy);
+      ctx.lineTo(gCx + Math.cos(gv)*(gR-8), gCy + Math.sin(gv)*(gR-8)); ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = WH(0.90); ctx.font = `700 14px "JetBrains Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.fillText(data.br.value.toFixed(0), gCx, gCy+5);
+
+      for (let i = 0; i < 5; i++) {
+        const ry  = py + 24 + i * 18;
+        const fill = 0.18 + 0.72 * Math.abs(Math.sin(t*0.75+i*1.2));
+        ctx.fillStyle = C3(0.14); ctx.fillRect(px+pw-50, ry, 40, 4);
+        ctx.fillStyle = i%2===0 ? C1(0.72) : C2(0.52);
+        ctx.fillRect(px+pw-50, ry, 40*fill, 4);
+      }
+    };
+
+    // ── LEFT: scrolling process log (bottom-anchored) ─────────────────────────
+    const drawLeftConsole = (px: number, py: number, pw: number, ph: number) => {
+      if (ph < 60) return;
+      brackets(px, py, pw, ph, 0.42);
+
+      // Subtle background tint
+      ctx.fillStyle = C3(0.03);
+      ctx.fillRect(px + 1, py + 1, pw - 2, ph - 2);
+
+      // ── Header row
+      ctx.font = `600 8px "JetBrains Mono", monospace`;
+      ctx.fillStyle = C2(0.45);
+      ctx.textAlign = "left";  ctx.fillText("PROCESS LOG", px + 6, py + 13);
+      const hBlink = Math.sin(t * 4) > 0;
+      ctx.fillStyle = hBlink ? C1(0.80) : C3(0.30);
+      ctx.textAlign = "right"; ctx.fillText("● LIVE", px + pw - 6, py + 13);
+
+      // Dividers
+      ctx.strokeStyle = C3(0.22); ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(px+1, py+17); ctx.lineTo(px+pw-1, py+17); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(px+1, py+ph-15); ctx.lineTo(px+pw-1, py+ph-15); ctx.stroke();
+
+      // ── Update log: new line every ~48 frames
+      logTimer++;
+      if (logTimer >= 48) {
+        logTimer = 0;
+        const tpl = LOG_TEMPLATES[ri(0, LOG_TEMPLATES.length)];
+        logLines.push(fillTemplate(tpl));
+        if (logLines.length > 40) logLines.shift();
+      }
+
+      // Lines area
+      const lineH   = 11;
+      const areaY1  = py + 19;
+      const areaY2  = py + ph - 17;
+      const areaH   = areaY2 - areaY1;
+      const maxLines = Math.floor(areaH / lineH);
+      const slice    = logLines.slice(-maxLines);
+
+      // Address counter — increments for each non-indented line
+      let addr = 0xA100 + Math.max(0, logLines.length - slice.length);
+
+      ctx.font = `500 7.5px "JetBrains Mono", monospace`;
+      slice.forEach((line, i) => {
+        // Anchor to bottom: line 0 = oldest = topmost visible
+        const fy      = areaY2 - (slice.length - 1 - i) * lineH;
+        const isLast  = i === slice.length - 1;
+        const ageFrac = i / Math.max(slice.length - 1, 1);
+        const bright  = 0.14 + ageFrac * 0.72;
+
+        if (line.indent > 0) {
+          // Sub-item: indented, no address prefix, dimmer
+          ctx.fillStyle  = C2(bright * 0.65);
+          ctx.textAlign  = "left";
+          ctx.fillText(line.text, px + 38, fy);
+        } else {
+          // Address column
+          const addrStr = `${addr.toString(16).toUpperCase()}`;
+          addr++;
+          ctx.fillStyle = C3(bright * 0.55);
+          ctx.textAlign = "left";
+          ctx.fillText(addrStr, px + 7, fy);
+
+          // Separator dot
+          ctx.fillStyle = C3(bright * 0.35);
+          ctx.fillText("›", px + 30, fy);
+
+          // Content
+          ctx.fillStyle = isLast ? HL(Math.min(bright + 0.18, 0.95)) : C1(bright * 0.88);
+          ctx.fillText(line.text, px + 38, fy);
+        }
+      });
+
+      // Blinking cursor on the last line (bottom)
+      if (slice.length > 0 && Math.sin(t * 9) > 0) {
+        const lastLine = slice[slice.length - 1];
+        const cursorX  = px + 38 + ctx.measureText(lastLine.text).width + 2;
+        ctx.fillStyle  = C1(0.85);
+        ctx.fillRect(cursorX, areaY2 - 8, 4, 7);
+      }
+
+      // ── Status strip
+      ctx.font = `500 7px "JetBrains Mono", monospace`;
+      ctx.fillStyle = C3(0.40);
+      ctx.textAlign = "left";
+      ctx.fillText(`LINES: ${logLines.length.toString().padStart(4, "0")}`, px + 6, py + ph - 5);
+      ctx.fillStyle = C2(0.32);
+      ctx.textAlign = "right";
+      ctx.fillText(`0x${(0xA100 + logLines.length).toString(16).toUpperCase()}`, px + pw - 6, py + ph - 5);
+    };
+
+// ── Scan line ──────────────────────────────────────────────────────────────
+    const drawScan = () => {
+      scanY = (scanY + 0.55) % H;
+      const g = ctx.createLinearGradient(0, scanY-28, 0, scanY+28);
+      g.addColorStop(0,   C1(0));
+      g.addColorStop(0.5, C1(0.028));
+      g.addColorStop(1,   C1(0));
+      ctx.fillStyle = g;
+      ctx.fillRect(0, scanY-28, W, 56);
+    };
+
+    // ── Main loop ──────────────────────────────────────────────────────────────
     const draw = () => {
-      t += 0.007;
-      drawBg();
+      t += 0.008;
+      ctx.clearRect(0, 0, W, H);
 
-      const pad = W * 0.012;
-      const col1w = W * 0.30, col2w = W * 0.34, col3w = W * 0.32;
-      const col1x = pad, col2x = col1x + col1w + pad, col3x = col2x + col2w + pad;
+      if (++refreshTimer > 200) { refreshTimer = 0; refreshData(); }
 
-      const row1h = H * 0.27, row2h = H * 0.36, row3h = H * 0.28;
-      const row1y = pad, row2y = row1y + row1h + pad, row3y = row2y + row2h + pad;
+      drawHexGrid();
+      drawOuterDecor();
+      drawMainRing();
+      drawRadar();
+      drawInnerRings();
+      drawCore();
+      drawRingLabels();
 
-      // Top row
-      drawProgressPanel(col1x, row1y, col1w - pad, row1h - pad);
-      drawDataColumns   (col2x, row1y, col2w - pad, row1h - pad);
-      drawHUD           (col3x, row1y, col3w - pad, row1h - pad);
+      const m = 16;
+      const cornerH_top = 148; // 16 + 132
+      const cornerH_bot = 128; // H - height of BL/BR
+      const sideGap = 12;
+      const sidePanelY  = cornerH_top + sideGap;
+      const sidePanelH  = H - cornerH_top - cornerH_bot - sideGap * 2;
+      const sidePanelW  = 168;
 
-      // Mid row
-      drawMidTable  (col1x, row2y, col1w - pad, row2h - pad);
-      drawGlobe     (col2x, row2y, col2w - pad, row2h - pad);
-      drawRightCols (col3x, row2y, col3w - pad * 3, row2h - pad);
+      drawTLPanel(m, m);
+      drawTRPanel(W - 184, m);
+      drawBLPanel(m, H - cornerH_bot);
+      drawBRPanel(W - 184, H - cornerH_bot);
 
-      // Bot row
-      drawBotTable  (col1x, row3y, col1w + col2w - pad, row3h - pad);
-      drawBellCurve (col3x, row3y, (col3w - pad * 2) * 0.54, row3h - pad);
-      drawBarChart  (col3x + (col3w - pad * 2) * 0.56 + pad, row3y, (col3w - pad * 2) * 0.44, row3h - pad);
-
-      // Console overlay on left-mid panel (drawn on top)
-      drawConsolePanel(col1x, row2y, col1w - pad, row2h - pad);
-      updateConsole();
+      // Side panels — only if enough vertical space
+      if (sidePanelH > 80) {
+        drawLeftConsole(m, sidePanelY, sidePanelW, sidePanelH);
+      }
 
       drawScan();
-
       animId = requestAnimationFrame(draw);
     };
 
-    // ── Resize ─────────────────────────────────────────────────────────────────
     const resize = () => {
       W = canvas.width  = canvas.offsetWidth;
       H = canvas.height = canvas.offsetHeight;
-      buildScene();
+      R = Math.min(W, H) * 0.335;
+      cx = W * 0.5; cy = H * 0.5;
+      scanY = 0;
     };
 
     const ro = new ResizeObserver(resize);
@@ -624,11 +686,7 @@ export function JarvisBackground() {
   return (
     <canvas
       ref={canvasRef}
-      style={{
-        position: "absolute", inset: 0,
-        width: "100%", height: "100%",
-        pointerEvents: "none", zIndex: 0,
-      }}
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none", zIndex: 0 }}
     />
   );
 }
