@@ -2,7 +2,7 @@
   position: relative;
   flex: 1;
   overflow: hidden;
-  background: var(--bg-void, #0a0a0f);
+  background: transparent;
 }
 
 /* ── Loading overlay ───────────────────────────────────────────────────────── */
