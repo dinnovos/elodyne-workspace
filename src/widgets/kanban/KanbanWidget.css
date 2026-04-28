@@ -1024,20 +1024,11 @@
 .km-modal-date:focus { border-color: var(--border-focus); }
 
 .km-modal-select {
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 6px 8px;
+  padding: 6px 28px 6px 8px;
   font-size: var(--text-xs);
-  font-family: var(--font-ui);
-  color: var(--text-primary);
-  outline: none;
   width: 100%;
   box-sizing: border-box;
-  cursor: pointer;
-  transition: border-color var(--dur-fast);
 }
-.km-modal-select:focus { border-color: var(--border-focus); }
 
 .km-modal-footer {
   display: flex;
@@ -1104,15 +1095,23 @@
 
 /* ── Light theme overrides ───────────────────────────────────────────────────── */
 
-.theme-light .km-sidebar { background: #f4f4f8; }
-.theme-light .km-col     { background: #f4f4f8; }
-.theme-light .km-card    { background: #ffffff; border-color: rgba(0,0,0,.09); box-shadow: 0 1px 3px rgba(0,0,0,.06); }
-.theme-light .km-card:hover { border-color: rgba(0,0,0,.18); box-shadow: 0 2px 8px rgba(0,0,0,.10); }
-.theme-light .km-card-title { color: rgba(0,0,0,.80); }
-.theme-light .km-modal  { background: #ffffff; border-color: rgba(0,0,0,.12); }
+/* Columns and sidebar use the warm beige from --bg-overlay (#E8E3DD range) */
+.theme-light .km-col     { background: var(--bg-overlay); }
+.theme-light .km-col--over { background: color-mix(in srgb, var(--accent) 8%, var(--bg-overlay)); }
+
+/* Cards sit slightly lighter/raised above the column */
+.theme-light .km-card    {
+  background: var(--bg-raised);
+  border-color: rgba(0,0,0,.08);
+  box-shadow: 0 1px 3px rgba(0,0,0,.06);
+}
+.theme-light .km-card:hover { border-color: rgba(0,0,0,.15); box-shadow: 0 2px 8px rgba(0,0,0,.09); }
+
+/* Modal and form inputs follow the same warm palette */
+.theme-light .km-modal  { background: var(--bg-raised); border-color: var(--border-default); }
 .theme-light .km-modal-textarea,
-.theme-light .km-modal-date,
-.theme-light .km-modal-select { background: #f8f8fc; border-color: rgba(0,0,0,.12); color: rgba(0,0,0,.80); }
-.theme-light .km-backdrop { background: rgba(0,0,0,.35); }
+.theme-light .km-modal-date { background: var(--bg-surface); border-color: var(--border-default); color: var(--text-primary); }
+
+.theme-light .km-backdrop { background: rgba(0,0,0,.30); }
 .theme-light .km-empty { opacity: 0.35; }
-.theme-light .km-tabs  { background: rgba(0,0,0,.03); border-bottom-color: rgba(0,0,0,.09); }
+.theme-light .km-tabs  { background: rgba(0,0,0,.03); border-bottom-color: var(--border-subtle); }

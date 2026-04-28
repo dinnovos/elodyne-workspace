@@ -1,20 +1,51 @@
+/* ── Root ────────────────────────────────────────────────────────────────────── */
+
 .learnings-widget {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--surface);
-  color: var(--text);
+  background: var(--bg-surface);
+  color: var(--text-primary);
   font-size: 13px;
   overflow: hidden;
 }
+
+/* ── Active project banner ──────────────────────────────────────────────────── */
+
+.learnings-active-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-default);
+  border-left: 3px solid;
+  background: var(--bg-raised);
+  font-size: 12px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.learnings-active-banner strong {
+  color: var(--text-primary);
+}
+
+.learnings-active-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* ── Toolbar / filters ──────────────────────────────────────────────────────── */
 
 .learnings-toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-strong, var(--surface));
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--glass-active-bg);
+  flex-shrink: 0;
 }
 
 .learnings-filter-group {
@@ -26,47 +57,35 @@
 .learnings-chip {
   background: transparent;
   color: var(--text-muted);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-default);
   padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
   cursor: pointer;
-  transition: all .15s;
+  transition: color var(--dur-fast), border-color var(--dur-fast), background var(--dur-fast);
 }
 
 .learnings-chip:hover {
-  color: var(--text);
-  border-color: var(--accent);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
 }
 
 .learnings-chip.active {
-  color: var(--text);
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  border-color: var(--accent);
+  color: var(--accent-bright);
+  background: var(--accent-dim);
+  border-color: var(--accent-border-soft);
 }
 
+/* ── Create form ─────────────────────────────────────────────────────────────── */
+
 .learnings-create {
-  padding: 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-default);
+  background: var(--bg-raised);
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.learnings-input {
-  background: var(--surface-input, var(--surface));
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 10px;
-  font-family: inherit;
-  font-size: 13px;
-  resize: vertical;
-  outline: none;
-}
-
-.learnings-input:focus {
-  border-color: var(--accent);
+  flex-shrink: 0;
 }
 
 .learnings-create-row {
@@ -76,65 +95,117 @@
   flex-wrap: wrap;
 }
 
-.learnings-select,
-.learnings-input-path {
-  background: var(--surface-input, var(--surface));
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 6px 8px;
-  font-size: 12px;
+/* ── Inputs ─────────────────────────────────────────────────────────────────── */
+
+.learnings-input {
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  resize: vertical;
   outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  transition: border-color var(--dur-fast);
+}
+
+.learnings-input:focus {
+  border-color: var(--border-focus);
+}
+
+.learnings-input::placeholder {
+  color: var(--text-muted);
+}
+
+/* Select inherits global styles; match input sizing */
+.learnings-select {
+  padding: 6px 28px 6px 8px;
+  font-size: 12px;
+  flex-shrink: 0;
 }
 
 .learnings-input-path {
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  font-size: 12px;
+  font-family: var(--font-ui);
+  outline: none;
   flex: 1;
-  min-width: 160px;
+  min-width: 120px;
+  transition: border-color var(--dur-fast);
 }
+
+.learnings-input-path:focus {
+  border-color: var(--border-focus);
+}
+
+/* ── Buttons ─────────────────────────────────────────────────────────────────── */
 
 .learnings-btn-primary {
   background: var(--accent);
-  color: var(--accent-fg, white);
+  color: #fff;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 6px 14px;
   font-size: 12px;
   font-weight: 600;
+  font-family: var(--font-ui);
   cursor: pointer;
+  flex-shrink: 0;
+  margin-left: auto;
+  transition: background var(--dur-fast), opacity var(--dur-fast);
+}
+
+.learnings-btn-primary:hover:not(:disabled) {
+  background: var(--accent-bright);
 }
 
 .learnings-btn-primary:disabled {
-  opacity: .4;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
 .learnings-btn-ghost {
   background: transparent;
   color: var(--text-muted);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
   padding: 4px 10px;
   font-size: 11px;
+  font-family: var(--font-ui);
   cursor: pointer;
+  flex-shrink: 0;
+  transition: color var(--dur-fast), border-color var(--dur-fast);
 }
 
 .learnings-btn-ghost:hover {
-  color: var(--text);
-  border-color: var(--accent);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
 }
 
 .learnings-btn-ghost.danger:hover {
   color: var(--danger);
-  border-color: var(--danger);
+  border-color: var(--danger-border);
 }
 
+/* ── Error banner ────────────────────────────────────────────────────────────── */
+
 .learnings-error {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  background: var(--danger-bg);
   color: var(--danger);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--danger-border);
   padding: 8px 12px;
   font-size: 12px;
+  flex-shrink: 0;
 }
+
+/* ── List ────────────────────────────────────────────────────────────────────── */
 
 .learnings-list {
   flex: 1;
@@ -149,44 +220,58 @@
   font-size: 13px;
 }
 
+/* ── Row ─────────────────────────────────────────────────────────────────────── */
+
 .learnings-row {
-  margin: 4px 8px;
+  margin: 3px 8px;
   padding: 10px 12px;
-  background: var(--surface-strong, var(--surface));
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
   gap: 6px;
+  transition: border-color var(--dur-fast);
+}
+
+.learnings-row:hover:not(.editing) {
+  border-color: var(--border-strong);
 }
 
 .learnings-row.editing {
-  border-color: var(--accent);
+  border-color: var(--border-focus);
+  gap: 8px;
 }
 
 .learnings-row-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .learnings-cat-badge {
   font-size: 11px;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   border: 1px solid;
   font-weight: 600;
+  flex-shrink: 0;
 }
 
 .learnings-scope-badge {
   font-size: 11px;
   color: var(--text-muted);
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-data);
   max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.learnings-scope-badge.orphan {
+  color: var(--text-muted);
+  font-style: italic;
 }
 
 .learnings-agent {
@@ -203,35 +288,8 @@
 
 .learnings-content {
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
+  color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.learnings-active-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
-  border-left: 3px solid;
-  background: var(--surface-strong, var(--surface));
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.learnings-active-banner strong {
-  color: var(--text);
-}
-
-.learnings-active-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.learnings-scope-badge.orphan {
-  color: var(--text-muted);
-  font-style: italic;
 }

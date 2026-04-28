@@ -96,15 +96,9 @@
 }
 
 .msg-kg-select {
-  background: var(--bg-input);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  padding: 5px 8px;
   font-size: var(--text-xs);
-  font-family: var(--font-ui);
   color: var(--text-secondary);
-  outline: none;
-  cursor: pointer;
+  padding: 5px 28px 5px 8px;
   flex-shrink: 0;
 }
 

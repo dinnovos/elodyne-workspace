@@ -106,21 +106,10 @@
 .settings-input--sm { width: 120px; }
 
 .settings-select {
-  background: var(--bg-input);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  padding: 7px 30px 7px 10px;
   font-size: var(--text-sm);
-  font-family: var(--font-ui);
-  color: var(--text-primary);
-  outline: none;
-  cursor: pointer;
-  transition: border-color var(--dur-fast);
-  appearance: none;
-  -webkit-appearance: none;
 }
 
-.settings-select:focus { border-color: var(--border-focus); }
 .settings-select--sm { width: 200px; }
 
 /* ── Buttons ─────────────────────────────────────────────────────────────── */

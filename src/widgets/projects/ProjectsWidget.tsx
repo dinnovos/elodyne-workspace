@@ -7,6 +7,14 @@ import {
 import type { Project, ProjectKind, ProjectStatus } from "./types";
 import "./ProjectsWidget.css";
 
+const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+async function pickFolder(): Promise<string | null> {
+  if (!IS_TAURI) return window.prompt("Ruta del directorio:");
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const selected = await open({ directory: true, multiple: false });
+  return typeof selected === "string" ? selected : null;
+}
+
 const KIND_OPTIONS: ProjectKind[]  = ["code", "personal", "other"];
 const STATUS_OPTIONS: ProjectStatus[] = ["active", "archived"];
 
@@ -76,29 +84,42 @@ export function ProjectsWidget() {
           onChange={e => setDraftName(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter") void onCreate(); }}
         />
-        <select
-          className="projects-select"
-          value={draftKind}
-          onChange={e => setDraftKind(e.target.value as ProjectKind)}
-        >
-          {KIND_OPTIONS.map(k => (
-            <option key={k} value={k}>{PROJECT_KIND_LABELS[k]}</option>
-          ))}
-        </select>
-        {draftKind === "code" && (
-          <input
-            className="projects-input"
-            placeholder="Ruta (opcional)"
-            value={draftPath}
-            onChange={e => setDraftPath(e.target.value)}
-          />
-        )}
-        <ColorPicker value={draftColor} onChange={setDraftColor} />
-        <button
-          className="projects-btn-primary"
-          disabled={!draftName.trim()}
-          onClick={() => void onCreate()}
-        >Crear</button>
+        <div className="projects-create-row">
+          <select
+            className="projects-select"
+            value={draftKind}
+            onChange={e => setDraftKind(e.target.value as ProjectKind)}
+          >
+            {KIND_OPTIONS.map(k => (
+              <option key={k} value={k}>{PROJECT_KIND_LABELS[k]}</option>
+            ))}
+          </select>
+          {draftKind === "code" && (
+            <div className="projects-path-row">
+              <input
+                className="projects-input"
+                placeholder="Ruta (opcional)"
+                value={draftPath}
+                onChange={e => setDraftPath(e.target.value)}
+              />
+              <button
+                type="button"
+                className="projects-browse-btn"
+                title="Seleccionar carpeta"
+                onClick={async () => {
+                  const p = await pickFolder();
+                  if (p) setDraftPath(p);
+                }}
+              >📁</button>
+            </div>
+          )}
+          <ColorPicker value={draftColor} onChange={setDraftColor} />
+          <button
+            className="projects-btn-primary"
+            disabled={!draftName.trim()}
+            onClick={() => void onCreate()}
+          >Crear</button>
+        </div>
       </div>
 
       {error && <div className="projects-error">{error}</div>}
@@ -172,7 +193,23 @@ function ProjectRow({
             {STATUS_OPTIONS.map(s => <option key={s} value={s}>{s === "active" ? "Activo" : "Archivado"}</option>)}
           </select>
           {kind === "code" && (
-            <input className="projects-input" placeholder="Ruta" value={path} onChange={e => setPath(e.target.value)} />
+            <div className="projects-path-row">
+              <input
+                className="projects-input"
+                placeholder="Ruta"
+                value={path}
+                onChange={e => setPath(e.target.value)}
+              />
+              <button
+                type="button"
+                className="projects-browse-btn"
+                title="Seleccionar carpeta"
+                onClick={async () => {
+                  const p = await pickFolder();
+                  if (p) setPath(p);
+                }}
+              >📁</button>
+            </div>
           )}
           <ColorPicker value={color} onChange={setColor} />
           <button
