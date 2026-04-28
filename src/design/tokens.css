@@ -206,9 +206,9 @@
   color-scheme: light;
 }
 
-/* ── Jarvis theme — Iron Man HUD, cyan holographic ───────────────────────── */
+/* ── Neo theme — minimal cyan, no background ─────────────────────────────── */
 
-.theme-jarvis {
+.theme-neo {
   --bg-void:    #020b18;
   --bg-surface: rgba(3, 20, 45, 0.88);
   --bg-raised:  rgba(5, 28, 62, 0.94);
@@ -268,6 +268,211 @@
 
   --scrollbar-thumb: rgba(0, 185, 255, 0.14);
   --scrollbar-hover: rgba(0, 215, 255, 0.26);
+
+  --shadow-glow: 0 0 28px var(--accent-glow);
+
+  color-scheme: dark;
+}
+
+/* ── Jarvis theme — animated, neural network data grid ───────────────────── */
+/* Widgets are translucent so the Three.js background shows through          */
+
+.theme-jarvis {
+  --bg-void:    #000810;
+  --bg-surface: rgba(0, 16, 38, 0.52);
+  --bg-raised:  rgba(0, 24, 55, 0.62);
+  --bg-overlay: rgba(0, 10, 26, 0.68);
+  --bg-hover:   rgba(0, 210, 255, 0.08);
+  --bg-input:   rgba(0, 28, 64, 0.45);
+
+  --border-subtle:  rgba(0, 200, 255, 0.08);
+  --border-default: rgba(0, 210, 255, 0.22);
+  --border-strong:  rgba(0, 225, 255, 0.42);
+  --border-focus:   rgba(0, 230, 255, 0.72);
+
+  --text-primary:   rgba(224, 250, 255, 0.96);
+  --text-secondary: rgba(160, 228, 250, 0.82);
+  --text-muted:     rgba(100, 188, 224, 0.58);
+
+  --accent:             #00d4f5;
+  --accent-bright:      #55eeff;
+  --accent-glow:        rgba(0, 212, 245, 0.55);
+  --accent-dim:         rgba(0, 200, 240, 0.14);
+  --accent-border:      rgba(0, 212, 245, 0.52);
+  --accent-border-soft: rgba(0, 212, 245, 0.28);
+
+  --success: #00ffcc;
+  --warning: #ffe44d;
+  --danger:  #ff3366;
+
+  --danger-bg:       rgba(255, 51, 102, 0.08);
+  --danger-bg-hover: rgba(255, 51, 102, 0.18);
+  --danger-border:   rgba(255, 51, 102, 0.22);
+
+  --backdrop-bg: rgba(0, 5, 18, 0.60);
+  --tb-hover-bg: rgba(0, 212, 255, 0.10);
+
+  --grid-dot: rgba(0, 200, 255, 0.04);
+
+  --widget-shadow:      0 0 0 1px rgba(0, 210, 255, 0.14), 0 4px 32px rgba(0, 0, 0, 0.82);
+  --widget-shadow-lift: 0 0 0 1px rgba(0, 210, 255, 0.24), 0 0 28px rgba(0, 200, 255, 0.10), 0 12px 48px rgba(0, 0, 0, 0.88);
+  --widget-shadow-drag: 0 0 0 1px rgba(0, 220, 255, 0.34), 0 0 50px rgba(0, 200, 255, 0.14), 0 24px 72px rgba(0, 0, 0, 0.92);
+  --widget-shine:       rgba(0, 230, 255, 0.09);
+  --widget-blur:        blur(28px) saturate(1.8);
+
+  --glass-active-bg:     rgba(0, 20, 48, 0.48);
+  --glass-active-blur:   blur(28px) saturate(1.8);
+  --glass-active-border: rgba(0, 220, 255, 0.28);
+  --glass-idle-bg:       rgba(0, 14, 34, 0.36);
+  --glass-idle-blur:     blur(22px) saturate(1.5);
+  --glass-idle-border:   rgba(0, 195, 248, 0.14);
+  --glass-edge-highlight: linear-gradient(
+    90deg,
+    transparent 8%,
+    rgba(0, 220, 255, 0.20) 28%,
+    rgba(0, 245, 255, 0.40) 50%,
+    rgba(0, 220, 255, 0.20) 72%,
+    transparent 92%
+  );
+
+  --scrollbar-thumb: rgba(0, 195, 255, 0.20);
+  --scrollbar-hover: rgba(0, 225, 255, 0.35);
+
+  --shadow-glow: 0 0 28px var(--accent-glow);
+
+  color-scheme: dark;
+}
+
+/* ── Orb theme — animated, deep-space cosmic blue ────────────────────────── */
+
+.theme-orb {
+  --bg-void:    #000418;
+  --bg-surface: rgba(2, 8, 44, 0.52);
+  --bg-raised:  rgba(4, 14, 64, 0.62);
+  --bg-overlay: rgba(1, 6, 30, 0.68);
+  --bg-hover:   rgba(40, 120, 255, 0.08);
+  --bg-input:   rgba(4, 20, 72, 0.45);
+
+  --border-subtle:  rgba(60, 130, 255, 0.08);
+  --border-default: rgba(60, 150, 255, 0.20);
+  --border-strong:  rgba(80, 175, 255, 0.40);
+  --border-focus:   rgba(100, 195, 255, 0.70);
+
+  --text-primary:   rgba(220, 238, 255, 0.96);
+  --text-secondary: rgba(140, 188, 255, 0.82);
+  --text-muted:     rgba(90, 148, 234, 0.58);
+
+  --accent:             #2288ff;
+  --accent-bright:      #66aaff;
+  --accent-glow:        rgba(34, 136, 255, 0.50);
+  --accent-dim:         rgba(34, 136, 255, 0.12);
+  --accent-border:      rgba(34, 136, 255, 0.48);
+  --accent-border-soft: rgba(34, 136, 255, 0.26);
+
+  --success: #22ffaa;
+  --warning: #ffcc44;
+  --danger:  #ff4477;
+
+  --danger-bg:       rgba(255, 68, 119, 0.08);
+  --danger-bg-hover: rgba(255, 68, 119, 0.18);
+  --danger-border:   rgba(255, 68, 119, 0.22);
+
+  --backdrop-bg: rgba(0, 3, 22, 0.60);
+  --tb-hover-bg: rgba(50, 145, 255, 0.10);
+
+  --grid-dot: rgba(50, 120, 255, 0.04);
+
+  --widget-shadow:      0 0 0 1px rgba(40, 120, 255, 0.14), 0 4px 32px rgba(0, 0, 0, 0.82);
+  --widget-shadow-lift: 0 0 0 1px rgba(40, 135, 255, 0.22), 0 0 28px rgba(40, 120, 255, 0.10), 0 12px 48px rgba(0, 0, 0, 0.88);
+  --widget-shadow-drag: 0 0 0 1px rgba(50, 150, 255, 0.32), 0 0 50px rgba(40, 120, 255, 0.14), 0 24px 72px rgba(0, 0, 0, 0.92);
+  --widget-shine:       rgba(60, 155, 255, 0.09);
+  --widget-blur:        blur(28px) saturate(1.7);
+
+  --glass-active-bg:     rgba(3, 12, 54, 0.48);
+  --glass-active-blur:   blur(28px) saturate(1.7);
+  --glass-active-border: rgba(60, 155, 255, 0.26);
+  --glass-idle-bg:       rgba(2, 8, 38, 0.36);
+  --glass-idle-blur:     blur(22px) saturate(1.4);
+  --glass-idle-border:   rgba(50, 125, 245, 0.14);
+  --glass-edge-highlight: linear-gradient(
+    90deg,
+    transparent 8%,
+    rgba(60, 155, 255, 0.18) 28%,
+    rgba(80, 175, 255, 0.36) 50%,
+    rgba(60, 155, 255, 0.18) 72%,
+    transparent 92%
+  );
+
+  --scrollbar-thumb: rgba(50, 135, 255, 0.18);
+  --scrollbar-hover: rgba(70, 165, 255, 0.32);
+
+  --shadow-glow: 0 0 28px var(--accent-glow);
+
+  color-scheme: dark;
+}
+
+/* ── Fire theme — animated, volcanic ember ───────────────────────────────── */
+
+.theme-fire {
+  --bg-void:    #0c0200;
+  --bg-surface: rgba(24, 6, 2, 0.52);
+  --bg-raised:  rgba(36, 10, 4, 0.62);
+  --bg-overlay: rgba(16, 4, 1, 0.68);
+  --bg-hover:   rgba(255, 80, 0, 0.08);
+  --bg-input:   rgba(40, 12, 4, 0.45);
+
+  --border-subtle:  rgba(255, 80, 20, 0.08);
+  --border-default: rgba(255, 95, 22, 0.22);
+  --border-strong:  rgba(255, 115, 32, 0.42);
+  --border-focus:   rgba(255, 145, 55, 0.70);
+
+  --text-primary:   rgba(255, 244, 226, 0.96);
+  --text-secondary: rgba(255, 188, 122, 0.82);
+  --text-muted:     rgba(212, 132, 72, 0.58);
+
+  --accent:             #ff5500;
+  --accent-bright:      #ff8844;
+  --accent-glow:        rgba(255, 85, 0, 0.55);
+  --accent-dim:         rgba(255, 85, 0, 0.12);
+  --accent-border:      rgba(255, 85, 0, 0.48);
+  --accent-border-soft: rgba(255, 100, 22, 0.28);
+
+  --success: #55ff88;
+  --warning: #ffcc00;
+  --danger:  #ff2244;
+
+  --danger-bg:       rgba(255, 34, 68, 0.08);
+  --danger-bg-hover: rgba(255, 34, 68, 0.18);
+  --danger-border:   rgba(255, 34, 68, 0.22);
+
+  --backdrop-bg: rgba(10, 2, 0, 0.60);
+  --tb-hover-bg: rgba(255, 80, 0, 0.10);
+
+  --grid-dot: rgba(255, 80, 20, 0.04);
+
+  --widget-shadow:      0 0 0 1px rgba(255, 70, 0, 0.14), 0 4px 32px rgba(0, 0, 0, 0.88);
+  --widget-shadow-lift: 0 0 0 1px rgba(255, 85, 0, 0.24), 0 0 28px rgba(255, 60, 0, 0.12), 0 12px 48px rgba(0, 0, 0, 0.90);
+  --widget-shadow-drag: 0 0 0 1px rgba(255, 105, 20, 0.34), 0 0 50px rgba(255, 70, 0, 0.16), 0 24px 72px rgba(0, 0, 0, 0.94);
+  --widget-shine:       rgba(255, 125, 42, 0.09);
+  --widget-blur:        blur(28px) saturate(1.7);
+
+  --glass-active-bg:     rgba(30, 8, 3, 0.50);
+  --glass-active-blur:   blur(28px) saturate(1.7);
+  --glass-active-border: rgba(255, 95, 22, 0.28);
+  --glass-idle-bg:       rgba(22, 5, 2, 0.38);
+  --glass-idle-blur:     blur(22px) saturate(1.4);
+  --glass-idle-border:   rgba(255, 72, 12, 0.14);
+  --glass-edge-highlight: linear-gradient(
+    90deg,
+    transparent 8%,
+    rgba(255, 105, 32, 0.18) 28%,
+    rgba(255, 135, 55, 0.36) 50%,
+    rgba(255, 105, 32, 0.18) 72%,
+    transparent 92%
+  );
+
+  --scrollbar-thumb: rgba(255, 85, 22, 0.20);
+  --scrollbar-hover: rgba(255, 115, 45, 0.35);
 
   --shadow-glow: 0 0 28px var(--accent-glow);
 

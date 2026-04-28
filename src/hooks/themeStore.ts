@@ -1,17 +1,26 @@
-export type Theme = "dark" | "light" | "jarvis";
+import type { BackgroundId } from "../canvas/renderer/backgrounds";
+
+export type Theme = "dark" | "light" | "neo" | "jarvis" | "orb" | "fire";
 
 export interface ThemeMeta {
-  id:    Theme;
-  label: string;
-  color: string;
-  dark:  boolean;
+  id:          Theme;
+  label:       string;
+  color:       string;
+  dark:        boolean;
+  background?: BackgroundId;
 }
 
 export const THEMES: ThemeMeta[] = [
-  { id: "dark",   label: "Dark",   color: "#007acc", dark: true },
+  { id: "dark",   label: "Dark",   color: "#007acc", dark: true  },
   { id: "light",  label: "Light",  color: "#8B7355", dark: false },
-  { id: "jarvis", label: "Jarvis", color: "#00c8e8", dark: true },
+  { id: "neo",    label: "Neo",    color: "#00c8e8", dark: true  },
+  { id: "jarvis", label: "Jarvis", color: "#00d4f5", dark: true,  background: "jarvis"   },
+  { id: "orb",    label: "Orb",    color: "#2288ff", dark: true,  background: "orb"      },
+  { id: "fire",   label: "Fire",   color: "#ff5500", dark: true,  background: "fire-orb" },
 ];
+
+export const MINIMAL_THEMES  = THEMES.filter(t => !t.background);
+export const ANIMATED_THEMES = THEMES.filter(t =>  t.background);
 
 const KEY         = "elodyne:theme";
 const ALL_CLASSES = THEMES.filter(t => t.id !== "dark").map(t => `theme-${t.id}`);
