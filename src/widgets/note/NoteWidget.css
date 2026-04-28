@@ -1,0 +1,62 @@
+/* ── Root ───────────────────────────────────────────────────────────────────── */
+
+.note-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-surface);
+  border-top: 3px solid var(--warning);
+}
+
+/* ── Inferred title header ───────────────────────────────────────────────────── */
+
+.note-header {
+  flex-shrink: 0;
+  height: 22px;
+  line-height: 22px;
+  padding: 0 10px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--border-default);
+  user-select: none;
+}
+
+/* ── Textarea ───────────────────────────────────────────────────────────────── */
+
+.note-textarea {
+  flex: 1;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  font-family: inherit;
+  caret-color: var(--warning);
+}
+
+.note-textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.note-textarea::-webkit-scrollbar {
+  width: 4px;
+}
+
+.note-textarea::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 4px;
+}
+
+.note-textarea::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+}
