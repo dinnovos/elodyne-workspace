@@ -30,7 +30,9 @@ export function CanvasRoot() {
   const worldRef    = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<ViewportHandle | null>(null);
   const isStartup   = useRef(true);
-  const { widgets, viewport, updateViewport } = useDesktopStore();
+  const widgets        = useDesktopStore(s => s.widgets);
+  const viewport       = useDesktopStore(s => s.viewport);
+  const updateViewport = useDesktopStore(s => s.updateViewport);
   const { background } = useBackground();
 
   useEffect(() => {
