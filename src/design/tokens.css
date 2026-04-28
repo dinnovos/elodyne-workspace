@@ -79,6 +79,9 @@
   --scrollbar-thumb: rgba(255, 255, 255, 0.10);
   --scrollbar-hover: rgba(255, 255, 255, 0.18);
 
+  /* Select chevron — encoded SVG arrow, changes per theme */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23888888' d='M6 8.5L1 3.5h10z'/%3E%3C/svg%3E");
+
   /* Z-index */
   --z-canvas:   0;
   --z-widget:   10;
@@ -120,35 +123,41 @@
   color-scheme: dark;
 }
 
-/* ── Light theme — warm cream / beige ────────────────────────────────────── */
+/* ── Light theme — neutral cream / soft white ─────────────────────────────── */
 
 .theme-light {
-  /* Surfaces */
-  --bg-void:    #E8E3DD;
-  --bg-surface: rgba(240, 235, 229, 0.96);
-  --bg-raised:  rgba(248, 244, 240, 0.98);
-  --bg-overlay: rgba(232, 227, 221, 0.96);
-  --bg-hover:   rgba(0, 0, 0, 0.06);
-  --bg-input:   rgba(255, 255, 255, 0.60);
+  /* Surfaces — bg-primary #edede9, bg-secondary #FFFFFF, bg-tertiary #E8DED2 */
+  --bg-void:    #edede9;
+  --bg-surface: #FFFFFF;
+  --bg-raised:  #FFFFFF;
+  --bg-overlay: #edede9;
+  --bg-hover:   rgba(0, 0, 0, 0.04);
+  --bg-input:   #FFFFFF;
 
-  /* Borders */
-  --border-subtle:  rgba(0, 0, 0, 0.06);
-  --border-default: rgba(0, 0, 0, 0.10);
-  --border-strong:  rgba(0, 0, 0, 0.18);
-  --border-focus:   rgba(120, 100, 80, 0.45);
+  /* Custom palette extras */
+  --bg-tertiary:      #E8DED2;
+  --accent-secondary: #D1CEC7;
+  --message-user-bg:  #d6ccc2;
+  --message-ai-bg:    transparent;
+
+  /* Borders — white separators with subtle gray fallbacks for inputs/buttons */
+  --border-subtle:  #FFFFFF;
+  --border-default: rgba(0, 0, 0, 0.08);
+  --border-strong:  rgba(0, 0, 0, 0.14);
+  --border-focus:   rgba(64, 61, 57, 0.50);
 
   /* Text */
-  --text-primary:   #2C2420;
-  --text-secondary: #6B5F58;
-  --text-muted:     #7A7068;
+  --text-primary:   #252422;
+  --text-secondary: #403d39;
+  --text-muted:     #6b6660;
 
-  /* Accent — warm brown/taupe */
-  --accent:             #8B7355;
-  --accent-bright:      #6B5535;
-  --accent-glow:        rgba(139, 115, 85, 0.22);
-  --accent-dim:         rgba(139, 115, 85, 0.10);
-  --accent-border:      rgba(139, 115, 85, 0.32);
-  --accent-border-soft: rgba(139, 115, 85, 0.18);
+  /* Accent — neutral gray */
+  --accent:             #aaaaaa;
+  --accent-bright:      #888888;
+  --accent-glow:        rgba(170, 170, 170, 0.22);
+  --accent-dim:         rgba(170, 170, 170, 0.10);
+  --accent-border:      rgba(170, 170, 170, 0.36);
+  --accent-border-soft: rgba(170, 170, 170, 0.20);
 
   /* Semantic */
   --success: #2d8a6e;
@@ -161,7 +170,7 @@
 
   --backdrop-bg:       rgba(0, 0, 0, 0.30);
   --color-white:       #ffffff;
-  --tb-hover-bg:       rgba(0, 0, 0, 0.06);
+  --tb-hover-bg:       rgba(0, 0, 0, 0.05);
   --tb-close-hover-bg: #c0392b;
 
   /* Canvas */
@@ -173,34 +182,36 @@
   --wt-max:   #28c840;
 
   /* Widget */
-  --widget-shadow:      0 4px 24px rgba(0, 0, 0, 0.12);
-  --widget-shadow-lift: 0 12px 40px rgba(0, 0, 0, 0.16);
-  --widget-shadow-drag: 0 24px 64px rgba(0, 0, 0, 0.20);
-  --widget-shine:       rgba(255, 255, 255, 0.50);
-  --widget-blur:        blur(20px) saturate(1.2);
+  --widget-shadow:      0 4px 24px rgba(0, 0, 0, 0.08);
+  --widget-shadow-lift: 0 12px 40px rgba(0, 0, 0, 0.12);
+  --widget-shadow-drag: 0 24px 64px rgba(0, 0, 0, 0.16);
+  --widget-shine:       rgba(255, 255, 255, 0.60);
+  --widget-blur:        blur(20px) saturate(1.1);
 
-  /* Solid surfaces — no transparency */
-  --glass-active-bg:     #f8f4f0;
+  /* Solid surfaces */
+  --glass-active-bg:     #FFFFFF;
   --glass-active-blur:   none;
-  --glass-active-border: rgba(0, 0, 0, 0.10);
-  --glass-idle-bg:       #ede9e4;
+  --glass-active-border: rgba(0, 0, 0, 0.08);
+  --glass-idle-bg:       #e2ddd7;
   --glass-idle-blur:     none;
-  --glass-idle-border:   rgba(0, 0, 0, 0.07);
+  --glass-idle-border:   rgba(0, 0, 0, 0.06);
   --glass-edge-highlight: linear-gradient(
     90deg,
     transparent 8%,
-    rgba(255, 255, 255, 0.55) 28%,
-    rgba(255, 255, 255, 0.85) 50%,
-    rgba(255, 255, 255, 0.55) 72%,
+    rgba(255, 255, 255, 0.65) 28%,
+    rgba(255, 255, 255, 0.95) 50%,
+    rgba(255, 255, 255, 0.65) 72%,
     transparent 92%
   );
 
   /* Scrollbar */
-  --scrollbar-thumb: rgba(0, 0, 0, 0.14);
-  --scrollbar-hover: rgba(0, 0, 0, 0.22);
+  --scrollbar-thumb: rgba(0, 0, 0, 0.12);
+  --scrollbar-hover: rgba(0, 0, 0, 0.20);
+
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23555555' d='M6 8.5L1 3.5h10z'/%3E%3C/svg%3E");
 
   /* Shadows */
-  --shadow-md:   0 8px 24px rgba(0, 0, 0, 0.12);
+  --shadow-md:   0 8px 24px rgba(0, 0, 0, 0.10);
   --shadow-glow: 0 0 28px var(--accent-glow);
 
   color-scheme: light;

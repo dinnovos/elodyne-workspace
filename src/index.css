@@ -15,3 +15,37 @@ html, body, #root {
   font-family: var(--font-ui);
   color: var(--text-primary);
 }
+
+/* ── Global select reset — all <select> elements adopt the active theme ─────── */
+
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bg-input);
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  padding: 5px 28px 5px 8px;
+  outline: none;
+  cursor: pointer;
+  transition: border-color var(--dur-fast);
+}
+
+select:focus {
+  border-color: var(--border-focus);
+}
+
+select:hover {
+  border-color: var(--border-strong);
+}
+
+select option {
+  background: var(--bg-raised);
+  color: var(--text-primary);
+}
