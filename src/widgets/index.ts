@@ -7,6 +7,8 @@ import { dynamicDefinition }   from "./dynamic";
 import { knowledgeDefinition } from "./knowledge";
 import { learningsDefinition } from "./learnings";
 import { projectsDefinition }  from "./projects";
+import { terminalDefinition }  from "./terminal";
+import { noteDefinition }      from "./note";
 
 registry.register(chatDefinition);
 registry.register(sessionsDefinition);
@@ -16,3 +18,5 @@ registry.register(dynamicDefinition);
 registry.register(knowledgeDefinition);
 registry.register(learningsDefinition);
 registry.register(projectsDefinition);
+registry.register(terminalDefinition);
+registry.register(noteDefinition);

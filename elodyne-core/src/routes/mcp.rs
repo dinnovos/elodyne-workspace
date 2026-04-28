@@ -427,7 +427,7 @@ struct CanvasSetLayoutArgs {
     background: Option<String>,
     /// Complete desired widget list. If provided, widgets not in this list will be closed.
     /// Each widget: { type, pos?: [x,y], size?: [w,h], minimized?: bool, maximized?: bool, config?: {} }
-    /// Widget types: chat, knowledge, sessions, kanban, settings.
+    /// Widget types: chat, knowledge, sessions, kanban, settings, terminal, note.
     #[schemars(default)]
     widgets: Option<Vec<serde_json::Value>>,
 }
@@ -685,7 +685,7 @@ const TOOL_DEFS: &[ToolDef] = &[
                       Fields: 'theme' ('dark'|'light'|'jarvis'), \
                       'background' ('none'|'aurora'|'jarvis'|'nebula'|'orb'|'fire-orb'), \
                       'widgets' (complete desired widget list — widgets absent from the list are closed). \
-                      Widget types: chat, knowledge, kanban, learnings, projects, sessions, settings. \
+                      Widget types: chat, knowledge, kanban, learnings, projects, sessions, settings, terminal, note. \
                       Each widget needs: type, x, y, w, h, window_state ('normal'|'minimized'|'maximized'). \
                       Omit 'widgets' to change only theme or background without touching open windows. \
                       Call canvas_get_state first to preserve widgets the user already has open.",

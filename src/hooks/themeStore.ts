@@ -11,8 +11,8 @@ export interface ThemeMeta {
 }
 
 export const THEMES: ThemeMeta[] = [
-  { id: "dark",   label: "Dark",   color: "#007acc", dark: true  },
-  { id: "light",  label: "Light",  color: "#8B7355", dark: false },
+  { id: "dark",   label: "Dark",   color: "#252526", dark: true  },
+  { id: "light",  label: "Light",  color: "#d6ccc2", dark: false },
   { id: "neo",    label: "Neo",    color: "#00c8e8", dark: true  },
   { id: "jarvis", label: "Jarvis", color: "#00d4f5", dark: true,  background: "jarvis"   },
   { id: "orb",    label: "Orb",    color: "#2288ff", dark: true,  background: "orb"      },

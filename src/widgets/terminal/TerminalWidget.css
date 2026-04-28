@@ -1,0 +1,286 @@
+/* ── Root ───────────────────────────────────────────────────────────────────── */
+/* ── Drag ghost (rendered via portal into document.body) ────────────────────── */
+
+.drag-ghost-cursor-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 99998;
+  cursor: copy;
+  pointer-events: none;
+}
+
+.drag-ghost-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--bg-raised, rgba(37, 37, 38, 0.97));
+  border: 1px solid var(--accent-border-soft, rgba(0, 122, 204, 0.3));
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  max-width: 300px;
+  animation: ghost-in 0.1s ease;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+@keyframes ghost-in {
+  from { opacity: 0; transform: scale(0.9); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.drag-ghost-icon {
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.drag-ghost-text {
+  font-size: 12px;
+  color: var(--text-secondary, rgba(212, 212, 212, 0.65));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Dim the toolbar while dragging so it doesn't compete visually */
+.tw-terminal--dragging {
+  opacity: 0.7;
+}
+
+
+
+.tw-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-void, #0d1117);
+}
+
+/* ── Header ─────────────────────────────────────────────────────────────────── */
+
+.tw-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  height: 28px;
+  flex-shrink: 0;
+  background: var(--glass-active-bg, rgba(13, 17, 23, 0.95));
+  border-bottom: 1px solid var(--border-default);
+}
+
+.tw-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transition: background 0.2s;
+}
+
+.tw-status-dot--connecting { background: var(--warning); opacity: 0.7; }
+.tw-status-dot--connected  { background: var(--success); }
+.tw-status-dot--exited     { background: var(--text-muted); }
+.tw-status-dot--error      { background: var(--danger); }
+
+.tw-status-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex: 1;
+}
+
+.tw-reconnect-btn {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--border-default);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.tw-reconnect-btn:hover {
+  background: var(--accent-dim);
+  color: var(--accent-bright);
+  border-color: var(--accent-border-soft);
+}
+
+/* ── Terminal viewport ──────────────────────────────────────────────────────── */
+
+.tw-terminal {
+  flex: 1;
+  overflow: hidden;
+  padding: 4px 6px;
+}
+
+/* Let xterm.js fill the full space */
+.tw-terminal .xterm,
+.tw-terminal .xterm-viewport,
+.tw-terminal .xterm-screen {
+  height: 100% !important;
+}
+
+/* xterm scrollbar — inherit theme tokens so it looks correct in all themes */
+.tw-terminal .xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.tw-terminal .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tw-terminal .xterm-viewport::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 3px;
+}
+
+.tw-terminal .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+}
+
+.tw-terminal .xterm-viewport::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* xterm v6 custom scrollbar (VS Code–style .scrollbar > .scra elements) */
+.tw-terminal .xterm .xterm-scrollable-element > .scrollbar > .scra {
+  background: var(--scrollbar-thumb) !important;
+}
+
+.tw-terminal .xterm .xterm-scrollable-element > .scrollbar:hover > .scra {
+  background: var(--scrollbar-hover) !important;
+}
+
+/* Remove the default black shadow line above the horizontal scrollbar */
+.tw-terminal .xterm .xterm-scrollable-element > .scrollbar.horizontal {
+  --vscode-scrollbar-shadow: transparent;
+}
+
+/* ── Selection toolbar ──────────────────────────────────────────────────────── */
+
+.sel-toolbar-root {
+  background: var(--bg-raised, rgba(37, 37, 38, 0.98));
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  min-width: 220px;
+  animation: sel-toolbar-in 0.12s ease;
+}
+
+@keyframes sel-toolbar-in {
+  from { opacity: 0; transform: translate(-50%, -90%); }
+  to   { opacity: 1; transform: translate(-50%, -100%); }
+}
+
+.sel-toolbar-buttons {
+  display: flex;
+  gap: 1px;
+  padding: 4px;
+}
+
+.sel-toolbar-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+
+.sel-toolbar-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.sel-toolbar-btn span {
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ── Quick form ─────────────────────────────────────────────────────────────── */
+
+.sel-toolbar-form {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sel-toolbar-form-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sel-toolbar-form-input {
+  background: var(--bg-input, rgba(60, 60, 60, 0.4));
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--text-primary);
+  outline: none;
+  width: 100%;
+}
+
+.sel-toolbar-form-input:focus {
+  border-color: var(--border-focus);
+}
+
+.sel-toolbar-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.sel-toolbar-form-btn {
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.sel-toolbar-form-btn--cancel {
+  border: 1px solid var(--border-default);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.sel-toolbar-form-btn--cancel:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.sel-toolbar-form-btn--confirm {
+  border: none;
+  background: var(--accent, #007acc);
+  color: #fff;
+}
+
+.sel-toolbar-form-btn--confirm:hover:not(:disabled) {
+  background: var(--accent-bright, #4db6f0);
+}
+
+.sel-toolbar-form-btn--confirm:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── Toast ──────────────────────────────────────────────────────────────────── */
+
+.sel-toolbar-toast {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--success, #4ec9b0);
+  text-align: center;
+}

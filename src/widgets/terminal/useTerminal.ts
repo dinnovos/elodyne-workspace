@@ -1,0 +1,361 @@
+import { useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
+import { Terminal } from "@xterm/xterm";
+import type { ITheme } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import "@xterm/xterm/css/xterm.css";
+import { SERVER_URL } from "../../config";
+import { getTheme, subscribeTheme } from "../../hooks/themeStore";
+import type { Theme } from "../../hooks/themeStore";
+
+export type TerminalStatus = "connecting" | "connected" | "exited" | "error";
+
+export interface SelectionAnchor {
+  x: number;
+  y: number;
+}
+
+export interface DragState {
+  active: boolean;
+  x: number;
+  y: number;
+  text: string;
+}
+
+export interface UseTerminalResult {
+  status: TerminalStatus;
+  exitCode: number | null;
+  selectedText: string;
+  selectionAnchor: SelectionAnchor | null;
+  dragState: DragState;
+  clearSelection: () => void;
+  reconnect: () => void;
+}
+
+const DRAG_THRESHOLD    = 8;
+const MIN_SELECTION_LEN = 3;
+
+// ── Theme system ──────────────────────────────────────────────────────────────
+// Background, foreground, cursor and selection are read from the live CSS
+// custom properties so they automatically track the active theme.
+// The 16 ANSI colors are hardcoded per theme because they have no CSS-var
+// equivalents — they need to be readable on each theme's specific background.
+
+type AnsiPalette = Pick<ITheme,
+  "black" | "red" | "green" | "yellow" | "blue" | "magenta" | "cyan" | "white" |
+  "brightBlack" | "brightRed" | "brightGreen" | "brightYellow" |
+  "brightBlue" | "brightMagenta" | "brightCyan" | "brightWhite"
+>;
+
+const ANSI: Record<Theme, AnsiPalette> = {
+  // GitHub Dark — pairs with dark #131313 bg
+  dark: {
+    black: "#484f58", red: "#ff7b72", green: "#3fb950", yellow: "#d29922",
+    blue: "#58a6ff", magenta: "#bc8cff", cyan: "#39c5cf", white: "#b1bac4",
+    brightBlack: "#6e7681", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341",
+    brightBlue: "#79c0ff", brightMagenta: "#d2a8ff", brightCyan: "#56d4dd", brightWhite: "#f0f6fc",
+  },
+  // GitHub Light — pairs with light #edede9 bg
+  light: {
+    black: "#24292f", red: "#cf222e", green: "#116329", yellow: "#4d2d00",
+    blue: "#0550ae", magenta: "#8250df", cyan: "#1b7c83", white: "#6e7781",
+    brightBlack: "#57606a", brightRed: "#a40e26", brightGreen: "#1a7f37", brightYellow: "#633c01",
+    brightBlue: "#0969da", brightMagenta: "#8250df", brightCyan: "#1b7c83", brightWhite: "#8c959f",
+  },
+  // Cyan monochrome — pairs with deep-blue #020b18 bg
+  neo: {
+    black: "#0a1520", red: "#ff4060", green: "#00e5c0", yellow: "#f5c500",
+    blue: "#0088ff", magenta: "#bb66ff", cyan: "#00c8e8", white: "#9ec8e0",
+    brightBlack: "#1a3048", brightRed: "#ff6680", brightGreen: "#00ffcc", brightYellow: "#ffe033",
+    brightBlue: "#40aaff", brightMagenta: "#dd88ff", brightCyan: "#55eeff", brightWhite: "#d7f0fa",
+  },
+  // Sci-fi teal — pairs with near-black #000810 bg
+  jarvis: {
+    black: "#0a1520", red: "#ff3366", green: "#00ffcc", yellow: "#ffe44d",
+    blue: "#00a8ff", magenta: "#8844ff", cyan: "#00d4f5", white: "#a0e4f0",
+    brightBlack: "#1a2e44", brightRed: "#ff6688", brightGreen: "#55ffcc", brightYellow: "#ffee88",
+    brightBlue: "#44ccff", brightMagenta: "#aa66ff", brightCyan: "#55eeff", brightWhite: "#e0faff",
+  },
+  // Cosmic blue — pairs with space-black #000418 bg
+  orb: {
+    black: "#04091c", red: "#ff4477", green: "#22ffaa", yellow: "#ffcc44",
+    blue: "#2288ff", magenta: "#9966ff", cyan: "#44bbff", white: "#8cbbff",
+    brightBlack: "#0d1640", brightRed: "#ff77aa", brightGreen: "#66ffcc", brightYellow: "#ffdd88",
+    brightBlue: "#66aaff", brightMagenta: "#bb99ff", brightCyan: "#77ccff", brightWhite: "#dceeff",
+  },
+  // Volcanic ember — pairs with near-black #0c0200 bg
+  fire: {
+    black: "#1a0a00", red: "#ff3311", green: "#aacc00", yellow: "#ffaa00",
+    blue: "#4488ff", magenta: "#cc44ff", cyan: "#ff8844", white: "#ffcc99",
+    brightBlack: "#3d1500", brightRed: "#ff6644", brightGreen: "#ccee44", brightYellow: "#ffcc22",
+    brightBlue: "#66aaff", brightMagenta: "#ee66ff", brightCyan: "#ffaa66", brightWhite: "#fff4e2",
+  },
+};
+
+function cssVar(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function buildXtermTheme(theme: Theme): ITheme {
+  const bg     = cssVar("--bg-void");
+  const fg     = cssVar("--text-primary");
+  const cursor = cssVar("--accent");
+  const sel    = cssVar("--accent-glow");
+  return {
+    background:          bg     || "#131313",
+    foreground:          fg     || "#d4d4d4",
+    cursor:              cursor || "#007acc",
+    cursorAccent:        bg     || "#131313",
+    selectionBackground: sel    || "rgba(0,122,204,0.25)",
+    ...ANSI[theme],
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+const DRAG_IDLE: DragState = { active: false, x: 0, y: 0, text: "" };
+
+export function useTerminal(
+  containerRef: RefObject<HTMLDivElement | null>,
+  onDrop: (text: string, x: number, y: number) => void,
+): UseTerminalResult {
+  const [status, setStatus]             = useState<TerminalStatus>("connecting");
+  const [exitCode, setExitCode]         = useState<number | null>(null);
+  const [selectedText, setSelectedText] = useState("");
+  const [selectionAnchor, setAnchor]    = useState<SelectionAnchor | null>(null);
+  const [dragState, setDragState]       = useState<DragState>(DRAG_IDLE);
+  const [sessionKey, setSessionKey]     = useState(0);
+
+  const termRef   = useRef<Terminal | null>(null);
+  const onDropRef = useRef(onDrop);
+  onDropRef.current = onDrop;
+
+  const clearSelection = () => {
+    termRef.current?.clearSelection();
+    setSelectedText("");
+    setAnchor(null);
+  };
+
+  const reconnect = () => setSessionKey(k => k + 1);
+
+  // Subscribe to theme changes and update xterm colours without reconnecting.
+  useEffect(() => {
+    return subscribeTheme((theme) => {
+      if (termRef.current) {
+        termRef.current.options.theme = buildXtermTheme(theme);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    setStatus("connecting");
+    setExitCode(null);
+    setSelectedText("");
+    setAnchor(null);
+    setDragState(DRAG_IDLE);
+
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize:    13,
+      fontFamily:  '"Cascadia Code", "Fira Code", Consolas, monospace',
+      theme:       buildXtermTheme(getTheme()),
+      scrollback:  5000,
+    });
+
+    const fitAddon      = new FitAddon();
+    const webLinksAddon = new WebLinksAddon();
+    term.loadAddon(fitAddon);
+    term.loadAddon(webLinksAddon);
+    term.open(container);
+    termRef.current = term;
+
+    // ── WebSocket ──────────────────────────────────────────────────────────────
+    const wsUrl = SERVER_URL.replace(/^http/, "ws") + "/api/v1/terminal/ws";
+    const ws    = new WebSocket(wsUrl);
+    ws.binaryType = "arraybuffer";
+
+    let lastSentCols    = 0;
+    let lastSentRows    = 0;
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const sendResize = () => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const dims = fitAddon.proposeDimensions();
+      if (!dims) return;
+      if (dims.cols === lastSentCols && dims.rows === lastSentRows) return;
+      lastSentCols = dims.cols;
+      lastSentRows = dims.rows;
+      ws.send(JSON.stringify({ type: "resize", cols: dims.cols, rows: dims.rows }));
+    };
+
+    const debouncedSendResize = () => {
+      if (resizeTimer !== null) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        sendResize();
+      }, 400);
+    };
+
+    ws.onopen = () => {
+      setStatus("connected");
+      if (resizeTimer !== null) {
+        clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
+      requestAnimationFrame(() => sendResize());
+    };
+
+    ws.onmessage = (event) => {
+      if (event.data instanceof ArrayBuffer) {
+        term.write(new Uint8Array(event.data));
+      } else {
+        try {
+          const msg = JSON.parse(event.data as string) as Record<string, unknown>;
+          if (msg.type === "exit") {
+            const code = (msg.code as number) ?? 0;
+            setExitCode(code);
+            setStatus("exited");
+            term.writeln(`\r\n\x1b[90m[Proceso finalizado (código ${code}). Presiona cualquier tecla para reconectar.]\x1b[0m`);
+          }
+        } catch (e) {
+          if (!(e instanceof SyntaxError)) throw e;
+        }
+      }
+    };
+
+    const detachWs = () => {
+      ws.onopen    = null;
+      ws.onmessage = null;
+      ws.onerror   = null;
+      ws.onclose   = null;
+    };
+
+    ws.onerror = () => setStatus("error");
+    ws.onclose = (e) => {
+      if (!e.wasClean) setStatus(prev => prev === "exited" ? prev : "error");
+    };
+
+    const dataDispose = term.onData((data) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "input", data }));
+      } else {
+        setSessionKey(k => k + 1);
+      }
+    });
+
+    // ── Selection tracking ────────────────────────────────────────────────────
+    const selDispose = term.onSelectionChange(() => {
+      const sel = term.getSelection();
+      if (!sel || sel.length < MIN_SELECTION_LEN) {
+        setSelectedText("");
+        setAnchor(null);
+      }
+    });
+
+    let mousedownY = 0;
+
+    const onMouseUpContainer = (e: MouseEvent) => {
+      const capturedUpY = e.clientY;
+      requestAnimationFrame(() => {
+        const sel = term.getSelection();
+        if (sel.length < MIN_SELECTION_LEN) return;
+
+        const containerRect = container.getBoundingClientRect();
+        const topY    = Math.min(mousedownY, capturedUpY);
+        const anchorY = Math.max(topY, containerRect.top + 4);
+
+        setSelectedText(sel);
+        setAnchor({ x: containerRect.left + containerRect.width / 2, y: anchorY });
+      });
+    };
+    container.addEventListener("mouseup", onMouseUpContainer);
+
+    // ── Drag detection ────────────────────────────────────────────────────────
+    const drag = { text: "", startX: 0, startY: 0, active: false };
+
+    const onMouseDownCapture = (e: MouseEvent) => {
+      mousedownY = e.clientY;
+
+      const sel = term.getSelection();
+      if (sel.length >= MIN_SELECTION_LEN) {
+        drag.text   = sel;
+        drag.startX = e.clientX;
+        drag.startY = e.clientY;
+        drag.active = false;
+      } else {
+        drag.text = "";
+      }
+    };
+
+    const onDocMouseMove = (e: MouseEvent) => {
+      if (!drag.text) return;
+
+      const currentSel = term.getSelection();
+      if (!currentSel) {
+        drag.text = "";
+        return;
+      }
+
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (!drag.active && Math.sqrt(dx * dx + dy * dy) > DRAG_THRESHOLD) {
+        drag.active = true;
+        setDragState({ active: true, x: e.clientX, y: e.clientY, text: drag.text });
+      } else if (drag.active) {
+        setDragState(prev => ({ ...prev, x: e.clientX, y: e.clientY }));
+      }
+    };
+
+    const onDocMouseUp = (e: MouseEvent) => {
+      if (drag.active) {
+        onDropRef.current(drag.text, e.clientX, e.clientY);
+      }
+      drag.text   = "";
+      drag.active = false;
+      setDragState(DRAG_IDLE);
+    };
+
+    const onWindowBlur = () => {
+      if (drag.active) {
+        drag.text   = "";
+        drag.active = false;
+        setDragState(DRAG_IDLE);
+      }
+    };
+
+    container.addEventListener("mousedown", onMouseDownCapture, { capture: true });
+    document.addEventListener("mousemove",  onDocMouseMove);
+    document.addEventListener("mouseup",    onDocMouseUp);
+    window.addEventListener("blur",         onWindowBlur);
+
+    // ── Resize observer ───────────────────────────────────────────────────────
+    const observer = new ResizeObserver(() => {
+      fitAddon.fit();
+      debouncedSendResize();
+    });
+    observer.observe(container);
+
+    return () => {
+      if (resizeTimer !== null) clearTimeout(resizeTimer);
+      observer.disconnect();
+      container.removeEventListener("mouseup",   onMouseUpContainer);
+      container.removeEventListener("mousedown", onMouseDownCapture, { capture: true } as EventListenerOptions);
+      document.removeEventListener("mousemove",  onDocMouseMove);
+      document.removeEventListener("mouseup",    onDocMouseUp);
+      window.removeEventListener("blur",         onWindowBlur);
+      dataDispose.dispose();
+      selDispose.dispose();
+      detachWs();
+      ws.close();
+      term.dispose();
+      termRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [containerRef, sessionKey]);
+
+  return { status, exitCode, selectedText, selectionAnchor, dragState, clearSelection, reconnect };
+}

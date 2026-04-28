@@ -8,6 +8,7 @@
 //   POST /api/v1/knowledge/nodes           create node
 //   ...  (full CRUD — see routes/knowledge.rs)
 //   GET  /api/v1/canvas/ws                 Canvas WebSocket (declarative layout)
+//   GET  /api/v1/terminal/ws               Terminal PTY WebSocket
 //   GET  /api/v1/canvas/state              Last canvas state from frontend
 //   PUT  /api/v1/canvas/layout             Push desired layout to frontend
 //   POST /api/v1/canvas/event              Push real-time event to frontend
@@ -28,7 +29,7 @@ use tracing_subscriber::EnvFilter;
 mod routes;
 mod state;
 
-use routes::{canvas, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects};
+use routes::{canvas, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, terminal};
 use state::AppState;
 
 #[tokio::main]
@@ -114,6 +115,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/canvas/state",                    get(canvas::get_state))
         .route("/api/v1/canvas/layout",                   put(canvas::set_layout).layer(DefaultBodyLimit::max(256 * 1024)))
         .route("/api/v1/canvas/event",                    post(canvas::send_event))
+        // Terminal PTY
+        .route("/api/v1/terminal/ws",                     get(terminal::terminal_ws_handler))
         // MCP SSE transport
         .route("/api/v1/mcp/sse",                         get(mcp_sse::mcp_sse_handler))
         .route("/api/v1/mcp/messages",                    post(mcp_sse::mcp_messages_handler).layer(DefaultBodyLimit::max(256 * 1024)))
