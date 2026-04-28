@@ -4,31 +4,13 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde::Deserialize;
 
-use elodyne_memory::{
-    NewKanbanProject, NewKanbanTask, PatchKanbanProject, PatchKanbanTask,
-};
+use elodyne_memory::{NewKanbanTask, PatchKanbanTask};
 
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
 // Request bodies
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Deserialize)]
-pub struct CreateProjectBody {
-    pub name:        String,
-    pub color:       Option<String>,
-    pub description: Option<String>,
-    pub path:        Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UpdateProjectBody {
-    pub name:        Option<String>,
-    pub color:       Option<String>,
-    pub description: Option<String>,
-    pub path:        Option<Option<String>>,
-}
 
 #[derive(Debug, Deserialize)]
 pub struct CreateTaskBody {
@@ -76,71 +58,6 @@ fn store_err(e: elodyne_memory::MemoryError) -> impl IntoResponse {
         StatusCode::INTERNAL_SERVER_ERROR,
         Json(serde_json::json!({ "error": e.to_string() })),
     )
-}
-
-// ---------------------------------------------------------------------------
-// Project handlers
-// ---------------------------------------------------------------------------
-
-pub async fn list_projects(State(state): State<AppState>) -> impl IntoResponse {
-    match state.kanban.list_projects(&state.user_id).await {
-        Ok(projects) => (StatusCode::OK, Json(serde_json::json!(projects))).into_response(),
-        Err(e) => store_err(e).into_response(),
-    }
-}
-
-pub async fn create_project(
-    State(state): State<AppState>,
-    Json(body): Json<CreateProjectBody>,
-) -> impl IntoResponse {
-    if body.name.trim().is_empty() {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({ "error": "name is required" })),
-        )
-            .into_response();
-    }
-
-    let input = NewKanbanProject {
-        user_id:     state.user_id.clone(),
-        name:        body.name.trim().to_string(),
-        color:       body.color,
-        description: body.description,
-        path:        body.path,
-    };
-
-    match state.kanban.create_project(input).await {
-        Ok(p) => (StatusCode::CREATED, Json(serde_json::json!(p))).into_response(),
-        Err(e) => store_err(e).into_response(),
-    }
-}
-
-pub async fn update_project(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(body): Json<UpdateProjectBody>,
-) -> impl IntoResponse {
-    let patch = PatchKanbanProject {
-        name:        body.name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        color:       body.color,
-        description: body.description,
-        path:        body.path,
-    };
-
-    match state.kanban.update_project(&id, patch).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => store_err(e).into_response(),
-    }
-}
-
-pub async fn delete_project(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> impl IntoResponse {
-    match state.kanban.delete_project(&id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => store_err(e).into_response(),
-    }
 }
 
 // ---------------------------------------------------------------------------

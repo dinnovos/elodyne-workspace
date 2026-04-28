@@ -116,20 +116,42 @@ DEFINE INDEX cs_user_idx ON TABLE canvas_settings FIELDS user_id UNIQUE;
 ";
 
 // ---------------------------------------------------------------------------
-// Schema SQL — kanban
+// Schema SQL — schema metadata (migration tracking)
+// ---------------------------------------------------------------------------
+
+const SCHEMA_META: &str = "
+DEFINE TABLE _schema_meta SCHEMAFULL;
+DEFINE FIELD applied_at ON TABLE _schema_meta TYPE datetime;
+";
+
+// ---------------------------------------------------------------------------
+// Schema SQL — projects (master)
+// ---------------------------------------------------------------------------
+
+const PROJECTS_SCHEMA: &str = "
+DEFINE TABLE projects SCHEMAFULL;
+DEFINE FIELD user_id     ON TABLE projects TYPE string;
+DEFINE FIELD name        ON TABLE projects TYPE string;
+DEFINE FIELD kind        ON TABLE projects TYPE string DEFAULT 'code';
+DEFINE FIELD color       ON TABLE projects TYPE string DEFAULT '#6366f1';
+DEFINE FIELD description ON TABLE projects TYPE option<string>;
+DEFINE FIELD path        ON TABLE projects TYPE option<string>;
+DEFINE FIELD status      ON TABLE projects TYPE string DEFAULT 'active';
+DEFINE FIELD created_at  ON TABLE projects TYPE datetime;
+DEFINE FIELD updated_at  ON TABLE projects TYPE datetime;
+
+DEFINE INDEX pr_user_idx        ON TABLE projects FIELDS user_id;
+DEFINE INDEX pr_user_kind_idx   ON TABLE projects FIELDS user_id, kind;
+DEFINE INDEX pr_user_status_idx ON TABLE projects FIELDS user_id, status;
+DEFINE INDEX pr_user_name_idx   ON TABLE projects FIELDS user_id, name;
+DEFINE INDEX pr_path_idx        ON TABLE projects FIELDS path;
+";
+
+// ---------------------------------------------------------------------------
+// Schema SQL — kanban tasks (projects table holds the project entity)
 // ---------------------------------------------------------------------------
 
 const KANBAN_SCHEMA: &str = "
-DEFINE TABLE kanban_projects SCHEMAFULL;
-DEFINE FIELD user_id     ON TABLE kanban_projects TYPE string;
-DEFINE FIELD name        ON TABLE kanban_projects TYPE string;
-DEFINE FIELD color       ON TABLE kanban_projects TYPE string DEFAULT '#6366f1';
-DEFINE FIELD description ON TABLE kanban_projects TYPE option<string>;
-DEFINE FIELD path        ON TABLE kanban_projects TYPE option<string>;
-DEFINE FIELD created_at  ON TABLE kanban_projects TYPE datetime;
-
-DEFINE INDEX kp_user_idx ON TABLE kanban_projects FIELDS user_id;
-
 DEFINE TABLE kanban_tasks SCHEMAFULL;
 DEFINE FIELD user_id       ON TABLE kanban_tasks TYPE string;
 DEFINE FIELD project_id    ON TABLE kanban_tasks TYPE option<string>;
@@ -150,7 +172,30 @@ DEFINE INDEX kt_status_idx      ON TABLE kanban_tasks FIELDS status;
 DEFINE INDEX kt_project_idx     ON TABLE kanban_tasks FIELDS project_id;
 DEFINE INDEX kt_user_status_idx ON TABLE kanban_tasks FIELDS user_id, status;
 DEFINE INDEX kt_user_pos_idx    ON TABLE kanban_tasks FIELDS user_id, position;
-DEFINE INDEX kp_user_name_idx   ON TABLE kanban_projects FIELDS user_id, name;
+";
+
+// ---------------------------------------------------------------------------
+// Schema SQL — agent learnings (referencing projects via project_id)
+// ---------------------------------------------------------------------------
+
+const AGENT_LEARNINGS_SCHEMA: &str = "
+DEFINE TABLE agent_learnings SCHEMAFULL;
+DEFINE FIELD user_id    ON TABLE agent_learnings TYPE string;
+DEFINE FIELD content    ON TABLE agent_learnings TYPE string;
+DEFINE FIELD category   ON TABLE agent_learnings TYPE string;
+DEFINE FIELD scope      ON TABLE agent_learnings TYPE string;
+DEFINE FIELD project_id ON TABLE agent_learnings TYPE option<string>;
+DEFINE FIELD agent_name ON TABLE agent_learnings TYPE string;
+DEFINE FIELD created_at ON TABLE agent_learnings TYPE datetime;
+
+DEFINE INDEX al_user_idx    ON TABLE agent_learnings FIELDS user_id;
+DEFINE INDEX al_scope_idx   ON TABLE agent_learnings FIELDS user_id, scope;
+DEFINE INDEX al_project_idx ON TABLE agent_learnings FIELDS project_id;
+DEFINE INDEX al_cat_idx     ON TABLE agent_learnings FIELDS category;
+
+DEFINE ANALYZER al_analyzer TOKENIZERS class FILTERS lowercase, ascii;
+DEFINE INDEX al_content_fts ON TABLE agent_learnings
+    FIELDS content SEARCH ANALYZER al_analyzer BM25;
 ";
 
 // ---------------------------------------------------------------------------
@@ -214,6 +259,28 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
             MemoryError::Storage(msg)
         })?;
 
+    // Schema metadata table — must exist before any migration runs.
+    db.query(SCHEMA_META)
+        .await
+        .map_err(|e| {
+            let msg = format!("_schema_meta init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
+    // Migration 001 — drop legacy kanban_projects + recreate kanban_tasks /
+    // agent_learnings under the new `projects` model. Idempotent: tracked in
+    // _schema_meta and skipped on subsequent boots.
+    run_migration_001_promote_projects(&db).await?;
+
+    db.query(PROJECTS_SCHEMA)
+        .await
+        .map_err(|e| {
+            let msg = format!("projects schema init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
     db.query(KANBAN_SCHEMA)
         .await
         .map_err(|e| {
@@ -222,9 +289,65 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
             MemoryError::Storage(msg)
         })?;
 
+    db.query(AGENT_LEARNINGS_SCHEMA)
+        .await
+        .map_err(|e| {
+            let msg = format!("agent_learnings schema init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
     tracing::info!(path = %path.display(), "SurrealDB connection opened");
 
     Ok(Arc::new(db))
+}
+
+// ---------------------------------------------------------------------------
+// Migrations
+// ---------------------------------------------------------------------------
+
+/// Drops the legacy `kanban_projects` table and recreates `kanban_tasks` and
+/// `agent_learnings` so their fields align with the new `projects` model.
+///
+/// Idempotent: a sentinel row is written to `_schema_meta:001` after the
+/// migration completes; subsequent boots check for it and skip.
+async fn run_migration_001_promote_projects(db: &Surreal<Db>) -> Result<(), MemoryError> {
+    #[derive(serde::Deserialize)]
+    struct AppliedRow {
+        #[allow(dead_code)]
+        applied_at: surrealdb::sql::Datetime,
+    }
+
+    let mut check = db
+        .query("SELECT applied_at FROM _schema_meta:`001_promote_projects`")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration check failed: {e}")))?;
+
+    let applied: Vec<AppliedRow> = check.take(0).unwrap_or_default();
+    if !applied.is_empty() {
+        return Ok(());
+    }
+
+    tracing::info!("running migration 001_promote_projects");
+
+    // REMOVE TABLE is idempotent: it doesn't error when the table is missing,
+    // so this is safe on a fresh DB too.
+    for stmt in [
+        "REMOVE TABLE kanban_projects;",
+        "REMOVE TABLE kanban_tasks;",
+        "REMOVE TABLE agent_learnings;",
+    ] {
+        db.query(stmt).await.map_err(|e| {
+            MemoryError::Storage(format!("migration 001 — `{stmt}` failed: {e}"))
+        })?;
+    }
+
+    db.query("CREATE _schema_meta:`001_promote_projects` SET applied_at = time::now()")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 001 mark failed: {e}")))?;
+
+    tracing::info!("migration 001_promote_projects done");
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

@@ -45,6 +45,50 @@ pub fn new_pending_layout() -> PendingLayout {
     Arc::new(Mutex::new(None))
 }
 
+/// Broadcast a `data.changed` event to all connected canvas clients.
+///
+/// Single entry point for cross-resource notifications — call from anywhere
+/// after a mutation so widgets refresh without polling. The `resource` value
+/// is delivered verbatim to the frontend (e.g. "knowledge", "kanban",
+/// "learnings", "*"); widgets choose whether to react.
+///
+/// Returns the number of clients that received the message; 0 means no
+/// frontend was connected (the mutation still succeeded).
+pub fn broadcast_data_changed(channel: &CanvasChannel, resource: &str) -> usize {
+    let msg = json!({
+        "type": "event",
+        "event_type": "data.changed",
+        "payload": { "resource": resource }
+    })
+    .to_string();
+    channel.send(msg).unwrap_or(0)
+}
+
+/// Notify the canvas of a generic agent activity (toast surface).
+///
+/// Sends an `agent.activity` event so the frontend can render a discreet
+/// notification chip. Use for user-visible side effects of MCP tools, e.g.
+/// "Claude saved a learning", "Gemini deleted a knowledge node". The payload
+/// shape is intentionally minimal — extra context goes in the `detail` field.
+pub fn broadcast_agent_activity(
+    channel:    &CanvasChannel,
+    agent_name: &str,
+    action:     &str,
+    detail:     Option<&str>,
+) -> usize {
+    let msg = json!({
+        "type": "event",
+        "event_type": "agent.activity",
+        "payload": {
+            "agent_name": agent_name,
+            "action":     action,
+            "detail":     detail,
+        }
+    })
+    .to_string();
+    channel.send(msg).unwrap_or(0)
+}
+
 // ---------------------------------------------------------------------------
 // GET /api/v1/canvas/state
 // ---------------------------------------------------------------------------

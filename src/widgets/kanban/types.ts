@@ -1,15 +1,8 @@
+// Re-export the master Project type so existing code keeps working.
+export type { Project as KanbanProject } from "../../lib/types/project";
+
 export type TaskStatus   = "todo" | "doing" | "done";
 export type TaskPriority = "low" | "medium" | "high";
-
-export interface KanbanProject {
-  id:          string;
-  user_id:     string;
-  name:        string;
-  color:       string;
-  description?: string;
-  path?:        string;
-  created_at:  string;
-}
 
 export interface KanbanTask {
   id:             string;

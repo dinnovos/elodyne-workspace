@@ -122,30 +122,42 @@ struct UnlinkArgs {
     id: String,
 }
 
-// ── Kanban arg structs ──────────────────────────────────────────────────────
+// ── Project arg structs (master entity) ──────────────────────────────────────
 
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
-struct KanbanListProjectsArgs {}
+struct ProjectListArgs {
+    /// Filter by kind: "code", "personal", or "other". Omit for all kinds.
+    #[schemars(default)]
+    kind: Option<String>,
+    /// Filter by status: "active" or "archived". Omit for all.
+    #[schemars(default)]
+    status: Option<String>,
+}
 
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
-struct KanbanCreateProjectArgs {
+struct ProjectCreateArgs {
     name: String,
+    /// Project type. Valid: "code" (filesystem-backed), "personal", "other".
+    /// Defaults to "code".
+    #[schemars(default)]
+    kind: Option<String>,
     /// Hex color, e.g. "#6366f1". Defaults to indigo.
     #[schemars(default)]
     color: Option<String>,
     #[schemars(default)]
     description: Option<String>,
-    /// Absolute filesystem path to bind this project to a local directory.
-    /// Used by kanban_next_task to auto-resolve the project from a working directory.
+    /// Absolute filesystem path. Required for kind="code" if you want
+    /// path-based resolution (e.g. kanban_next_task or learning_save by path).
     #[schemars(default)]
     path: Option<String>,
 }
 
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
-struct KanbanUpdateProjectArgs {
+struct ProjectUpdateArgs {
+    /// ID of the project to update.
     id: String,
     #[schemars(default)]
     name: Option<String>,
@@ -153,24 +165,50 @@ struct KanbanUpdateProjectArgs {
     color: Option<String>,
     #[schemars(default)]
     description: Option<String>,
-    /// Set or clear the filesystem path binding.
-    /// Pass null to remove the binding.
+    /// Set or clear the filesystem path. Pass null to clear.
     #[schemars(default)]
     path: Option<String>,
+    /// Change kind: "code" | "personal" | "other".
+    #[schemars(default)]
+    kind: Option<String>,
+    /// Change status: "active" | "archived".
+    #[schemars(default)]
+    status: Option<String>,
 }
 
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
-struct KanbanDeleteProjectArgs {
+struct ProjectDeleteArgs {
     id: String,
 }
 
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
-struct KanbanListTasksArgs {
-    /// Filter by project id. Omit for all projects.
+struct ProjectResolveArgs {
+    /// Resolve by exact project ID (UUID).
     #[schemars(default)]
     project_id: Option<String>,
+    /// Resolve by filesystem path (exact or prefix match).
+    #[schemars(default)]
+    project_path: Option<String>,
+    /// Resolve by project name (case-insensitive exact match).
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+// ── Kanban arg structs ──────────────────────────────────────────────────────
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct KanbanListTasksArgs {
+    /// Filter by project — provide one of: project_id, project_path, project_name.
+    /// Omit all to list across every project.
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
     /// Filter by status: "todo", "doing", or "done".
     #[schemars(default)]
     status: Option<String>,
@@ -199,6 +237,12 @@ struct KanbanCreateTaskArgs {
     due_date: Option<String>,
     #[schemars(default)]
     project_id: Option<String>,
+    /// Alternative project reference — agent's working directory (typical for code tasks).
+    #[schemars(default)]
+    project_path: Option<String>,
+    /// Alternative project reference — human-readable name (case-insensitive).
+    #[schemars(default)]
+    project_name: Option<String>,
     /// REQUIRED: your AI model name. Use exactly: "Claude", "GPT-4o", "Gemini", or your actual model name.
     created_by_name: String,
     /// Brief sentence explaining why you created this task (shown as agent attribution).
@@ -226,6 +270,12 @@ struct KanbanUpdateTaskArgs {
     /// Move to a different project. Pass null to unassign.
     #[schemars(default)]
     project_id: Option<String>,
+    /// Alternative project reference — path of the project to move the task to.
+    #[schemars(default)]
+    project_path: Option<String>,
+    /// Alternative project reference — name of the project to move the task to.
+    #[schemars(default)]
+    project_name: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -252,14 +302,114 @@ struct KanbanGetTaskArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct KanbanNextTaskArgs {
-    /// Absolute filesystem path of the current working directory.
-    /// The server finds the project whose path is the longest prefix of this value.
-    #[schemars(default)]
-    path: Option<String>,
-    /// Explicit project id — takes precedence over path if both are provided.
-    /// Omit both path and project_id to get the next pending task across all projects.
+    /// Project UUID — preferred when known.
     #[schemars(default)]
     project_id: Option<String>,
+    /// Absolute filesystem path of the current working directory.
+    /// Resolved via longest-prefix match against registered code projects.
+    #[schemars(default)]
+    project_path: Option<String>,
+    /// Human-readable project name (case-insensitive). Fails if ambiguous.
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+// ── Agent learnings arg structs ─────────────────────────────────────────────
+//
+// Project resolution rule (applies to every learning_* tool that accepts a
+// project): provide EXACTLY ONE of project_id, project_path, project_name.
+// Priority if multiple are present: id > path > name. If none provided and
+// scope="project", returns MISSING_PROJECT_REF.
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct LearningSaveArgs {
+    /// The learning to save — a concrete, actionable statement (max 4096 chars).
+    content: String,
+    /// "convention" | "error" | "decision" | "pattern" | "gotcha"
+    category: String,
+    /// "global" (applies to all projects) or "project" (scoped to a project).
+    /// Defaults to "global".
+    #[schemars(default)]
+    scope: Option<String>,
+    /// Project UUID (preferred when known).
+    #[schemars(default)]
+    project_id: Option<String>,
+    /// Absolute filesystem path (typical for code projects sent by Claude Code,
+    /// Gemini CLI, etc.). Auto-creates a kind="code" project if no match.
+    #[schemars(default)]
+    project_path: Option<String>,
+    /// Human-readable project name (case-insensitive). Fails if ambiguous.
+    #[schemars(default)]
+    project_name: Option<String>,
+    /// Your agent name, e.g. "Claude", "Gemini", "Codex".
+    agent_name: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct LearningListArgs {
+    /// "global" | "project" — omit to return both scopes.
+    #[schemars(default)]
+    scope: Option<String>,
+    /// Project reference — provide one. When set with scope="project",
+    /// returns project + global learnings together.
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+    /// Filter by category: "convention", "error", "decision", "pattern", "gotcha".
+    #[schemars(default)]
+    category: Option<String>,
+    /// Maximum results to return. Defaults to 20, max 100.
+    #[schemars(default)]
+    limit: Option<u32>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct LearningSearchArgs {
+    /// Full-text search query over learning content.
+    query: String,
+    /// Project reference — provide one to restrict to that project + global.
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+    /// Maximum results. Defaults to 10.
+    #[schemars(default)]
+    limit: Option<u32>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct LearningUpdateArgs {
+    /// ID of the learning to update.
+    id: String,
+    /// New content for the learning. Omit to leave unchanged.
+    #[schemars(default)]
+    content: Option<String>,
+    /// New category. Omit to leave unchanged.
+    #[schemars(default)]
+    category: Option<String>,
+    /// New scope ("global" | "project"). Omit to leave unchanged.
+    #[schemars(default)]
+    scope: Option<String>,
+    /// New project_id. Pass null to clear (e.g. when moving to scope="global").
+    /// Omit to leave unchanged.
+    #[schemars(default)]
+    project_id: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct LearningDeleteArgs {
+    /// ID of the learning to delete, as returned by learning_save or learning_list.
+    id: String,
 }
 
 #[allow(dead_code)]
@@ -371,31 +521,47 @@ const TOOL_DEFS: &[ToolDef] = &[
                       the user explicitly asks to sever a connection.",
         schema_fn: || schema::<UnlinkArgs>(),
     },
-    // ── Kanban ────────────────────────────────────────────────────────────────
+    // ── Projects (master) ─────────────────────────────────────────────────────
     ToolDef {
-        name: "kanban_list_projects",
-        description: "List all Kanban projects with their id, name, color, description, path binding, \
-                      and creation date. Use this to discover available projects and their ids \
-                      before calling other kanban tools.",
-        schema_fn: || schema::<KanbanListProjectsArgs>(),
+        name: "project_list",
+        description: "List all projects (kanban tasks, learnings, and notes are organized by project). \
+                      Each project has: id, name, kind ('code'|'personal'|'other'), color, optional \
+                      description and path, and status ('active'|'archived'). Filter by kind or status. \
+                      Call this when discovering what projects exist before referencing one.",
+        schema_fn: || schema::<ProjectListArgs>(),
     },
     ToolDef {
-        name: "kanban_create_project",
-        description: "Create a new Kanban project. Optionally bind it to a local filesystem path \
-                      so that kanban_next_task can auto-resolve it when working in that directory.",
-        schema_fn: || schema::<KanbanCreateProjectArgs>(),
+        name: "project_create",
+        description: "Create a new project. \
+                      kind: 'code' (filesystem-backed, requires `path` for path-based resolution), \
+                      'personal' (life/study/work projects without a filesystem path), \
+                      'other'. Defaults to 'code'. \
+                      Color is hex (e.g. '#6366f1') and defaults to indigo.",
+        schema_fn: || schema::<ProjectCreateArgs>(),
     },
     ToolDef {
-        name: "kanban_update_project",
-        description: "Update name, color, description, or filesystem path of an existing project. \
-                      Pass path=null to remove the directory binding.",
-        schema_fn: || schema::<KanbanUpdateProjectArgs>(),
+        name: "project_update",
+        description: "Update an existing project's name, color, description, path, kind, or status. \
+                      Set status='archived' to hide it from default listings. \
+                      Pass path=null to clear the filesystem binding (e.g. moving to kind='personal').",
+        schema_fn: || schema::<ProjectUpdateArgs>(),
     },
     ToolDef {
-        name: "kanban_delete_project",
-        description: "Permanently delete a project. Tasks belonging to it become unassigned (not deleted).",
-        schema_fn: || schema::<KanbanDeleteProjectArgs>(),
+        name: "project_delete",
+        description: "Permanently delete a project. Tasks/learnings/notes belonging to it become \
+                      orphaned (their project_id remains but no longer resolves). \
+                      Prefer project_update with status='archived' when you only want to hide it.",
+        schema_fn: || schema::<ProjectDeleteArgs>(),
     },
+    ToolDef {
+        name: "project_resolve",
+        description: "Resolve a project reference (id, path, or name) to its canonical project_id. \
+                      Useful when you know the filesystem path or name but need the UUID to pass \
+                      to other tools. Returns the project_id and full project details. \
+                      Provide exactly one of: project_id, project_path, or project_name.",
+        schema_fn: || schema::<ProjectResolveArgs>(),
+    },
+    // ── Kanban tasks ──────────────────────────────────────────────────────────
     ToolDef {
         name: "kanban_list_tasks",
         description: "List Kanban tasks with optional filters: project_id, status (todo/doing/done), \
@@ -452,6 +618,56 @@ const TOOL_DEFS: &[ToolDef] = &[
                       Returns a plain message if no pending tasks exist.",
         schema_fn: || schema::<KanbanNextTaskArgs>(),
     },
+    // ── Agent learnings ───────────────────────────────────────────────────────
+    ToolDef {
+        name: "learning_save",
+        description: "Save a technical learning about a project or globally. \
+                      Use this to preserve important discoveries so they survive across sessions: \
+                      conventions ('use real DB in tests, never mocks'), \
+                      errors ('rusqlite panics when the DB file path has spaces'), \
+                      decisions ('chose axum over actix for simpler state sharing'), \
+                      patterns ('all route handlers return impl IntoResponse'), \
+                      gotchas ('SurrealDB {id} syntax, not :id like Axum 0.7'). \
+                      scope defaults to 'global'; set scope='project' and provide project_path \
+                      for project-specific learnings. \
+                      Always set agent_name to your model name (e.g. 'Claude', 'Gemini', 'Codex').",
+        schema_fn: || schema::<LearningSaveArgs>(),
+    },
+    ToolDef {
+        name: "learning_list",
+        description: "List active learnings for a project or globally. \
+                      When working in a project directory, pass scope='project' and project_path \
+                      to get both project-specific learnings and global ones in a single call. \
+                      Filter by category ('convention', 'error', 'decision', 'pattern', 'gotcha') \
+                      to focus on what's relevant. \
+                      Call this at the start of a session to load relevant context.",
+        schema_fn: || schema::<LearningListArgs>(),
+    },
+    ToolDef {
+        name: "learning_search",
+        description: "Full-text search over learning content. \
+                      Use this when you encounter an error or situation and want to know if \
+                      a similar one was seen before. \
+                      Example: query='rusqlite migration' when debugging a DB migration issue. \
+                      When project_path is provided, searches within that project's learnings \
+                      and global ones; otherwise searches all learnings.",
+        schema_fn: || schema::<LearningSearchArgs>(),
+    },
+    ToolDef {
+        name: "learning_update",
+        description: "Update an existing learning's content, category, scope, or project_path. \
+                      Use to fix mistakes (wrong category, outdated content) without losing the id. \
+                      Pass project_path: null to clear the path when moving to scope='global'. \
+                      Call learning_list first to find the id.",
+        schema_fn: || schema::<LearningUpdateArgs>(),
+    },
+    ToolDef {
+        name: "learning_delete",
+        description: "Delete a learning by id. \
+                      Use when a learning is outdated, wrong, or no longer applies. \
+                      Call learning_list first to find the correct id.",
+        schema_fn: || schema::<LearningDeleteArgs>(),
+    },
     // ── Canvas ────────────────────────────────────────────────────────────────
     ToolDef {
         name: "canvas_get_state",
@@ -469,7 +685,7 @@ const TOOL_DEFS: &[ToolDef] = &[
                       Fields: 'theme' ('dark'|'light'|'jarvis'), \
                       'background' ('none'|'aurora'|'jarvis'|'nebula'|'orb'|'fire-orb'), \
                       'widgets' (complete desired widget list — widgets absent from the list are closed). \
-                      Widget types: chat, knowledge, kanban, sessions, settings. \
+                      Widget types: chat, knowledge, kanban, learnings, projects, sessions, settings. \
                       Each widget needs: type, x, y, w, h, window_state ('normal'|'minimized'|'maximized'). \
                       Omit 'widgets' to change only theme or background without touching open windows. \
                       Call canvas_get_state first to preserve widgets the user already has open.",
@@ -508,17 +724,24 @@ const KNOWLEDGE_WRITE_TOOLS: &[&str] = &[
 ];
 
 const KANBAN_WRITE_TOOLS: &[&str] = &[
-    "kanban_create_project", "kanban_update_project", "kanban_delete_project",
     "kanban_create_task", "kanban_update_task", "kanban_move_task", "kanban_delete_task",
 ];
 
-fn broadcast_kanban_changed(channel: &crate::routes::canvas::CanvasChannel) {
-    let msg = serde_json::json!({
-        "type": "event",
-        "event_type": "data.changed",
-        "payload": { "resource": "kanban" }
-    }).to_string();
-    let _ = channel.send(msg);
+const PROJECT_WRITE_TOOLS: &[&str] = &[
+    "project_create", "project_update", "project_delete",
+];
+
+const LEARNING_WRITE_TOOLS: &[&str] = &[
+    "learning_save", "learning_update", "learning_delete",
+];
+
+/// Map a write-tool name to its canvas resource key, if any.
+fn tool_resource(name: &str) -> Option<&'static str> {
+    if KNOWLEDGE_WRITE_TOOLS.contains(&name) { return Some("knowledge"); }
+    if PROJECT_WRITE_TOOLS.contains(&name)   { return Some("projects"); }
+    if KANBAN_WRITE_TOOLS.contains(&name)    { return Some("kanban"); }
+    if LEARNING_WRITE_TOOLS.contains(&name)  { return Some("learnings"); }
+    None
 }
 
 pub async fn execute_tool_call(
@@ -526,13 +749,29 @@ pub async fn execute_tool_call(
     name: &str,
     args: Value,
 ) -> Result<String, String> {
+    // Capture agent_name *before* dispatch — the dispatch consumes args by value.
+    let agent_name: Option<String> = args
+        .get("agent_name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
     let result = dispatch(name, args, state).await;
+
     if result.is_ok() {
-        if KNOWLEDGE_WRITE_TOOLS.contains(&name) {
-            crate::routes::knowledge::broadcast_knowledge_changed(&state.canvas_channel);
-        }
-        if KANBAN_WRITE_TOOLS.contains(&name) {
-            broadcast_kanban_changed(&state.canvas_channel);
+        if let Some(resource) = tool_resource(name) {
+            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, resource);
+
+            // Surface a discreet toast only for MCP-driven mutations made by an agent.
+            // REST writes (from the user's own UI) skip this branch — they don't go
+            // through execute_tool_call.
+            if let Some(agent) = agent_name.as_deref() {
+                crate::routes::canvas::broadcast_agent_activity(
+                    &state.canvas_channel,
+                    agent,
+                    name,
+                    None,
+                );
+            }
         }
     }
     result
@@ -593,6 +832,78 @@ pub async fn call_tool(
 // ---------------------------------------------------------------------------
 // Tool dispatch
 // ---------------------------------------------------------------------------
+
+/// Resolve {project_id, project_path, project_name} from MCP args. Returns
+/// `Ok(None)` when none of the three are present (caller decides what that means).
+async fn resolve_project_arg(
+    args:  &Value,
+    state: &AppState,
+) -> Result<Option<String>, String> {
+    let id   = args.get("project_id").and_then(|v| v.as_str());
+    let path = args.get("project_path").and_then(|v| v.as_str());
+    let name = args.get("project_name").and_then(|v| v.as_str());
+
+    let r = match crate::routes::projects::project_ref_from(id, path, name) {
+        Some(r) => r,
+        None    => return Ok(None),
+    };
+
+    state.projects.resolve(r, &state.user_id).await
+        .map(Some)
+        .map_err(format_resolve_error)
+}
+
+/// Same as `resolve_project_arg` but auto-creates a kind=code project when
+/// the input is a path that matches no row. Used by tools where path-based
+/// resolution is the common path (learning_save, kanban_create_task).
+///
+/// Returns `(project_id, project_was_created)` so callers can broadcast
+/// a `projects` data-changed event when a new project row was inserted.
+async fn resolve_project_arg_or_auto_create(
+    args:  &Value,
+    state: &AppState,
+) -> Result<Option<(String, bool)>, String> {
+    let id   = args.get("project_id").and_then(|v| v.as_str());
+    let path = args.get("project_path").and_then(|v| v.as_str());
+    let name = args.get("project_name").and_then(|v| v.as_str());
+
+    let r = match crate::routes::projects::project_ref_from(id, path, name) {
+        Some(r) => r,
+        None    => return Ok(None),
+    };
+
+    state.projects.resolve_or_auto_create(r, &state.user_id).await
+        .map(Some)
+        .map_err(format_resolve_error)
+}
+
+/// Format a ResolveError as a multi-line string suitable for an MCP tool's
+/// text response. The format is intentionally machine-friendly so the LLM
+/// reading it can parse the candidates and retry.
+fn format_resolve_error(e: elodyne_memory::ResolveError) -> String {
+    use elodyne_memory::ResolveError::*;
+    match e {
+        Missing => "MISSING_PROJECT_REF: provide project_id, project_path or project_name. \
+                    Discover projects with project_list.".to_string(),
+        NotFound { kind, value } => format!(
+            "PROJECT_NOT_FOUND: no project found for {kind} '{value}'. \
+             Use project_list or project_create."
+        ),
+        Ambiguous { value, candidates } => {
+            let lines: Vec<String> = candidates.iter().map(|c| {
+                let path_str = c.path.as_deref().map(|p| format!(", path: {p}")).unwrap_or_default();
+                format!("  - id: {} (name: '{}', kind: {}{})", c.id, c.name, c.kind, path_str)
+            }).collect();
+            format!(
+                "AMBIGUOUS_PROJECT_NAME: '{value}' matches {} projects:\n{}\n\
+                 Retry with project_id from the list above.",
+                candidates.len(), lines.join("\n")
+            )
+        }
+        Invalid(msg) => format!("INVALID_PROJECT_REF: {msg}"),
+        Storage(msg) => msg,
+    }
+}
 
 async fn dispatch(
     name: &str,
@@ -769,6 +1080,127 @@ async fn dispatch(
             }
         }
 
+        "learning_save" => {
+            let content:    String = get(&args, "content").ok_or("missing 'content'")?;
+            let category:   String = get(&args, "category").ok_or("missing 'category'")?;
+            let scope:      String = get(&args, "scope").unwrap_or_else(|| "global".to_string());
+            let agent_name: String = get(&args, "agent_name").ok_or("missing 'agent_name'")?;
+
+            let (project_id, project_created) = if scope == "project" {
+                match resolve_project_arg_or_auto_create(&args, state).await? {
+                    None => return Err(
+                        "MISSING_PROJECT_REF: provide project_id, project_path or project_name \
+                         when scope='project'.".into()
+                    ),
+                    Some((id, created)) => (Some(id), created),
+                }
+            } else {
+                (None, false)
+            };
+
+            if project_created {
+                crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "projects");
+            }
+
+            let learning = state.learnings.save(elodyne_memory::NewAgentLearning {
+                user_id: user_id.to_string(),
+                content,
+                category,
+                scope,
+                project_id,
+                agent_name,
+            }).await.map_err(|e| e.to_string())?;
+
+            Ok(format!("Learning saved (id: {})", learning.id))
+        }
+
+        "learning_list" => {
+            let scope:    Option<String> = get(&args, "scope");
+            let category: Option<String> = get(&args, "category");
+            let limit:    Option<usize>  = get::<u32>(&args, "limit").map(|v| v as usize);
+
+            // Resolve project ref (if any). For learning_list we DO NOT auto-create
+            // — auto-create on a list call would create projects from typo-ed paths.
+            let project_id = resolve_project_arg(&args, state).await?;
+
+            let items = state.learnings.list(elodyne_memory::LearningFilter {
+                user_id: user_id.to_string(),
+                scope,
+                project_id,
+                category,
+                limit,
+            }).await.map_err(|e| e.to_string())?;
+
+            if items.is_empty() {
+                return Ok("No learnings found.".to_string());
+            }
+
+            let lines: Vec<String> = items.iter().map(|l| {
+                let proj = l.project_id.as_deref()
+                    .map(|p| format!(" proj:{p}"))
+                    .unwrap_or_default();
+                format!("- [{}] ({}/{}{}) {}", l.id, l.scope, l.category, proj, l.content)
+            }).collect();
+
+            Ok(format!("{} learning(s):\n{}", items.len(), lines.join("\n")))
+        }
+
+        "learning_search" => {
+            let query: String = get(&args, "query").ok_or("missing 'query'")?;
+            let limit: usize  = get::<u32>(&args, "limit").unwrap_or(10) as usize;
+
+            let project_id = resolve_project_arg(&args, state).await?;
+
+            let items = state.learnings.search(
+                user_id,
+                &query,
+                project_id.as_deref(),
+                limit,
+            ).await.map_err(|e| e.to_string())?;
+
+            if items.is_empty() {
+                return Ok(format!("No learnings found matching '{query}'."));
+            }
+
+            let lines: Vec<String> = items.iter().map(|l| {
+                format!("- [{}] ({}/{}) {}", l.id, l.scope, l.category, l.content)
+            }).collect();
+
+            Ok(format!("{} result(s) for '{query}':\n{}", items.len(), lines.join("\n")))
+        }
+
+        "learning_update" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+
+            // Tri-state for project_id: missing = leave, null = clear, value = set.
+            let project_id: Option<Option<String>> = match args.get("project_id") {
+                None                   => None,
+                Some(Value::Null)      => Some(None),
+                Some(Value::String(s)) => Some(Some(s.clone())),
+                _                      => return Err("'project_id' must be a string or null".into()),
+            };
+
+            let patch = elodyne_memory::PatchAgentLearning {
+                content:    get(&args, "content"),
+                category:   get(&args, "category"),
+                scope:      get(&args, "scope"),
+                project_id,
+            };
+
+            match state.learnings.update(&id, patch).await.map_err(|e| e.to_string())? {
+                Some(l) => Ok(format!("Updated learning '{}' ({}/{})", l.id, l.scope, l.category)),
+                None    => Err(format!("learning '{id}' not found")),
+            }
+        }
+
+        "learning_delete" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            match state.learnings.delete(&id).await.map_err(|e| e.to_string())? {
+                true  => Ok(format!("Deleted learning '{id}'")),
+                false => Err(format!("learning '{id}' not found")),
+            }
+        }
+
         "canvas_get_state" => {
             let guard = state.canvas_state.lock().await;
             match guard.as_ref() {
@@ -800,62 +1232,124 @@ async fn dispatch(
             }
         }
 
-        // ── Kanban ────────────────────────────────────────────────────────────
+        // ── Projects (master) ──────────────────────────────────────────────────
 
-        "kanban_list_projects" => {
-            let projects = state.kanban.list_projects(user_id).await.map_err(|e| e.to_string())?;
-            if projects.is_empty() {
+        "project_list" => {
+            let kind: Option<String>   = get(&args, "kind");
+            let status: Option<String> = get(&args, "status");
+            let items = state.projects
+                .list(user_id, kind.as_deref(), status.as_deref())
+                .await.map_err(|e| e.to_string())?;
+            if items.is_empty() {
                 return Ok("No projects found.".to_string());
             }
-            let lines: Vec<String> = projects.iter().map(|p| {
+            let lines: Vec<String> = items.iter().map(|p| {
                 let path_str = p.path.as_deref().map(|p| format!(" [path: {p}]")).unwrap_or_default();
                 let desc_str = p.description.as_deref().map(|d| format!(" — {d}")).unwrap_or_default();
-                format!("- [{}] {}{}{}", p.id, p.name, desc_str, path_str)
+                format!("- [{}] {} ({}/{}){}{}", p.id, p.name, p.kind, p.status, desc_str, path_str)
             }).collect();
-            Ok(format!("{} project(s):\n{}", projects.len(), lines.join("\n")))
+            Ok(format!("{} project(s):\n{}", items.len(), lines.join("\n")))
         }
 
-        "kanban_create_project" => {
+        "project_create" => {
             let name: String = get(&args, "name").ok_or("missing 'name'")?;
-            let input = elodyne_memory::NewKanbanProject {
+            let kind_str: String = get(&args, "kind").unwrap_or_else(|| "code".to_string());
+            let kind = elodyne_memory::ProjectKind::try_from(kind_str.as_str())
+                .map_err(|e| e)?;
+            let input = elodyne_memory::NewProject {
                 user_id:     user_id.to_string(),
                 name:        name.clone(),
+                kind,
                 color:       get(&args, "color"),
                 description: get(&args, "description"),
                 path:        get(&args, "path"),
             };
-            let project = state.kanban.create_project(input).await.map_err(|e| e.to_string())?;
-            Ok(format!("Created project '{}' (id: {})", project.name, project.id))
+            let project = state.projects.create(input).await.map_err(|e| e.to_string())?;
+            Ok(format!(
+                "Created project '{}' (id: {}, kind: {})",
+                project.name, project.id, project.kind
+            ))
         }
 
-        "kanban_update_project" => {
+        "project_update" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            let path_val: Option<Option<String>> = if args.get("path").is_some() {
-                Some(get(&args, "path"))
-            } else {
-                None
+
+            let path_val: Option<Option<String>> = match args.get("path") {
+                None              => None,
+                Some(Value::Null) => Some(None),
+                Some(Value::String(s)) => Some(Some(s.clone())),
+                _ => return Err("'path' must be a string or null".into()),
             };
-            let patch = elodyne_memory::PatchKanbanProject {
+
+            let desc_val: Option<Option<String>> = match args.get("description") {
+                None              => None,
+                Some(Value::Null) => Some(None),
+                Some(Value::String(s)) => Some(Some(s.clone())),
+                _ => return Err("'description' must be a string or null".into()),
+            };
+
+            let kind = match get::<String>(&args, "kind") {
+                None    => None,
+                Some(s) => Some(elodyne_memory::ProjectKind::try_from(s.as_str())
+                    .map_err(|e| e)?),
+            };
+            let status = match get::<String>(&args, "status") {
+                None    => None,
+                Some(s) => Some(elodyne_memory::ProjectStatus::try_from(s.as_str())
+                    .map_err(|e| e)?),
+            };
+
+            let patch = elodyne_memory::PatchProject {
                 name:        get(&args, "name"),
                 color:       get(&args, "color"),
-                description: get(&args, "description"),
+                description: desc_val,
                 path:        path_val,
+                kind,
+                status,
             };
-            state.kanban.update_project(&id, patch).await.map_err(|e| e.to_string())?;
-            Ok(format!("Updated project '{id}'"))
+
+            match state.projects.update(&id, patch).await.map_err(|e| e.to_string())? {
+                Some(p) => Ok(format!("Updated project '{}' (id: {})", p.name, p.id)),
+                None    => Err(format!("project '{id}' not found")),
+            }
         }
 
-        "kanban_delete_project" => {
+        "project_delete" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            state.kanban.delete_project(&id).await.map_err(|e| e.to_string())?;
-            Ok(format!("Deleted project '{id}'"))
+            match state.projects.delete(&id).await.map_err(|e| e.to_string())? {
+                true  => Ok(format!("Deleted project '{id}'")),
+                false => Err(format!("project '{id}' not found")),
+            }
         }
+
+        "project_resolve" => {
+            let project_id = resolve_project_arg(&args, state).await?;
+            match project_id {
+                None => Err("provide project_id, project_path, or project_name".to_string()),
+                Some(id) => {
+                    let proj = state.projects.get(&id).await
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| format!("project '{id}' not found"))?;
+                    Ok(serde_json::to_string_pretty(&serde_json::json!({
+                        "project_id": proj.id,
+                        "name": proj.name,
+                        "kind": format!("{:?}", proj.kind).to_lowercase(),
+                        "status": format!("{:?}", proj.status).to_lowercase(),
+                        "path": proj.path,
+                        "color": proj.color,
+                    })).unwrap_or_default())
+                }
+            }
+        }
+
+        // ── Kanban tasks ──────────────────────────────────────────────────────
 
         "kanban_list_tasks" => {
             let limit = get::<u32>(&args, "limit").unwrap_or(50) as usize;
+            let project_id = resolve_project_arg(&args, state).await?;
             let tasks = state.kanban.list_tasks_filtered(
                 user_id,
-                get::<String>(&args, "project_id").as_deref(),
+                project_id.as_deref(),
                 get::<String>(&args, "status").as_deref(),
                 get::<String>(&args, "priority").as_deref(),
                 Some(limit),
@@ -903,9 +1397,18 @@ async fn dispatch(
 
         "kanban_create_task" => {
             let title: String = get(&args, "title").ok_or("missing 'title'")?;
+            // Tasks accept any of {id, path, name}. Auto-create from path if missing
+            // — same behavior as learning_save (an agent in a fresh repo can create a task).
+            let (project_id, project_created) = match resolve_project_arg_or_auto_create(&args, state).await? {
+                Some((id, created)) => (Some(id), created),
+                None                => (None, false),
+            };
+            if project_created {
+                crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "projects");
+            }
             let input = elodyne_memory::NewKanbanTask {
                 user_id:         user_id.to_string(),
-                project_id:      get(&args, "project_id"),
+                project_id,
                 title:           title.clone(),
                 description:     get(&args, "description"),
                 priority:        get(&args, "priority"),
@@ -921,13 +1424,31 @@ async fn dispatch(
 
         "kanban_update_task" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
+
+            // For project_id we resolve the new id from {id, path, name} too.
+            // Tri-state: explicit null clears, all-three-missing leaves unchanged.
+            let project_id_patch: Option<Option<String>> = match (
+                args.get("project_id"),
+                args.get("project_path"),
+                args.get("project_name"),
+            ) {
+                (None, None, None) => None,
+                (Some(Value::Null), _, _) => Some(None),
+                _ => {
+                    match resolve_project_arg(&args, state).await? {
+                        Some(id) => Some(Some(id)),
+                        None     => None,
+                    }
+                }
+            };
+
             let patch = elodyne_memory::PatchKanbanTask {
                 title:       get(&args, "title"),
                 description: if args.get("description").is_some() { Some(get(&args, "description")) } else { None },
                 priority:    if args.get("priority").is_some()    { Some(get(&args, "priority"))    } else { None },
                 status:      get(&args, "status"),
                 due_date:    if args.get("due_date").is_some()    { Some(get(&args, "due_date"))    } else { None },
-                project_id:  if args.get("project_id").is_some()  { Some(get(&args, "project_id")) } else { None },
+                project_id:  project_id_patch,
             };
             let task = state.kanban.update_task(&id, patch).await.map_err(|e| e.to_string())?;
             Ok(format!("Updated task '{}' (id: {})", task.title, task.id))
@@ -951,46 +1472,12 @@ async fn dispatch(
         }
 
         "kanban_next_task" => {
-            let project_id: Option<String> = get(&args, "project_id");
-            let path:        Option<String> = get(&args, "path");
+            // Resolve project ref via the shared resolver. Returns None when
+            // neither project_id, project_path, nor project_name are provided.
+            let resolved = resolve_project_arg(&args, state).await?;
 
-            let resolved_project_id = if let Some(pid) = project_id {
+            let resolved_project_id = if let Some(pid) = resolved {
                 pid
-            } else if let Some(ref cwd) = path {
-                let projects = state.kanban.list_projects(user_id).await.map_err(|e| e.to_string())?;
-                // Longest-prefix match against project.path
-                let normalized_cwd = cwd.replace('\\', "/");
-                let best = projects.iter()
-                    .filter_map(|p| {
-                        let proj_path = p.path.as_deref()?.replace('\\', "/");
-                        let norm_cwd  = normalized_cwd.as_str();
-                        if norm_cwd.starts_with(proj_path.as_str()) {
-                            Some((proj_path.len(), p.id.clone(), p.name.clone()))
-                        } else {
-                            None
-                        }
-                    })
-                    .max_by_key(|(len, _, _)| *len);
-
-                match best {
-                    Some((_, id, _)) => id,
-                    None => {
-                        let with_paths: Vec<String> = projects.iter()
-                            .filter_map(|p| p.path.as_ref().map(|pp| format!("  - {} → {}", p.name, pp)))
-                            .collect();
-                        if with_paths.is_empty() {
-                            return Err(format!(
-                                "No project has a path binding. \
-                                 Use kanban_update_project to set the 'path' field for a project, \
-                                 then call kanban_next_task again with the working directory."
-                            ));
-                        }
-                        return Err(format!(
-                            "No project matches path '{cwd}'.\nProjects with path bindings:\n{}",
-                            with_paths.join("\n")
-                        ));
-                    }
-                }
             } else {
                 // No filter — first todo task across all projects
                 let tasks = state.kanban.list_tasks_filtered(

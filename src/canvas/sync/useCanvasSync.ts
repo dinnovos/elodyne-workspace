@@ -3,7 +3,27 @@ import { SERVER_URL } from "../../config";
 import { useDesktopStore } from "../layout/store";
 import { setTheme, getTheme, subscribeTheme, type Theme } from "../../hooks/themeStore";
 import { setBackground, getBackground, subscribeBackground } from "../../hooks/useBackground";
+import { showToast } from "../../hooks/toastStore";
 import type { BackgroundId } from "../renderer/backgrounds";
+
+// Maps MCP tool names to short, user-friendly verbs in Spanish.
+const ACTIVITY_LABELS: Record<string, string> = {
+  knowledge_save:        "guardó una nota",
+  knowledge_update:      "actualizó una nota",
+  knowledge_delete:      "archivó una nota",
+  knowledge_link:        "creó un vínculo",
+  knowledge_unlink:      "eliminó un vínculo",
+  kanban_create_project: "creó un proyecto",
+  kanban_update_project: "actualizó un proyecto",
+  kanban_delete_project: "eliminó un proyecto",
+  kanban_create_task:    "creó una tarea",
+  kanban_update_task:    "actualizó una tarea",
+  kanban_move_task:      "movió una tarea",
+  kanban_delete_task:    "eliminó una tarea",
+  learning_save:         "guardó un aprendizaje",
+  learning_update:       "actualizó un aprendizaje",
+  learning_delete:       "eliminó un aprendizaje",
+};
 
 const WS_URL = SERVER_URL.replace(/^http/, "ws") + "/api/v1/canvas/ws";
 const RECONNECT_DELAY = 2000;
@@ -99,6 +119,14 @@ function handleEvent(eventType: string, payload: unknown): void {
     case "data.changed":
       window.dispatchEvent(new CustomEvent("elodyne:data-changed", { detail: payload }));
       break;
+    case "agent.activity": {
+      window.dispatchEvent(new CustomEvent("elodyne:agent-activity", { detail: payload }));
+      const p = payload as { agent_name?: string; action?: string; detail?: string | null } | undefined;
+      const verb = p?.action ? (ACTIVITY_LABELS[p.action] ?? p.action) : "actuó";
+      const who  = p?.agent_name ?? "Un agente";
+      showToast(p?.detail ? `${who} ${verb} — ${p.detail}` : `${who} ${verb}`);
+      break;
+    }
     default:
       console.warn("[canvas-sync] unknown event type:", eventType);
   }

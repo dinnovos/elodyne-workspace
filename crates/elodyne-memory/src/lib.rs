@@ -13,8 +13,10 @@ pub mod traits;
 pub mod surreal_db;
 
 // Active modules
+pub mod agent_learnings_store;
 pub mod canvas_settings;
 pub mod kanban_store;
+pub mod project_store;
 pub mod entity_store;
 pub mod knowledge_store;
 pub mod recovery;
@@ -35,8 +37,11 @@ pub mod test_utils;
 // ── Re-exports ──────────────────────────────────────────────────────────────
 pub use canvas_settings::{CanvasSettings, CanvasSettingsStore, NewCanvasSettings};
 pub use kanban_store::{
-    KanbanProject, KanbanStore, KanbanTask,
-    NewKanbanProject, NewKanbanTask, PatchKanbanProject, PatchKanbanTask,
+    KanbanStore, KanbanTask, NewKanbanTask, PatchKanbanTask,
+};
+pub use project_store::{
+    NewProject, PatchProject, Project, ProjectCandidate, ProjectKind, ProjectRef,
+    ProjectStatus, ProjectStore, ResolveError,
 };
 pub use entity_store::{
     EntityKind, EntityStore, EntityTriple, RelationEdge, format_graph_for_recall,
@@ -50,5 +55,9 @@ pub use span_audit::{SpanAuditRow, SpanAuditStore};
 pub use surreal_db::{SurrealDb, open_surreal_connection};
 pub use token_monitor::{TokenMonitor, TokenMonitorConfig, estimate_tokens};
 pub use traits::MemoryError;
+pub use agent_learnings_store::{
+    AgentLearning, AgentLearningsStore, LearningFilter, NewAgentLearning,
+    PatchAgentLearning, VALID_CATEGORIES, VALID_SCOPES,
+};
 pub use user_facts::{UserFact, UserFactStore};
 pub use user_learnings::{UserLearning, UserLearningStore};

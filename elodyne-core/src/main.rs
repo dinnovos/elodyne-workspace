@@ -28,7 +28,7 @@ use tracing_subscriber::EnvFilter;
 mod routes;
 mod state;
 
-use routes::{canvas, kanban, knowledge, mcp, mcp_sse};
+use routes::{canvas, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects};
 use state::AppState;
 
 #[tokio::main]
@@ -63,12 +63,16 @@ async fn main() -> anyhow::Result<()> {
 
     let store           = Arc::new(elodyne_memory::KnowledgeStore::new(surreal.clone()));
     let canvas_settings = Arc::new(elodyne_memory::CanvasSettingsStore::new(surreal.clone()));
-    let kanban          = Arc::new(elodyne_memory::KanbanStore::new(surreal));
+    let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
+    let kanban          = Arc::new(elodyne_memory::KanbanStore::new(surreal.clone()));
+    let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal));
 
     let state = AppState {
         store,
         canvas_settings,
+        projects,
         kanban,
+        learnings,
         user_id,
         mcp_sessions: mcp_sse::new_sessions(),
         canvas_channel: canvas::new_canvas_channel(),
@@ -96,9 +100,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/knowledge/graph/{id}/local",       get(knowledge::get_local_graph))
         .route("/api/v1/knowledge/stats",                 get(knowledge::get_stats))
         .route("/api/v1/knowledge/daily/{date}",           get(knowledge::get_or_create_daily))
-        // Kanban
-        .route("/api/v1/kanban/projects",          get(kanban::list_projects).post(kanban::create_project))
-        .route("/api/v1/kanban/projects/{id}",     patch(kanban::update_project).delete(kanban::delete_project))
+        // Projects (master)
+        .route("/api/v1/projects",                 get(projects::list).post(projects::create))
+        .route("/api/v1/projects/resolve",         post(projects::resolve))
+        .route("/api/v1/projects/{id}",            get(projects::get).patch(projects::update).delete(projects::delete))
+        // Kanban tasks
         .route("/api/v1/kanban/tasks",             get(kanban::list_tasks).post(kanban::create_task))
         .route("/api/v1/kanban/tasks/{id}",        patch(kanban::update_task).delete(kanban::delete_task))
         .route("/api/v1/kanban/tasks/{id}/move",   post(kanban::move_task))
@@ -111,6 +117,12 @@ async fn main() -> anyhow::Result<()> {
         // MCP SSE transport
         .route("/api/v1/mcp/sse",                         get(mcp_sse::mcp_sse_handler))
         .route("/api/v1/mcp/messages",                    post(mcp_sse::mcp_messages_handler).layer(DefaultBodyLimit::max(256 * 1024)))
+        // Hooks (Claude Code session-start, and other agents)
+        .route("/api/v1/hooks/session-start",             post(hooks::session_start))
+        // Agent learnings
+        .route("/api/v1/learnings",                       get(learnings::list).post(learnings::create))
+        .route("/api/v1/learnings/search",                get(learnings::search))
+        .route("/api/v1/learnings/{id}",                  patch(learnings::update).delete(learnings::delete))
         // MCP REST (debug)
         .route("/api/v1/mcp/tools",                       get(mcp::list_tools))
         .route("/api/v1/mcp/call",                        post(mcp::call_tool).layer(DefaultBodyLimit::max(256 * 1024)))

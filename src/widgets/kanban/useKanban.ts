@@ -80,7 +80,7 @@ export function useKanban() {
   const fetchAll = useCallback(async () => {
     try {
       const [projects, tasks] = await Promise.all([
-        apiGet<KanbanProject[]>("/api/v1/kanban/projects"),
+        apiGet<KanbanProject[]>("/api/v1/projects"),
         apiGet<KanbanTask[]>("/api/v1/kanban/tasks"),
       ]);
       dispatch({ type: "SET_PROJECTS", projects });
@@ -95,7 +95,7 @@ export function useKanban() {
       dispatch({ type: "SET_LOADING", loading: true });
       try {
         const [projects, tasks] = await Promise.all([
-          apiGet<KanbanProject[]>("/api/v1/kanban/projects"),
+          apiGet<KanbanProject[]>("/api/v1/projects"),
           apiGet<KanbanTask[]>("/api/v1/kanban/tasks"),
         ]);
         dispatch({ type: "SET_PROJECTS", projects });
@@ -114,7 +114,9 @@ export function useKanban() {
   useEffect(() => {
     const handler = (e: Event) => {
       const { resource } = (e as CustomEvent<{ resource: string }>).detail;
-      if (resource === "kanban" || resource === "*") void fetchAllRef.current();
+      if (resource === "kanban" || resource === "projects" || resource === "*") {
+        void fetchAllRef.current();
+      }
     };
     window.addEventListener("elodyne:data-changed", handler);
     return () => window.removeEventListener("elodyne:data-changed", handler);
@@ -124,7 +126,11 @@ export function useKanban() {
 
   const createProject = useCallback(async (name: string, color: string) => {
     try {
-      const project = await apiPost<KanbanProject>("/api/v1/kanban/projects", { name, color });
+      // Kanban-created projects are kind="code" by default; the user can change
+      // the kind from the master Projects widget.
+      const project = await apiPost<KanbanProject>("/api/v1/projects", {
+        name, color, kind: "code",
+      });
       dispatch({ type: "ADD_PROJECT", project });
       return project;
     } catch (e) {
@@ -134,7 +140,7 @@ export function useKanban() {
 
   const updateProject = useCallback(async (id: string, patch: { name?: string; color?: string; description?: string | null; path?: string | null }) => {
     try {
-      await apiPatchVoid(`/api/v1/kanban/projects/${id}`, patch);
+      await apiPatchVoid(`/api/v1/projects/${id}`, patch);
       dispatch({ type: "UPDATE_PROJECT", id, patch });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
@@ -143,7 +149,7 @@ export function useKanban() {
 
   const deleteProject = useCallback(async (id: string) => {
     try {
-      await apiDelete(`/api/v1/kanban/projects/${id}`);
+      await apiDelete(`/api/v1/projects/${id}`);
       dispatch({ type: "REMOVE_PROJECT", id });
       void fetchTasks();
     } catch (e) {

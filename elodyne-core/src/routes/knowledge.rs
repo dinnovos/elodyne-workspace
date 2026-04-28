@@ -51,13 +51,10 @@ fn bad_request(msg: impl ToString) -> (StatusCode, Json<serde_json::Value>) {
     )
 }
 
+/// Thin wrapper around the global `broadcast_data_changed` helper —
+/// kept for callers that already use the named function.
 pub fn broadcast_knowledge_changed(channel: &crate::routes::canvas::CanvasChannel) {
-    let msg = serde_json::json!({
-        "type": "event",
-        "event_type": "data.changed",
-        "payload": { "resource": "knowledge" }
-    }).to_string();
-    let _ = channel.send(msg);
+    crate::routes::canvas::broadcast_data_changed(channel, "knowledge");
 }
 
 // ---------------------------------------------------------------------------
