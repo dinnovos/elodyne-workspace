@@ -73,6 +73,24 @@ function TaskModal({
         </div>
 
         <div className="km-modal-body">
+          {task.created_by === "agent" && (
+            <div className="km-modal-attribution">
+              <div className="km-modal-attribution-header">
+                <span className="km-modal-attribution-badge">✦</span>
+                <span className="km-modal-attribution-name">{task.created_by_name ?? "Agente IA"}</span>
+                <span className="km-modal-attribution-sep">·</span>
+                <span className="km-modal-attribution-date">
+                  {new Date(task.created_at).toLocaleDateString("es", {
+                    day: "numeric", month: "short", year: "numeric",
+                  })}
+                </span>
+              </div>
+              {task.agent_context && (
+                <p className="km-modal-attribution-context">{task.agent_context}</p>
+              )}
+            </div>
+          )}
+
           <div className="km-modal-field">
             <label className="km-modal-label">Descripción</label>
             <textarea
@@ -197,7 +215,7 @@ function TaskCard({
           {task.created_by === "agent" && (
             <span
               className="km-agent-badge"
-              title={task.agent_context ?? "Creado por el agente"}
+              title={task.created_by_name ?? "Agente IA"}
             >✦</span>
           )}
         </div>

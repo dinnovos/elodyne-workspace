@@ -23,6 +23,7 @@ interface FGNode extends NodeObject {
   createdAt: string;
   updatedAt: string;
   createdBy: "user" | "agent";
+  createdByName?: string;
   agentContext?: string;
 }
 
@@ -175,6 +176,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
           createdAt:      n.created_at,
           updatedAt:      n.updated_at,
           createdBy:      n.created_by ?? "user",
+          createdByName:  n.created_by_name,
           agentContext:   n.agent_context,
         };
       }),

@@ -49,23 +49,25 @@ pub struct KanbanTask {
     pub status:        String,
     pub due_date:      Option<String>,
     pub position:      i64,
-    pub created_by:    String,
-    pub agent_context: Option<String>,
-    pub created_at:    String,
-    pub updated_at:    String,
+    pub created_by:      String,
+    pub created_by_name: Option<String>,
+    pub agent_context:   Option<String>,
+    pub created_at:      String,
+    pub updated_at:      String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewKanbanTask {
-    pub user_id:       String,
-    pub project_id:    Option<String>,
-    pub title:         String,
-    pub description:   Option<String>,
-    pub priority:      Option<String>,
-    pub status:        Option<String>,
-    pub due_date:      Option<String>,
-    pub created_by:    Option<String>,
-    pub agent_context: Option<String>,
+    pub user_id:         String,
+    pub project_id:      Option<String>,
+    pub title:           String,
+    pub description:     Option<String>,
+    pub priority:        Option<String>,
+    pub status:          Option<String>,
+    pub due_date:        Option<String>,
+    pub created_by:      Option<String>,
+    pub created_by_name: Option<String>,
+    pub agent_context:   Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,7 +104,7 @@ impl From<ProjectRow> for KanbanProject {
             color:       r.color,
             description: r.description,
             path:        r.path,
-            created_at:  r.created_at.to_string(),
+            created_at:  r.created_at.0.to_rfc3339(),
         }
     }
 }
@@ -118,28 +120,31 @@ struct TaskRow {
     status:        String,
     due_date:      Option<String>,
     position:      i64,
-    created_by:    Option<String>,
-    agent_context: Option<String>,
-    created_at:    SurrealDatetime,
-    updated_at:    SurrealDatetime,
+    created_by:      Option<String>,
+    #[serde(default)]
+    created_by_name: Option<String>,
+    agent_context:   Option<String>,
+    created_at:      SurrealDatetime,
+    updated_at:      SurrealDatetime,
 }
 
 impl From<TaskRow> for KanbanTask {
     fn from(r: TaskRow) -> Self {
         Self {
-            id:            r.id.id.to_string().trim_matches('`').to_string(),
-            user_id:       r.user_id,
-            project_id:    r.project_id,
-            title:         r.title,
-            description:   r.description,
-            priority:      r.priority,
-            status:        r.status,
-            due_date:      r.due_date,
-            position:      r.position,
-            created_by:    r.created_by.unwrap_or_else(|| "user".to_string()),
-            agent_context: r.agent_context,
-            created_at:    r.created_at.to_string(),
-            updated_at:    r.updated_at.to_string(),
+            id:              r.id.id.to_string().trim_matches('`').to_string(),
+            user_id:         r.user_id,
+            project_id:      r.project_id,
+            title:           r.title,
+            description:     r.description,
+            priority:        r.priority,
+            status:          r.status,
+            due_date:        r.due_date,
+            position:        r.position,
+            created_by:      r.created_by.unwrap_or_else(|| "user".to_string()),
+            created_by_name: r.created_by_name,
+            agent_context:   r.agent_context,
+            created_at:      r.created_at.0.to_rfc3339(),
+            updated_at:      r.updated_at.0.to_rfc3339(),
         }
     }
 }
@@ -358,32 +363,34 @@ impl KanbanStore {
             .db
             .query(
                 "CREATE kanban_tasks CONTENT {
-                    id:            type::thing('kanban_tasks', $id),
-                    user_id:       $user_id,
-                    project_id:    $project_id,
-                    title:         $title,
-                    description:   $description,
-                    priority:      $priority,
-                    status:        $status,
-                    due_date:      $due_date,
-                    position:      $position,
-                    created_by:    $created_by,
-                    agent_context: $agent_context,
-                    created_at:    time::now(),
-                    updated_at:    time::now()
+                    id:              type::thing('kanban_tasks', $id),
+                    user_id:         $user_id,
+                    project_id:      $project_id,
+                    title:           $title,
+                    description:     $description,
+                    priority:        $priority,
+                    status:          $status,
+                    due_date:        $due_date,
+                    position:        $position,
+                    created_by:      $created_by,
+                    created_by_name: $created_by_name,
+                    agent_context:   $agent_context,
+                    created_at:      time::now(),
+                    updated_at:      time::now()
                 } RETURN *",
             )
-            .bind(("id",            id))
-            .bind(("user_id",       input.user_id))
-            .bind(("project_id",    input.project_id))
-            .bind(("title",         input.title))
-            .bind(("description",   input.description))
-            .bind(("priority",      input.priority))
-            .bind(("status",        status))
-            .bind(("due_date",      input.due_date))
-            .bind(("position",      position))
-            .bind(("created_by",    created_by))
-            .bind(("agent_context", input.agent_context))
+            .bind(("id",              id))
+            .bind(("user_id",         input.user_id))
+            .bind(("project_id",      input.project_id))
+            .bind(("title",           input.title))
+            .bind(("description",     input.description))
+            .bind(("priority",        input.priority))
+            .bind(("status",          status))
+            .bind(("due_date",        input.due_date))
+            .bind(("position",        position))
+            .bind(("created_by",      created_by))
+            .bind(("created_by_name", input.created_by_name))
+            .bind(("agent_context",   input.agent_context))
             .await
             .map_err(|e| MemoryError::Storage(format!("kanban_tasks create failed: {e}")))?;
 

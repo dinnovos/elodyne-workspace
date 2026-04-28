@@ -57,7 +57,9 @@ struct SaveArgs {
     /// Use knowledge_search first to find the right node IDs.
     #[schemars(default)]
     links: Option<Vec<String>>,
-    /// Optional: why you created this node (shown to the user as agent attribution).
+    /// REQUIRED: your AI model name. Use exactly: "Claude", "GPT-4o", "Gemini", or your actual model name.
+    created_by_name: String,
+    /// Brief sentence explaining why you created this node (shown as agent attribution).
     #[schemars(default)]
     agent_context: Option<String>,
 }
@@ -197,7 +199,9 @@ struct KanbanCreateTaskArgs {
     due_date: Option<String>,
     #[schemars(default)]
     project_id: Option<String>,
-    /// Optional: why you created this task (shown to the user as agent attribution).
+    /// REQUIRED: your AI model name. Use exactly: "Claude", "GPT-4o", "Gemini", or your actual model name.
+    created_by_name: String,
+    /// Brief sentence explaining why you created this task (shown as agent attribution).
     #[schemars(default)]
     agent_context: Option<String>,
 }
@@ -314,7 +318,10 @@ const TOOL_DEFS: &[ToolDef] = &[
                       'daily' = journal entry for today. \
                       (3) For node_type 'daily' you MUST pass at least one existing node id in \
                       'links' — the request will be rejected otherwise. \
-                      (4) After saving, call knowledge_link to connect the new node to related ones.",
+                      (4) After saving, call knowledge_link to connect the new node to related ones. \
+                      (5) Always set created_by_name to your model name (e.g. 'Claude', 'GPT-4o', \
+                      'Gemini') and agent_context to a brief sentence explaining why you created \
+                      this node. Both are shown to the user as agent attribution.",
         schema_fn: || schema::<SaveArgs>(),
     },
     ToolDef {
@@ -409,7 +416,10 @@ const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "kanban_create_task",
         description: "Create a new task in the Kanban board. Status defaults to 'todo'. \
-                      Provide project_id to assign it to a project.",
+                      Provide project_id to assign it to a project. \
+                      Always set created_by_name to your model name (e.g. 'Claude', 'GPT-4o', \
+                      'Gemini') and agent_context to a brief sentence explaining why you created \
+                      this task. Both are shown to the user as agent attribution.",
         schema_fn: || schema::<KanbanCreateTaskArgs>(),
     },
     ToolDef {
@@ -630,6 +640,7 @@ async fn dispatch(
             let node_type_str: String = get(&args, "node_type").unwrap_or_else(|| "atomic".to_string());
             let tags: Vec<String> = get(&args, "tags").unwrap_or_default();
             let links: Vec<String> = get(&args, "links").unwrap_or_default();
+            let created_by_name: Option<String> = get(&args, "created_by_name");
             let agent_context: Option<String> = get(&args, "agent_context");
 
             let node_type = elodyne_memory::NodeType::try_from(node_type_str.as_str())
@@ -653,6 +664,7 @@ async fn dispatch(
                 embedding: None,
                 user_id: user_id.to_string(),
                 created_by: Some("agent".to_string()),
+                created_by_name,
                 agent_context,
             };
             let node = store.create_node(new_node).await.map_err(|e| e.to_string())?;
@@ -864,34 +876,44 @@ async fn dispatch(
         "kanban_get_task" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
             let task = state.kanban.get_task(&id, user_id).await.map_err(|e| e.to_string())?;
-            let prio = task.priority.as_deref().unwrap_or("none");
-            let desc = task.description.as_deref()
+            let prio    = task.priority.as_deref().unwrap_or("none");
+            let desc    = task.description.as_deref()
                 .map(|d| format!("\n  Description: {d}"))
                 .unwrap_or_default();
-            let due  = task.due_date.as_deref()
+            let due     = task.due_date.as_deref()
                 .map(|d| format!("\n  Due: {d}"))
                 .unwrap_or_default();
-            let proj = task.project_id.as_deref()
+            let proj    = task.project_id.as_deref()
                 .map(|p| format!("\n  Project: {p}"))
                 .unwrap_or_default();
+            let creator = if task.created_by == "agent" {
+                let name = task.created_by_name.as_deref().unwrap_or("agent");
+                let ctx  = task.agent_context.as_deref()
+                    .map(|c| format!(" — {c}"))
+                    .unwrap_or_default();
+                format!("\n  Created by: {name}{ctx}")
+            } else {
+                "\n  Created by: user".to_string()
+            };
             Ok(format!(
-                "Task: '{}'\n  id: {}\n  status: {}\n  priority: {}{}{}{}",
-                task.title, task.id, task.status, prio, desc, due, proj
+                "Task: '{}'\n  id: {}\n  status: {}\n  priority: {}{}{}{}{}",
+                task.title, task.id, task.status, prio, desc, due, proj, creator
             ))
         }
 
         "kanban_create_task" => {
             let title: String = get(&args, "title").ok_or("missing 'title'")?;
             let input = elodyne_memory::NewKanbanTask {
-                user_id:       user_id.to_string(),
-                project_id:    get(&args, "project_id"),
-                title:         title.clone(),
-                description:   get(&args, "description"),
-                priority:      get(&args, "priority"),
-                status:        get(&args, "status"),
-                due_date:      get(&args, "due_date"),
-                created_by:    Some("agent".to_string()),
-                agent_context: get(&args, "agent_context"),
+                user_id:         user_id.to_string(),
+                project_id:      get(&args, "project_id"),
+                title:           title.clone(),
+                description:     get(&args, "description"),
+                priority:        get(&args, "priority"),
+                status:          get(&args, "status"),
+                due_date:        get(&args, "due_date"),
+                created_by:      Some("agent".to_string()),
+                created_by_name: get(&args, "created_by_name"),
+                agent_context:   get(&args, "agent_context"),
             };
             let task = state.kanban.create_task(input).await.map_err(|e| e.to_string())?;
             Ok(format!("Created task '{}' (id: {}, status: {})", task.title, task.id, task.status))

@@ -174,8 +174,9 @@ pub async fn create_task(
         priority:      body.priority,
         status:        body.status,
         due_date:      body.due_date,
-        created_by:    None,
-        agent_context: None,
+        created_by:      None,
+        created_by_name: None,
+        agent_context:   None,
     };
 
     match state.kanban.create_task(input).await {

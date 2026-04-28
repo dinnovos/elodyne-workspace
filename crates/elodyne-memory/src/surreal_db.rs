@@ -71,8 +71,9 @@ DEFINE FIELD aliases    ON TABLE knowledge_node TYPE array<string> DEFAULT [];
 DEFINE FIELD properties ON TABLE knowledge_node FLEXIBLE TYPE object DEFAULT {};
 DEFINE FIELD embedding     ON TABLE knowledge_node TYPE option<array<float>>;
 DEFINE FIELD user_id       ON TABLE knowledge_node TYPE string;
-DEFINE FIELD created_by    ON TABLE knowledge_node TYPE string DEFAULT 'user';
-DEFINE FIELD agent_context ON TABLE knowledge_node TYPE option<string>;
+DEFINE FIELD created_by      ON TABLE knowledge_node TYPE string DEFAULT 'user';
+DEFINE FIELD created_by_name ON TABLE knowledge_node TYPE option<string>;
+DEFINE FIELD agent_context   ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD created_at    ON TABLE knowledge_node TYPE datetime;
 DEFINE FIELD updated_at    ON TABLE knowledge_node TYPE datetime;
 
@@ -138,8 +139,9 @@ DEFINE FIELD priority      ON TABLE kanban_tasks TYPE option<string>;
 DEFINE FIELD status        ON TABLE kanban_tasks TYPE string DEFAULT 'todo';
 DEFINE FIELD due_date      ON TABLE kanban_tasks TYPE option<string>;
 DEFINE FIELD position      ON TABLE kanban_tasks TYPE int DEFAULT 0;
-DEFINE FIELD created_by    ON TABLE kanban_tasks TYPE string DEFAULT 'user';
-DEFINE FIELD agent_context ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD created_by      ON TABLE kanban_tasks TYPE string DEFAULT 'user';
+DEFINE FIELD created_by_name ON TABLE kanban_tasks TYPE option<string>;
+DEFINE FIELD agent_context   ON TABLE kanban_tasks TYPE option<string>;
 DEFINE FIELD created_at    ON TABLE kanban_tasks TYPE datetime;
 DEFINE FIELD updated_at    ON TABLE kanban_tasks TYPE datetime;
 

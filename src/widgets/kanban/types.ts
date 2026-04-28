@@ -21,8 +21,9 @@ export interface KanbanTask {
   status:         TaskStatus;
   due_date?:      string;
   position:       number;
-  created_by:     "user" | "agent";
-  agent_context?: string;
+  created_by:       "user" | "agent";
+  created_by_name?: string;
+  agent_context?:   string;
   created_at:     string;
   updated_at:     string;
 }

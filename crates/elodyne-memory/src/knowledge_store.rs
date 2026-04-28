@@ -154,6 +154,7 @@ pub struct KnowledgeNode {
     pub properties: Value,
     pub user_id: String,
     pub created_by: String,
+    pub created_by_name: Option<String>,
     pub agent_context: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -188,6 +189,7 @@ pub struct NewKnowledgeNode {
     pub embedding: Option<Vec<f32>>,
     pub user_id: String,
     pub created_by: Option<String>,
+    pub created_by_name: Option<String>,
     pub agent_context: Option<String>,
 }
 
@@ -252,6 +254,8 @@ struct NodeRecord {
     #[serde(default)]
     created_by: Option<String>,
     #[serde(default)]
+    created_by_name: Option<String>,
+    #[serde(default)]
     agent_context: Option<String>,
     created_at: SurrealDatetime,
     updated_at: SurrealDatetime,
@@ -270,6 +274,7 @@ impl NodeRecord {
             properties: self.properties,
             user_id: self.user_id,
             created_by: self.created_by.unwrap_or_else(|| "user".to_string()),
+            created_by_name: self.created_by_name,
             agent_context: self.agent_context,
             created_at: self.created_at.0.to_rfc3339(),
             updated_at: self.updated_at.0.to_rfc3339(),
@@ -371,10 +376,11 @@ impl KnowledgeStore {
                     properties:    $properties,
                     embedding:     $embedding,
                     user_id:       $user_id,
-                    created_by:    $created_by,
-                    agent_context: $agent_context,
-                    created_at:    time::now(),
-                    updated_at:    time::now()
+                    created_by:      $created_by,
+                    created_by_name: $created_by_name,
+                    agent_context:   $agent_context,
+                    created_at:      time::now(),
+                    updated_at:      time::now()
                 }",
             )
             .bind(("id", id))
@@ -387,6 +393,7 @@ impl KnowledgeStore {
             .bind(("embedding", embedding))
             .bind(("user_id", node.user_id))
             .bind(("created_by", created_by))
+            .bind(("created_by_name", node.created_by_name))
             .bind(("agent_context", node.agent_context))
             .await
             .map_err(|e| MemoryError::Storage(format!("create_node failed: {e}")))?;
@@ -727,6 +734,8 @@ impl KnowledgeStore {
             #[serde(default)]
             created_by: Option<String>,
             #[serde(default)]
+            created_by_name: Option<String>,
+            #[serde(default)]
             agent_context: Option<String>,
             created_at: SurrealDatetime,
             updated_at: SurrealDatetime,
@@ -754,6 +763,7 @@ impl KnowledgeStore {
                     properties: r.properties,
                     user_id: r.user_id,
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
+                    created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
                     created_at: r.created_at.0.to_rfc3339(),
                     updated_at: r.updated_at.0.to_rfc3339(),
@@ -814,6 +824,8 @@ impl KnowledgeStore {
             #[serde(default)]
             created_by: Option<String>,
             #[serde(default)]
+            created_by_name: Option<String>,
+            #[serde(default)]
             agent_context: Option<String>,
             created_at: SurrealDatetime,
             updated_at: SurrealDatetime,
@@ -839,6 +851,7 @@ impl KnowledgeStore {
                     properties: r.properties,
                     user_id: r.user_id,
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
+                    created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
                     created_at: r.created_at.0.to_rfc3339(),
                     updated_at: r.updated_at.0.to_rfc3339(),
@@ -1140,6 +1153,7 @@ impl KnowledgeStore {
             embedding: None,
             user_id: user_id.into(),
             created_by: None,
+            created_by_name: None,
             agent_context: None,
         })
         .await

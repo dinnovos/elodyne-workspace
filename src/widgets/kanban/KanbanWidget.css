@@ -688,6 +688,49 @@
   word-break: break-word;
 }
 
+.km-modal-attribution {
+  padding: 7px 10px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.km-modal-attribution-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.km-modal-attribution-badge {
+  font-size: 11px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.km-modal-attribution-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.km-modal-attribution-sep {
+  font-size: 11px;
+  color: var(--text-disabled);
+}
+
+.km-modal-attribution-date {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.km-modal-attribution-context {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
 .km-agent-badge {
   flex-shrink: 0;
   font-size: 10px;

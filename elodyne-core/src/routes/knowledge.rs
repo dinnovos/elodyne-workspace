@@ -174,6 +174,7 @@ pub async fn create_node(
         embedding: None,
         user_id,
         created_by: None,
+        created_by_name: None,
         agent_context: None,
     };
     match state.store.create_node(new_node).await {

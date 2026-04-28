@@ -181,7 +181,7 @@ export function ListView({
               {node.created_by === "agent" && (
                 <span
                   className="lv-agent-badge"
-                  title={node.agent_context ?? "Creado por el agente"}
+                  title={node.created_by_name ?? "Agente IA"}
                 >✦</span>
               )}
               <span
