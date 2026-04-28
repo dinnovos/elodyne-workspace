@@ -4,7 +4,6 @@ import type { ViewportHandle } from "../engine/viewport";
 import { useDesktopStore }    from "../layout/store";
 import { Background }         from "./Background";
 import { WidgetHost }         from "./WidgetHost";
-import { CanvasControls }     from "../../components/CanvasControls";
 import { Dock }               from "../../components/Dock";
 import { QuickBar }           from "../../components/QuickBar";
 import { TitleBar }           from "../../components/TitleBar";
@@ -68,7 +67,6 @@ export function CanvasRoot() {
             />
           ))}
         </div>
-        <CanvasControls viewportRef={viewportRef} />
         <QuickBar />
         <Dock />
       </div>
