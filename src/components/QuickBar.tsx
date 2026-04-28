@@ -1,12 +1,11 @@
 import { useRef, useState } from "react";
 import { useVoice } from "../voice/VoiceContext";
 import { useStt } from "../hooks/useStt";
-import { useTheme, THEMES } from "../hooks/useTheme";
+import { useTheme, MINIMAL_THEMES, ANIMATED_THEMES } from "../hooks/useTheme";
 import { useOpacity } from "../hooks/useOpacity";
-import { useBackground } from "../hooks/useBackground";
 import { useClickOutside } from "../hooks/useClickOutside";
-import { BACKGROUNDS } from "../canvas/renderer/backgrounds";
 import { showToast } from "../hooks/toastStore";
+import { setSfxEnabled, isSfxEnabled } from "../hooks/sfx";
 import { SERVER_URL } from "../config";
 import "./QuickBar.css";
 
@@ -18,25 +17,53 @@ const LIVE_USER_ID    = "desktop-user";
 // ---------------------------------------------------------------------------
 
 function SettingsMenu({ onClose }: { onClose: () => void }) {
-  const { theme, setTheme }           = useTheme();
-  const { opacity, setOpacity }       = useOpacity();
-  const { background, setBackground } = useBackground();
+  const { theme, setTheme } = useTheme();
+  const { opacity, setOpacity } = useOpacity();
+  const [sfxOn, setSfxOn]       = useState(isSfxEnabled);
+
+  function toggleSfx() {
+    const next = !sfxOn;
+    setSfxOn(next);
+    setSfxEnabled(next);
+  }
 
   return (
     <div className="qb-menu">
-      {/* Theme swatches */}
+      {/* Theme selector — two groups */}
       <div className="qb-menu-section">
         <span className="qb-menu-label">Tema</span>
-        <div className="qb-menu-swatches">
-          {THEMES.map(t => (
-            <button
-              key={t.id}
-              className={`qb-swatch${theme === t.id ? " qb-swatch--active" : ""}`}
-              title={t.label}
-              style={{ "--swatch-color": t.color } as React.CSSProperties}
-              onClick={() => { setTheme(t.id); onClose(); }}
-            />
-          ))}
+        <div className="qb-theme-rows">
+
+          <div className="qb-theme-row">
+            <span className="qb-theme-row-label">Minimal</span>
+            <div className="qb-menu-swatches">
+              {MINIMAL_THEMES.map(t => (
+                <button
+                  key={t.id}
+                  className={`qb-swatch${theme === t.id ? " qb-swatch--active" : ""}`}
+                  title={t.label}
+                  style={{ "--swatch-color": t.color } as React.CSSProperties}
+                  onClick={() => { setTheme(t.id); onClose(); }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="qb-theme-row">
+            <span className="qb-theme-row-label">Animado</span>
+            <div className="qb-menu-swatches">
+              {ANIMATED_THEMES.map(t => (
+                <button
+                  key={t.id}
+                  className={`qb-swatch qb-swatch--animated${theme === t.id ? " qb-swatch--active" : ""}`}
+                  title={t.label}
+                  style={{ "--swatch-color": t.color } as React.CSSProperties}
+                  onClick={() => { setTheme(t.id); onClose(); }}
+                />
+              ))}
+            </div>
+          </div>
+
         </div>
       </div>
 
@@ -57,22 +84,28 @@ function SettingsMenu({ onClose }: { onClose: () => void }) {
 
       <div className="qb-menu-divider" />
 
-      {/* Background picker */}
+      {/* SFX toggle */}
       <div className="qb-menu-section">
-        <span className="qb-menu-label">Fondo</span>
-        <div className="qb-menu-backgrounds">
-          {BACKGROUNDS.map(b => (
-            <button
-              key={b.id}
-              className={`qb-bg-card${background === b.id ? " qb-bg-card--active" : ""}`}
-              title={b.label}
-              onClick={() => { setBackground(b.id); onClose(); }}
-            >
-              <span className="qb-bg-preview" style={{ background: b.color }} />
-              <span className="qb-bg-label">{b.label}</span>
-            </button>
-          ))}
-        </div>
+        <button className="qb-sfx-toggle" onClick={toggleSfx}>
+          {sfxOn ? (
+            <svg viewBox="0 0 12 12" fill="currentColor" width="13" height="13">
+              <path d="M1 4h2l3-3v10L3 8H1V4z"/>
+              <path d="M8 3.5c.8.7 1.3 1.6 1.3 2.5s-.5 1.8-1.3 2.5" stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round"/>
+              <path d="M9.5 1.5c1.4 1.2 2.2 2.8 2.2 4.5s-.8 3.3-2.2 4.5" stroke="currentColor" strokeWidth="1.1" fill="none" strokeLinecap="round"/>
+            </svg>
+          ) : (
+            <svg viewBox="0 0 12 12" fill="currentColor" width="13" height="13">
+              <path d="M1 4h2l3-3v10L3 8H1V4z" opacity="0.45"/>
+              <path d="M8 4l3 4M11 4l-3 4" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" fill="none"/>
+            </svg>
+          )}
+          <span className="qb-menu-label" style={{ margin: 0 }}>
+            Efectos de sonido
+          </span>
+          <span className={`qb-sfx-pill${sfxOn ? " qb-sfx-pill--on" : ""}`}>
+            {sfxOn ? "On" : "Off"}
+          </span>
+        </button>
       </div>
     </div>
   );

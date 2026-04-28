@@ -328,6 +328,31 @@
   background: var(--border-default);
 }
 
+/* ── Theme groups ──────────────────────────────────────────────────────────── */
+
+.qb-theme-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.qb-theme-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.qb-theme-row-label {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  width: 46px;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+
 /* ── Theme swatches ────────────────────────────────────────────────────────── */
 
 .qb-menu-swatches {
@@ -360,6 +385,24 @@
   border-color: var(--text-primary);
   transform: scale(1.14);
   box-shadow: 0 0 8px var(--swatch-color);
+}
+
+/* Animated theme swatches — dashed border to distinguish them */
+.qb-swatch--animated {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--swatch-color) 55%, transparent);
+}
+
+.qb-swatch--animated.qb-swatch--active {
+  border-style: solid;
+  border-color: var(--text-primary);
+  box-shadow: 0 0 12px var(--swatch-color);
+  animation: qb-swatch-pulse 2s ease-in-out infinite;
+}
+
+@keyframes qb-swatch-pulse {
+  0%, 100% { box-shadow: 0 0 8px  var(--swatch-color); }
+  50%       { box-shadow: 0 0 16px var(--swatch-color); }
 }
 
 /* ── Opacity slider ────────────────────────────────────────────────────────── */
@@ -454,4 +497,39 @@
 
 .qb-bg-card--active .qb-bg-label {
   color: var(--accent-bright);
+}
+
+/* ── SFX toggle ─────────────────────────────────────────────────────────────── */
+
+.qb-sfx-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px 0;
+  color: var(--text-secondary);
+}
+
+.qb-sfx-toggle:hover {
+  color: var(--text-primary);
+}
+
+.qb-sfx-pill {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--bg-overlay);
+  color: var(--text-muted);
+  border: 1px solid var(--border-default);
+}
+
+.qb-sfx-pill--on {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent-bright);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
