@@ -4,7 +4,6 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--bg-surface);
   border-top: 3px solid var(--warning);
 }
 
@@ -12,9 +11,16 @@
 
 .note-header {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   height: 22px;
-  line-height: 22px;
   padding: 0 10px;
+  border-bottom: 1px solid var(--border-default);
+  user-select: none;
+}
+
+.note-title {
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -23,8 +29,21 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  border-bottom: 1px solid var(--border-default);
-  user-select: none;
+  flex: 1;
+  min-width: 0;
+}
+
+@keyframes note-saved-fade {
+  0%   { opacity: 1; }
+  70%  { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.note-saved {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--success);
+  animation: note-saved-fade 2s ease forwards;
 }
 
 /* ── Textarea ───────────────────────────────────────────────────────────────── */
