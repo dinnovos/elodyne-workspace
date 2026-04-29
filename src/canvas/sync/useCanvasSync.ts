@@ -108,6 +108,7 @@ function handleEvent(eventType: string, payload: unknown): void {
       window.dispatchEvent(new CustomEvent("elodyne:agent-activity", { detail: payload }));
       const p = payload as {
         agent_name?: string; agent_id?: string; action?: string; detail?: string | null;
+        project_id?: string; task_id?: string;
       } | undefined;
       const verb = p?.action ? (ACTIVITY_LABELS[p.action] ?? p.action) : "actuó";
       const who  = p?.agent_name ?? "Un agente";
@@ -117,6 +118,8 @@ function handleEvent(eventType: string, payload: unknown): void {
         p?.action     ?? "",
         p?.detail      ?? null,
         p?.agent_id,
+        p?.project_id,
+        p?.task_id,
       );
       break;
     }
@@ -125,11 +128,14 @@ function handleEvent(eventType: string, payload: unknown): void {
       window.dispatchEvent(new CustomEvent("elodyne:agent-thinking", { detail: payload }));
       const p = payload as {
         agent_name?: string; agent_id?: string; thinking?: boolean; task?: string;
+        project_id?: string; task_id?: string;
       } | undefined;
       const isThinking = p?.thinking !== false;
       const name = p?.agent_name ?? "Agente";
       const id   = (p?.agent_id?.trim() || name).slice(0, 128);
-      useAgentPresence.getState().setThinkingForAgent(id, name, isThinking, p?.task);
+      useAgentPresence.getState().setThinkingForAgent(
+        id, name, isThinking, p?.task, p?.project_id, p?.task_id,
+      );
       break;
     }
 
@@ -142,6 +148,8 @@ function handleEvent(eventType: string, payload: unknown): void {
         label?:        string;
         current?:      number;
         total?:        number;
+        project_id?:   string;
+        task_id?:      string;
       } | undefined;
 
       const name    = p?.agent_name ?? "Agente";
@@ -160,7 +168,9 @@ function handleEvent(eventType: string, payload: unknown): void {
         break;
       }
 
-      useAgentPresence.getState().recordProgress(id, name, opId, label, current, total);
+      useAgentPresence.getState().recordProgress(
+        id, name, opId, label, current, total, p?.project_id, p?.task_id,
+      );
       break;
     }
 

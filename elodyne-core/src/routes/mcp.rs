@@ -444,10 +444,18 @@ struct CanvasSendEventArgs {
     /// Payload depends on event_type:
     /// chat.inject    → { message: string, session_id?: string }
     /// data.changed   → { resource: "knowledge"|"kanban"|"learnings"|"projects"|"*" }
-    /// agent.thinking → { agent_name: string, agent_id?: string, thinking: true|false, task?: string }
+    /// agent.thinking → { agent_name: string, agent_id?: string, thinking: true|false, task?: string,
+    ///                    project_id?: string, task_id?: string }
     /// agent.progress → { agent_name: string, agent_id?: string, operation_id?: string,
-    ///                    label: string, current: integer, total: integer (>=1) }
+    ///                    label: string, current: integer, total: integer (>=1),
+    ///                    project_id?: string, task_id?: string }
     ///                  Send current==total to mark the operation as complete.
+    /// agent.activity → { agent_name: string, agent_id?: string, action: string, detail?: string,
+    ///                    project_id?: string, task_id?: string }
+    ///
+    /// project_id and task_id are optional but strongly recommended: they allow Mission Control
+    /// to display which project and task each agent is currently working on.
+    /// Always call project_resolve at session start to obtain the project_id for the current directory.
     payload: serde_json::Value,
 }
 
@@ -709,17 +717,20 @@ const TOOL_DEFS: &[ToolDef] = &[
                       into the chat widget to proactively surface information to the user. \
                       (2) 'data.changed' + payload { resource } — tells widgets to refresh \
                       (resource = 'knowledge' | 'kanban' | 'learnings' | 'projects' | '*'). \
-                      (3) 'agent.thinking' + payload { agent_name, agent_id?, thinking: true|false, task? } — \
+                      (3) 'agent.thinking' + payload { agent_name, agent_id?, thinking: true|false, \
+                      task?, project_id?, task_id? } — \
                       signals the UI that you are processing a long operation. Send thinking=true \
                       at the start and thinking=false when done. The UI auto-clears after 30 s \
                       if no thinking=false is received. Use for operations taking more than ~2 s. \
                       Always set agent_name to your model name (e.g. 'Claude', 'Gemini'). \
                       (4) 'agent.progress' + payload { agent_name, agent_id?, operation_id?, \
-                      label: string, current: integer, total: integer } — \
+                      label: string, current: integer, total: integer, project_id?, task_id? } — \
                       shows an animated progress bar in the activity feed. Send updates as the \
                       operation advances. Send current==total to mark completion (bar disappears \
                       and a completion entry is added to the feed). Use agent_id consistently \
-                      across thinking and progress events for the same agent session.",
+                      across thinking and progress events for the same agent session. \
+                      IMPORTANT: always include project_id (from project_resolve) and task_id when \
+                      working on a specific task — this powers the Mission Control widget.",
         schema_fn: || schema::<CanvasSendEventArgs>(),
     },
 ];

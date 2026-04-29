@@ -10,6 +10,8 @@ export interface AgentActivity {
   action:    string;
   detail:    string | null;
   timestamp: number;
+  projectId: string | null;
+  taskId:    string | null;
 }
 
 export interface AgentProgress {
@@ -29,6 +31,10 @@ export interface AgentSlot {
   lastActivityAt: number | null;
   /** Active progress operations keyed by operationId. */
   progress:       Record<string, AgentProgress>;
+  /** Project this agent is currently working in (from project_resolve). */
+  projectId:      string | null;
+  /** Specific kanban task this agent is currently working on. */
+  taskId:         string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -163,14 +169,18 @@ interface AgentPresenceActions {
     action:    string,
     detail:    string | null,
     agentId?:  string,
+    projectId?: string,
+    taskId?:    string,
   ) => void;
 
   /** Set or clear the thinking state for a specific agent. */
   setThinkingForAgent: (
-    agentId:   string,
-    agentName: string,
-    thinking:  boolean,
-    task?:     string,
+    agentId:    string,
+    agentName:  string,
+    thinking:   boolean,
+    task?:      string,
+    projectId?: string,
+    taskId?:    string,
   ) => void;
 
   /**
@@ -187,6 +197,8 @@ interface AgentPresenceActions {
     label:       string,
     current:     number,
     total:       number,
+    projectId?:  string,
+    taskId?:     string,
   ) => void;
 
   /** Remove a single agent slot (called on TTL expiry or explicit clear). */
@@ -250,7 +262,7 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
 
   // ── recordActivity ────────────────────────────────────────────────────────
 
-  recordActivity(agentName, action, detail, agentId) {
+  recordActivity(agentName, action, detail, agentId, projectId, taskId) {
     const id = resolveAgentId(agentId, agentName);
     const now = Date.now();
 
@@ -260,6 +272,8 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
       action,
       detail,
       timestamp: now,
+      projectId: projectId ?? null,
+      taskId:    taskId    ?? null,
     };
 
     set(s => {
@@ -269,15 +283,19 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
 
       slots[id] = {
         ...(slots[id] ?? {
-          agentId: id,
+          agentId:    id,
           agentName,
           isThinking: false,
           thinkingTask: null,
-          progress: {},
+          progress:   {},
+          projectId:  null,
+          taskId:     null,
         }),
         agentId:        id,
         agentName,
         lastActivityAt: now,
+        ...(projectId !== undefined && { projectId }),
+        ...(taskId    !== undefined && { taskId }),
       };
 
       return {
@@ -291,7 +309,7 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
 
   // ── setThinkingForAgent ───────────────────────────────────────────────────
 
-  setThinkingForAgent(agentId, agentName, thinking, task) {
+  setThinkingForAgent(agentId, agentName, thinking, task, projectId, taskId) {
     clearAgentTimer(agentId, "thinking");
 
     if (thinking) {
@@ -316,12 +334,16 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
             agentId,
             agentName,
             lastActivityAt: null,
-            progress: {},
+            progress:       {},
+            projectId:      null,
+            taskId:         null,
           }),
           agentId,
           agentName,
           isThinking:   true,
           thinkingTask: task ? sanitizeLabel(task) : null,
+          ...(projectId !== undefined && { projectId }),
+          ...(taskId    !== undefined && { taskId }),
         };
       } else {
         if (slots[agentId]) {
@@ -355,7 +377,7 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
 
   // ── recordProgress ────────────────────────────────────────────────────────
 
-  recordProgress(agentId, agentName, operationId, label, current, total) {
+  recordProgress(agentId, agentName, operationId, label, current, total, projectId, taskId) {
     const now   = Date.now();
     const safeLabel = sanitizeLabel(label);
     const safeCurrent = Math.min(Math.max(0, current), total);
@@ -388,6 +410,8 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
         thinkingTask:   null,
         lastActivityAt: now,
         progress:       {},
+        projectId:      null,
+        taskId:         null,
       };
 
       const isDone = safeCurrent >= total;
@@ -414,6 +438,8 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
         agentName,
         lastActivityAt: now,
         progress:       newProgress,
+        ...(projectId !== undefined && { projectId }),
+        ...(taskId    !== undefined && { taskId }),
       };
 
       // If operation completed, add a feed entry and clean up slot if idle
@@ -426,6 +452,8 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
           action:    "agent.progress",
           detail:    safeLabel,
           timestamp: now,
+          projectId: projectId ?? existing.projectId ?? null,
+          taskId:    taskId    ?? existing.taskId    ?? null,
         };
         feed = [entry, ...s.feed].slice(0, FEED_MAX);
         unreadCount = s.unreadCount + 1;
