@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { confirm } from "../../hooks/useConfirm";
 import {
   DndContext, DragOverlay, PointerSensor, useSensor, useSensors,
   useDroppable, closestCenter,
@@ -55,13 +56,21 @@ function TaskModal({
 
   function handleBackdrop(e: React.MouseEvent) {
     if (e.target !== e.currentTarget) return;
-    if (dirty) handleSave();
-    else onClose();
+    if (dirty) {
+      confirm({
+        title: "Cambios sin guardar",
+        message: "¿Deseas guardar los cambios antes de cerrar?",
+        confirmLabel: "Guardar",
+        onConfirm: handleSave,
+      });
+    } else {
+      onClose();
+    }
   }
 
   return (
     <div className="km-backdrop" onClick={handleBackdrop}>
-      <div className="km-modal" onClick={e => e.stopPropagation()}>
+      <div className="km-modal" role="dialog" aria-modal="true" aria-label="Detalle de tarea" onClick={e => e.stopPropagation()}>
         <div className="km-modal-header">
           <input
             className="km-modal-title"
@@ -69,7 +78,7 @@ function TaskModal({
             onChange={e => { setTitle(e.target.value); mark(); }}
             placeholder="Título de la tarea"
           />
-          <button className="km-modal-close" onClick={onClose}>✕</button>
+          <button className="km-modal-close" aria-label="Cerrar" onClick={onClose}>✕</button>
         </div>
 
         <div className="km-modal-body">
@@ -154,7 +163,13 @@ function TaskModal({
         <div className="km-modal-footer">
           <button
             className="km-modal-delete"
-            onClick={() => { if (confirm("¿Eliminar esta tarea?")) { onDelete(task.id); onClose(); } }}
+            onClick={() => confirm({
+              title: "Eliminar tarea",
+              message: `¿Eliminar "${task.title}"? Esta acción no se puede deshacer.`,
+              confirmLabel: "Eliminar",
+              danger: true,
+              onConfirm: () => { onDelete(task.id); onClose(); },
+            })}
           >
             Eliminar
           </button>
@@ -366,10 +381,10 @@ function ProjectEditModal({
 
   return (
     <div className="km-backdrop" onClick={handleBackdrop}>
-      <div className="km-modal km-modal--project" onClick={e => e.stopPropagation()}>
+      <div className="km-modal km-modal--project" role="dialog" aria-modal="true" aria-label="Editar proyecto" onClick={e => e.stopPropagation()}>
         <div className="km-modal-header">
           <span className="km-modal-title-text">Editar proyecto</span>
-          <button className="km-modal-close" onClick={onClose}>✕</button>
+          <button className="km-modal-close" aria-label="Cerrar" onClick={onClose}>✕</button>
         </div>
 
         <div className="km-modal-body">
@@ -404,6 +419,8 @@ function ProjectEditModal({
                   key={c}
                   className={`km-color-dot${c === color ? " km-color-dot--active" : ""}`}
                   style={{ background: c }}
+                  aria-label={`Color ${c}`}
+                  aria-pressed={c === color}
                   onClick={() => setColor(c)}
                 />
               ))}
@@ -565,6 +582,8 @@ function ProjectSidebar({
                 key={c}
                 className={`km-color-dot${c === newColor ? " km-color-dot--active" : ""}`}
                 style={{ background: c }}
+                aria-label={`Color ${c}`}
+                aria-pressed={c === newColor}
                 onClick={() => setNewColor(c)}
               />
             ))}
@@ -618,7 +637,13 @@ function ProjectSidebar({
               <div className="km-nav-menu-sep" />
               <button
                 className="km-nav-menu-item km-nav-menu-item--danger"
-                onClick={() => { onDelete(p.id); setMenuAnchor(null); }}
+                onClick={() => confirm({
+                  title: "Eliminar proyecto",
+                  message: `¿Eliminar el proyecto? Se perderán todas sus tareas.`,
+                  confirmLabel: "Eliminar",
+                  danger: true,
+                  onConfirm: () => { onDelete(p.id); setMenuAnchor(null); },
+                })}
               >
                 🗑 Eliminar proyecto
               </button>
@@ -832,7 +857,7 @@ export function KanbanWidget({ id }: WidgetProps) {
         )}
 
         {kanban.loading && <div className="km-loading">Cargando…</div>}
-        {kanban.error   && <div className="km-error">{kanban.error}</div>}
+        {kanban.error   && <div className="km-error" role="alert">{kanban.error}</div>}
 
         <DndContext
           sensors={sensors}

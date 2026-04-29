@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useProjects } from "../../lib/hooks/useProjects";
 import { useActiveProject } from "../../lib/hooks/useActiveProject";
+import { confirm } from "../../hooks/useConfirm";
 import {
   PROJECT_COLORS, PROJECT_KIND_ICONS, PROJECT_KIND_LABELS,
 } from "./types";
@@ -122,7 +123,7 @@ export function ProjectsWidget() {
         </div>
       </div>
 
-      {error && <div className="projects-error">{error}</div>}
+      {error && <div className="projects-error" role="alert">{error}</div>}
 
       <div className="projects-list">
         {loading && items.length === 0 && <div className="projects-empty">Cargando…</div>}
@@ -142,10 +143,16 @@ export function ProjectsWidget() {
               await update(p.id, patch);
               setEditing(null);
             }}
-            onDelete={() => {
-              if (activeId === p.id) setActiveId(null);
-              void remove(p.id);
-            }}
+            onDelete={() => confirm({
+              title: "Eliminar proyecto",
+              message: `¿Eliminar "${p.name}"? Esta acción no se puede deshacer.`,
+              confirmLabel: "Eliminar",
+              danger: true,
+              onConfirm: () => {
+                if (activeId === p.id) setActiveId(null);
+                void remove(p.id);
+              },
+            })}
           />
         ))}
       </div>
@@ -267,6 +274,8 @@ function ColorPicker({ value, onChange }: { value: string; onChange: (c: string)
           key={c}
           className={`projects-color-swatch ${value === c ? "selected" : ""}`}
           style={{ backgroundColor: c }}
+          aria-label={`Color ${c}`}
+          aria-pressed={value === c}
           onClick={() => onChange(c)}
         />
       ))}

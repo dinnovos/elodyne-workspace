@@ -3,6 +3,7 @@ import { useLearnings } from "./useLearnings";
 import { useProjects } from "../../lib/hooks/useProjects";
 import { CATEGORIES, CATEGORY_META } from "./types";
 import type { AgentLearning, LearningCategory, LearningScope } from "./types";
+import { confirm } from "../../hooks/useConfirm";
 import "./LearningsWidget.css";
 
 export function LearningsWidget() {
@@ -143,7 +144,7 @@ export function LearningsWidget() {
         </div>
       </div>
 
-      {error && <div className="learnings-error">{error}</div>}
+      {error && <div className="learnings-error" role="alert">{error}</div>}
 
       <div className="learnings-list">
         {loading && items.length === 0 && (
@@ -166,7 +167,13 @@ export function LearningsWidget() {
               await update(item.id, patch);
               setEditing(null);
             }}
-            onDelete={() => void remove(item.id)}
+            onDelete={() => confirm({
+              title: "Eliminar aprendizaje",
+              message: "¿Eliminar este aprendizaje? Esta acción no se puede deshacer.",
+              confirmLabel: "Eliminar",
+              danger: true,
+              onConfirm: () => void remove(item.id),
+            })}
           />
         ))}
       </div>
