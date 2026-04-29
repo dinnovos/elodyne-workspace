@@ -436,14 +436,18 @@ struct CanvasSetLayoutArgs {
 #[derive(schemars::JsonSchema)]
 struct CanvasSendEventArgs {
     /// Event type. Allowed values:
-    /// "chat.inject" — inject a message into the chat widget;
-    /// "data.changed" — tell widgets to refresh a resource;
-    /// "agent.thinking" — show/hide a thinking indicator in the UI title bar.
+    /// "chat.inject"    — inject a message into the chat widget;
+    /// "data.changed"   — tell widgets to refresh a resource;
+    /// "agent.thinking" — show/hide a thinking indicator in the UI title bar;
+    /// "agent.progress" — update a progress bar for a long-running operation.
     event_type: String,
     /// Payload depends on event_type:
     /// chat.inject    → { message: string, session_id?: string }
     /// data.changed   → { resource: "knowledge"|"kanban"|"learnings"|"projects"|"*" }
-    /// agent.thinking → { agent_name: string, thinking: true|false, task?: string }
+    /// agent.thinking → { agent_name: string, agent_id?: string, thinking: true|false, task?: string }
+    /// agent.progress → { agent_name: string, agent_id?: string, operation_id?: string,
+    ///                    label: string, current: integer, total: integer (>=1) }
+    ///                  Send current==total to mark the operation as complete.
     payload: serde_json::Value,
 }
 
@@ -705,11 +709,17 @@ const TOOL_DEFS: &[ToolDef] = &[
                       into the chat widget to proactively surface information to the user. \
                       (2) 'data.changed' + payload { resource } — tells widgets to refresh \
                       (resource = 'knowledge' | 'kanban' | 'learnings' | 'projects' | '*'). \
-                      (3) 'agent.thinking' + payload { agent_name, thinking: true|false, task? } — \
+                      (3) 'agent.thinking' + payload { agent_name, agent_id?, thinking: true|false, task? } — \
                       signals the UI that you are processing a long operation. Send thinking=true \
                       at the start and thinking=false when done. The UI auto-clears after 30 s \
                       if no thinking=false is received. Use for operations taking more than ~2 s. \
-                      Always set agent_name to your model name (e.g. 'Claude', 'Gemini').",
+                      Always set agent_name to your model name (e.g. 'Claude', 'Gemini'). \
+                      (4) 'agent.progress' + payload { agent_name, agent_id?, operation_id?, \
+                      label: string, current: integer, total: integer } — \
+                      shows an animated progress bar in the activity feed. Send updates as the \
+                      operation advances. Send current==total to mark completion (bar disappears \
+                      and a completion entry is added to the feed). Use agent_id consistently \
+                      across thinking and progress events for the same agent session.",
         schema_fn: || schema::<CanvasSendEventArgs>(),
     },
 ];
@@ -1238,7 +1248,14 @@ async fn dispatch(
 
         "canvas_send_event" => {
             let event_type: String = get(&args, "event_type").ok_or("missing 'event_type'")?;
-            let payload = args.get("payload").cloned().unwrap_or(Value::Null);
+            let raw_payload = args.get("payload").cloned().unwrap_or(Value::Null);
+            // Normalize: agents sometimes serialize the payload as a JSON string instead of
+            // an object. Parse it so the frontend always receives a proper JSON object.
+            let payload = if let Value::String(s) = &raw_payload {
+                serde_json::from_str(s).unwrap_or(raw_payload)
+            } else {
+                raw_payload
+            };
             let msg = json!({ "type": "event", "event_type": event_type, "payload": payload }).to_string();
             let clients = state.canvas_channel.send(msg).unwrap_or(0);
             if clients == 0 {

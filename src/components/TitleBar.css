@@ -142,7 +142,18 @@
   to { transform: rotate(360deg); }
 }
 
-/* ── Agent presence indicator ─────────────────────────────────────────────── */
+/* ── Agent indicator group ────────────────────────────────────────────────── */
+
+.agent-indicator-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ── Single agent indicator ───────────────────────────────────────────────── */
 
 .agent-indicator {
   display: flex;
@@ -156,7 +167,7 @@
   font-weight: 500;
   color: var(--text-muted);
   flex-shrink: 0;
-  pointer-events: none; /* informational only — never captures clicks */
+  pointer-events: none;
   user-select: none;
 }
 
@@ -197,6 +208,28 @@
   background: transparent;
   border: 1.5px solid currentColor;
   animation: agent-dot-spin 0.75s linear infinite;
+}
+
+/* Progress: cyan pulsing dot */
+.agent-indicator--progress {
+  color: var(--color-cyan, #22d3ee);
+  border-color: color-mix(in srgb, var(--color-cyan, #22d3ee) 30%, transparent);
+  background: color-mix(in srgb, var(--color-cyan, #22d3ee) 7%, transparent);
+}
+
+.agent-indicator--progress .agent-indicator-dot {
+  animation: agent-dot-pulse 1s ease-in-out infinite;
+}
+
+/* Overflow pill: muted, no dot */
+.agent-indicator--overflow {
+  color: var(--text-muted);
+  border-color: var(--border-default);
+  background: var(--bg-overlay);
+}
+
+.agent-indicator--overflow .agent-indicator-dot {
+  display: none;
 }
 
 @keyframes agent-dot-pulse {

@@ -106,25 +106,61 @@ function handleEvent(eventType: string, payload: unknown): void {
 
     case "agent.activity": {
       window.dispatchEvent(new CustomEvent("elodyne:agent-activity", { detail: payload }));
-      const p = payload as { agent_name?: string; action?: string; detail?: string | null } | undefined;
+      const p = payload as {
+        agent_name?: string; agent_id?: string; action?: string; detail?: string | null;
+      } | undefined;
       const verb = p?.action ? (ACTIVITY_LABELS[p.action] ?? p.action) : "actuó";
       const who  = p?.agent_name ?? "Un agente";
       showToast(p?.detail ? `${who} ${verb} — ${p.detail}` : `${who} ${verb}`);
-      // Persist to presence store for the activity feed and TitleBar indicator.
       useAgentPresence.getState().recordActivity(
         p?.agent_name ?? "Agente",
         p?.action     ?? "",
         p?.detail      ?? null,
+        p?.agent_id,
       );
       break;
     }
 
     case "agent.thinking": {
       window.dispatchEvent(new CustomEvent("elodyne:agent-thinking", { detail: payload }));
-      const p = payload as { agent_name?: string; thinking?: boolean; task?: string } | undefined;
-      // Absence of the `thinking` field is treated as true (start thinking).
+      const p = payload as {
+        agent_name?: string; agent_id?: string; thinking?: boolean; task?: string;
+      } | undefined;
       const isThinking = p?.thinking !== false;
-      useAgentPresence.getState().setThinking(isThinking, p?.agent_name, p?.task);
+      const name = p?.agent_name ?? "Agente";
+      const id   = (p?.agent_id?.trim() || name).slice(0, 128);
+      useAgentPresence.getState().setThinkingForAgent(id, name, isThinking, p?.task);
+      break;
+    }
+
+    case "agent.progress": {
+      window.dispatchEvent(new CustomEvent("elodyne:agent-progress", { detail: payload }));
+      const p = payload as {
+        agent_name?:   string;
+        agent_id?:     string;
+        operation_id?: string;
+        label?:        string;
+        current?:      number;
+        total?:        number;
+      } | undefined;
+
+      const name    = p?.agent_name ?? "Agente";
+      const id      = (p?.agent_id?.trim() || name).slice(0, 128);
+      const opId    = (p?.operation_id?.trim() || "default").slice(0, 64);
+      const label   = p?.label ?? "Procesando…";
+      const current = p?.current;
+      const total   = p?.total;
+
+      // Validate numeric fields before updating store
+      if (
+        typeof current !== "number" || !Number.isInteger(current) || current < 0 ||
+        typeof total   !== "number" || !Number.isInteger(total)   || total   < 1
+      ) {
+        console.warn("[canvas-sync] agent.progress: invalid current/total", p);
+        break;
+      }
+
+      useAgentPresence.getState().recordProgress(id, name, opId, label, current, total);
       break;
     }
 
@@ -185,10 +221,18 @@ export function useCanvasSync(): void {
 
       ws.onclose = () => {
         wsRef.current = null;
-        // Clear thinking state so the indicator doesn't hang indefinitely on disconnect.
-        useAgentPresence.getState().setThinking(false);
         if (mountedRef.current) {
           retryRef.current = setTimeout(connect, RECONNECT_DELAY);
+          // Delay clearing indicators by the same window so a quick reconnect
+          // doesn't flash the UI — only clear if still disconnected after retry.
+          setTimeout(() => {
+            if (!wsRef.current) {
+              useAgentPresence.getState().clearAllAgents();
+            }
+          }, RECONNECT_DELAY);
+        } else {
+          // Component unmounted — clear immediately
+          useAgentPresence.getState().clearAllAgents();
         }
       };
 

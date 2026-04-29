@@ -2,63 +2,93 @@ import { useEffect, useState } from "react";
 import { useVoice } from "../voice/VoiceContext";
 import { useTitleBar } from "./useTitleBar";
 import { useAgentPresence } from "../canvas/sync/agentPresenceStore";
+import type { AgentSlot } from "../canvas/sync/agentPresenceStore";
 import "./TitleBar.css";
 
 const SESSION_ID = "titlebar-voice";
 const USER_ID    = "desktop-user";
 
 /** Milliseconds after last activity during which the agent is shown as active. */
-const ACTIVE_WINDOW_MS = 8_000;
+const ACTIVE_WINDOW_MS  = 8_000;
+/** Max indicators rendered inline before collapsing to "+N" pill. */
+const MAX_VISIBLE_AGENTS = 3;
 
 // ---------------------------------------------------------------------------
-// AgentIndicator — shows presence dot or thinking spinner in the title bar.
-// Returns null when idle to have zero rendering cost.
+// AgentIndicator — single agent dot/spinner.
 // ---------------------------------------------------------------------------
 
-function AgentIndicator() {
-  const { agentName, lastActivityAt, isThinking, thinkingAgentName, thinkingTask } =
-    useAgentPresence();
-
+function AgentIndicator({ slot }: { slot: AgentSlot }) {
   const [isActive, setIsActive] = useState(false);
 
   useEffect(() => {
-    if (!lastActivityAt) {
-      setIsActive(false);
-      return;
-    }
-    const remaining = ACTIVE_WINDOW_MS - (Date.now() - lastActivityAt);
-    if (remaining <= 0) {
-      setIsActive(false);
-      return;
-    }
+    if (!slot.lastActivityAt) { setIsActive(false); return; }
+    const remaining = ACTIVE_WINDOW_MS - (Date.now() - slot.lastActivityAt);
+    if (remaining <= 0) { setIsActive(false); return; }
     setIsActive(true);
     const id = setTimeout(() => setIsActive(false), remaining);
     return () => clearTimeout(id);
-  }, [lastActivityAt]);
+  }, [slot.lastActivityAt]);
 
-  if (!isThinking && !isActive) return null;
+  const hasProgress = Object.keys(slot.progress).length > 0;
+  const showThinking = slot.isThinking;
+  const showActive   = isActive || hasProgress;
 
-  const displayName = isThinking
-    ? (thinkingAgentName ?? agentName)
-    : agentName;
+  if (!showThinking && !showActive) return null;
 
-  const label = isThinking
-    ? (thinkingTask ?? "El agente está pensando…")
-    : `${displayName ?? "Agente"} activo`;
+  // Build label and progress summary for tooltip
+  const progressSummary = hasProgress
+    ? Object.values(slot.progress)
+        .map(p => `${p.label} ${Math.round((p.current / p.total) * 100)}%`)
+        .join(", ")
+    : null;
+
+  const label = showThinking
+    ? (slot.thinkingTask ?? `${slot.agentName} está pensando…`)
+    : progressSummary
+      ? `${slot.agentName}: ${progressSummary}`
+      : `${slot.agentName} activo`;
+
+  const mod = showThinking ? "thinking" : hasProgress ? "progress" : "active";
 
   return (
     <div
-      className={[
-        "agent-indicator",
-        isThinking ? "agent-indicator--thinking" : "agent-indicator--active",
-      ].join(" ")}
+      className={`agent-indicator agent-indicator--${mod}`}
       title={label}
       aria-label={label}
       aria-live="polite"
     >
       <span className="agent-indicator-dot" aria-hidden="true" />
-      {displayName && (
-        <span className="agent-indicator-name">{displayName}</span>
+      <span className="agent-indicator-name">{slot.agentName}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// AgentIndicatorGroup — renders one indicator per active agent, up to the cap.
+// ---------------------------------------------------------------------------
+
+function AgentIndicatorGroup() {
+  const agentSlots = useAgentPresence(s => s.agentSlots);
+  const slots = Object.values(agentSlots);
+
+  if (slots.length === 0) return null;
+
+  const visible  = slots.slice(0, MAX_VISIBLE_AGENTS);
+  const overflow = slots.length - visible.length;
+
+  return (
+    <div className="agent-indicator-group" aria-label="Agentes activos">
+      {visible.map(slot => (
+        <AgentIndicator key={slot.agentId} slot={slot} />
+      ))}
+      {overflow > 0 && (
+        <div
+          className="agent-indicator agent-indicator--overflow"
+          title={`+${overflow} agentes más activos`}
+          aria-label={`${overflow} agentes adicionales activos`}
+        >
+          <span className="agent-indicator-name">+{overflow}</span>
+        </div>
       )}
     </div>
   );
@@ -138,7 +168,7 @@ export function TitleBar() {
         <span className="app-titlebar-name">Elodyne</span>
       </div>
 
-      <AgentIndicator />
+      <AgentIndicatorGroup />
       <VoiceButton />
 
       <div className="app-titlebar-controls">

@@ -119,3 +119,101 @@
   margin-top: 2px;
   white-space: nowrap;
 }
+
+/* ── Live progress section ───────────────────────────────────────────────── */
+
+.af-live-section {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 12px 0;
+}
+
+.af-progress-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.af-progress-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.af-progress-icon {
+  font-size: 10px;
+  color: var(--accent-bright);
+  flex-shrink: 0;
+  width: 12px;
+  text-align: center;
+}
+
+.af-progress-label {
+  flex: 1;
+  font-size: 11px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.af-progress-pct {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent-bright);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.af-progress-track {
+  height: 3px;
+  background: var(--border-default);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.af-progress-fill {
+  height: 100%;
+  width: var(--pct, 0%);
+  background: var(--accent-bright);
+  border-radius: var(--radius-full);
+  transition: width 0.3s var(--ease-out);
+  /* Animated shimmer on the fill */
+  position: relative;
+  overflow: hidden;
+}
+
+.af-progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, #fff 30%, transparent) 50%,
+    transparent 100%
+  );
+  background-size: 60% 100%;
+  background-repeat: no-repeat;
+  animation: af-shimmer 1.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes af-shimmer {
+  0%   { background-position: -80% center; }
+  100% { background-position: 180% center; }
+}
+
+.af-progress-counts {
+  font-size: 9px;
+  color: var(--text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.af-live-divider {
+  height: 1px;
+  background: var(--border-default);
+  margin-top: 4px;
+}
