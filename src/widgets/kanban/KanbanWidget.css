@@ -997,6 +997,149 @@
   letter-spacing: 0.06em;
 }
 
+/* ── Agent overlay — header chips ───────────────────────────────────────────── */
+
+.km-agent-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  max-width: 240px;
+}
+
+.km-agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px 1px 4px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  font-size: 10px;
+  color: var(--accent-bright);
+  white-space: nowrap;
+  max-width: 140px;
+  overflow: hidden;
+}
+
+.km-agent-chip-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  flex-shrink: 0;
+  animation: km-agent-dot-pulse 1.4s ease-in-out infinite;
+}
+
+.km-agent-chip-dot--thinking {
+  background: #f59e0b;
+  animation: km-agent-dot-spin 1s linear infinite;
+}
+
+.km-agent-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.km-agent-chip-pct {
+  font-family: var(--font-data);
+  font-size: 9px;
+  opacity: 0.7;
+  margin-left: 2px;
+}
+
+/* Agent progress track — shown above the task progress bar */
+
+.km-agent-progress-track {
+  height: 2px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  flex-shrink: 0;
+}
+
+.km-agent-progress-fill {
+  height: 100%;
+  background: var(--accent-bright);
+  transition: width 300ms var(--ease-out);
+  border-radius: 0 1px 1px 0;
+}
+
+@keyframes km-agent-dot-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* ── Agent overlay — task card indicator ────────────────────────────────────── */
+
+.km-card--agent {
+  border-left: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.km-card-agent-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.km-card-agent-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  flex-shrink: 0;
+  animation: km-agent-dot-pulse 1.4s ease-in-out infinite;
+}
+
+.km-card-agent-dot--thinking {
+  background: #f59e0b;
+  animation: km-agent-dot-spin 1s linear infinite;
+}
+
+.km-card-agent-name {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--accent-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 80px;
+}
+
+.km-card-agent-task {
+  font-size: 9px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+.km-card-agent-progress {
+  height: 2px;
+  width: 100%;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-radius: 1px;
+  position: relative;
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.km-card-agent-progress::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: var(--pct, 0%);
+  background: var(--accent-bright);
+  transition: width 300ms var(--ease-out);
+  border-radius: 1px;
+}
+
 .km-modal-textarea {
   background: var(--bg-input);
   border: 1px solid var(--border-subtle);

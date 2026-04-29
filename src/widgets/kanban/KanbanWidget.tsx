@@ -13,6 +13,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useWidgetReport } from "../../canvas/hooks/useWidgetReport";
 import { useKanban } from "./useKanban";
+import { useAgentPresence, type AgentSlot } from "../../canvas/sync/agentPresenceStore";
 import {
   COLUMNS, PROJECT_COLORS, PRIORITY_META,
   type KanbanTask, type KanbanProject, type TaskStatus, type TaskPriority,
@@ -188,12 +189,13 @@ function TaskModal({
 // ---------------------------------------------------------------------------
 
 function TaskCard({
-  task, projects, onOpenModal, isOverlay = false,
+  task, projects, onOpenModal, isOverlay = false, agentSlot,
 }: {
   task:        KanbanTask;
   projects:    KanbanProject[];
   onOpenModal: (task: KanbanTask) => void;
   isOverlay?:  boolean;
+  agentSlot?:  AgentSlot | null;
 }) {
   const {
     attributes, listeners, setNodeRef,
@@ -209,6 +211,11 @@ function TaskCard({
   const project = task.project_id ? projects.find(p => p.id === task.project_id) : null;
   const overdue = task.due_date && task.status !== "done" && new Date(task.due_date) < new Date();
 
+  const hasProgress = agentSlot && Object.keys(agentSlot.progress).length > 0;
+  const firstProgress = hasProgress
+    ? Object.values(agentSlot!.progress)[0]
+    : null;
+
   return (
     <div
       ref={isOverlay ? undefined : setNodeRef}
@@ -218,6 +225,7 @@ function TaskCard({
         `km-card--${task.status}`,
         isDragging  ? "km-card--dragging"  : "",
         isOverlay   ? "km-card--overlay"   : "",
+        agentSlot   ? "km-card--agent"     : "",
       ].join(" ").trim()}
       {...(isOverlay ? {} : { ...listeners, ...attributes })}
       onClick={() => { if (!isDragging) onOpenModal(task); }}
@@ -257,6 +265,22 @@ function TaskCard({
             </span>
           )}
         </div>
+
+        {agentSlot && (
+          <div className="km-card-agent-row">
+            <span className={`km-card-agent-dot${agentSlot.isThinking ? " km-card-agent-dot--thinking" : ""}`} />
+            <span className="km-card-agent-name">{agentSlot.agentName}</span>
+            {agentSlot.thinkingTask && (
+              <span className="km-card-agent-task">{agentSlot.thinkingTask}</span>
+            )}
+            {firstProgress && (
+              <div
+                className="km-card-agent-progress"
+                style={{ "--pct": `${Math.round((firstProgress.current / firstProgress.total) * 100)}%` } as React.CSSProperties}
+              />
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -269,7 +293,7 @@ function TaskCard({
 function KanbanColumn({
   col, tasks, totalTasks, projects, addingHere,
   onAddToggle, onAddConfirm, onOpenModal,
-  newTitle, setNewTitle,
+  newTitle, setNewTitle, agentSlots,
 }: {
   col:          typeof COLUMNS[number];
   tasks:        KanbanTask[];
@@ -281,6 +305,7 @@ function KanbanColumn({
   onOpenModal:  (task: KanbanTask) => void;
   newTitle:     string;
   setNewTitle:  (v: string) => void;
+  agentSlots:   AgentSlot[];
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: col.id });
   const colPct   = totalTasks > 0 ? (tasks.length / totalTasks) * 100 : 0;
@@ -329,9 +354,12 @@ function KanbanColumn({
         )}
 
         <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
-          {tasks.map(task => (
-            <TaskCard key={task.id} task={task} projects={projects} onOpenModal={onOpenModal} />
-          ))}
+          {tasks.map(task => {
+            const slot = agentSlots.find(s => s.taskId === task.id) ?? null;
+            return (
+              <TaskCard key={task.id} task={task} projects={projects} onOpenModal={onOpenModal} agentSlot={slot} />
+            );
+          })}
         </SortableContext>
 
         {tasks.length === 0 && !addingHere && (
@@ -662,6 +690,7 @@ function ProjectSidebar({
 
 export function KanbanWidget({ id }: WidgetProps) {
   const kanban = useKanban();
+  const allAgentSlots = useAgentPresence(s => s.agentSlots);
 
   const rootRef   = useRef<HTMLDivElement>(null);
   const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -723,6 +752,13 @@ export function KanbanWidget({ id }: WidgetProps) {
     done_count:  doneCards,
     total_tasks: totalCards,
     pct_done:    pctDone,
+  });
+
+  // Agent slots active in the selected project (or any project if no filter)
+  const projectAgentSlots = Object.values(allAgentSlots).filter(slot => {
+    if (!slot.isThinking && Object.keys(slot.progress).length === 0) return false;
+    if (!kanban.selectedProjectId) return true;
+    return slot.projectId === kanban.selectedProjectId;
   });
 
   function handleDragStart(event: DragStartEvent) {
@@ -834,11 +870,31 @@ export function KanbanWidget({ id }: WidgetProps) {
       <div className="km-main">
         <div className="km-header">
           <span className="km-header-title">Tareas</span>
-          {agentActive && (
+          {agentActive && projectAgentSlots.length === 0 && (
             <span className="km-agent-active" aria-label="Agente operando en el tablero">
               <span className="km-agent-active-dot" aria-hidden="true" />
               Agente
             </span>
+          )}
+          {projectAgentSlots.length > 0 && (
+            <div className="km-agent-chips">
+              {projectAgentSlots.map(slot => {
+                const progVals = Object.values(slot.progress);
+                const firstProg = progVals[0];
+                const pct = firstProg
+                  ? Math.round((firstProg.current / firstProg.total) * 100)
+                  : null;
+                return (
+                  <span key={slot.agentId} className="km-agent-chip" title={slot.thinkingTask ?? slot.agentName}>
+                    <span className={`km-agent-chip-dot${slot.isThinking ? " km-agent-chip-dot--thinking" : ""}`} />
+                    <span className="km-agent-chip-name">{slot.agentName}</span>
+                    {pct !== null && (
+                      <span className="km-agent-chip-pct">{pct}%</span>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
           )}
           <div className="km-header-right">
             {totalCards > 0 && (
@@ -857,6 +913,19 @@ export function KanbanWidget({ id }: WidgetProps) {
             </button>
           </div>
         </div>
+
+        {projectAgentSlots.length > 0 && (() => {
+          const allOps = projectAgentSlots.flatMap(s => Object.values(s.progress));
+          if (allOps.length === 0) return null;
+          const total   = allOps.reduce((acc, op) => acc + op.total,   0);
+          const current = allOps.reduce((acc, op) => acc + op.current, 0);
+          const pct = Math.round((current / total) * 100);
+          return (
+            <div className="km-agent-progress-track">
+              <div className="km-agent-progress-fill" style={{ width: `${pct}%` }} />
+            </div>
+          );
+        })()}
 
         {totalCards > 0 && (
           <div className="km-progress-track">
@@ -911,6 +980,7 @@ export function KanbanWidget({ id }: WidgetProps) {
                   onOpenModal={setModalTask}
                   newTitle={newTitle}
                   setNewTitle={setNewTitle}
+                  agentSlots={projectAgentSlots}
                 />
               );
             })}
