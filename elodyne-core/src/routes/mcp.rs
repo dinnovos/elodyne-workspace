@@ -579,6 +579,16 @@ const TOOL_DEFS: &[ToolDef] = &[
                       Provide exactly one of: project_id, project_path, or project_name.",
         schema_fn: || schema::<ProjectResolveArgs>(),
     },
+    ToolDef {
+        name: "project_get_claude_md",
+        description: "Generate a ready-to-use CLAUDE.md for a project. \
+                      The file instructs Claude Code on how to integrate with Elodyne: \
+                      session startup, task management, and visual feedback via Mission Control. \
+                      The project_id is pre-filled so no manual editing is needed. \
+                      Call this once per project and save the output as CLAUDE.md in the project root. \
+                      Provide exactly one of: project_id, project_path, or project_name.",
+        schema_fn: || schema::<ProjectResolveArgs>(),
+    },
     // ── Kanban tasks ──────────────────────────────────────────────────────────
     ToolDef {
         name: "kanban_list_tasks",
@@ -1382,6 +1392,91 @@ async fn dispatch(
                         "path": proj.path,
                         "color": proj.color,
                     })).unwrap_or_default())
+                }
+            }
+        }
+
+        "project_get_claude_md" => {
+            let project_id = resolve_project_arg(&args, state).await?;
+            match project_id {
+                None => Err("provide project_id, project_path, or project_name".to_string()),
+                Some(id) => {
+                    let proj = state.projects.get(&id).await
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| format!("project '{id}' not found"))?;
+                    let name = &proj.name;
+                    let slug = name.to_lowercase()
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+                        .collect::<String>();
+                    Ok(format!(
+r#"# Elodyne Integration
+
+This project is connected to **Elodyne** — an AI workspace running at `localhost:3335`.
+You have access to Elodyne tools via MCP for task management and visual feedback.
+
+## Project
+- **Name**: {name}
+- **project_id**: `{id}`
+
+---
+
+## Session startup — do this first, every session
+
+1. Your `project_id` is `{id}` — use it in every canvas_send_event.
+2. Pick a unique `agent_id` for this session (e.g. `cc-{slug}-XXXX` with 4 random chars).
+3. Call `kanban_list_tasks` with `project_id: "{id}"` and `status: "todo"` to see pending tasks.
+
+---
+
+## Task workflow
+
+| Step | Action |
+|------|--------|
+| Pick up a task | `kanban_move_task(task_id, "doing")` |
+| Finish a task  | `kanban_update_task(task_id, {{ status: "done" }})` |
+| Create a task  | `kanban_create_task(title, project_id: "{id}")` |
+
+---
+
+## Visual feedback — required for every operation > 2 seconds
+
+### Starting a long operation
+```
+canvas_send_event
+  event_type: "agent.thinking"
+  payload: {{ agent_name: "Claude", agent_id: "<your agent_id>", thinking: true,
+             task: "<what you are doing>", project_id: "{id}", task_id: "<task id if applicable>" }}
+```
+
+### Reporting progress
+```
+canvas_send_event
+  event_type: "agent.progress"
+  payload: {{ agent_name: "Claude", agent_id: "<your agent_id>", operation_id: "<unique op id>",
+             label: "<description>", current: <n>, total: <total>,
+             project_id: "{id}", task_id: "<task id if applicable>" }}
+```
+Send `current == total` to mark the operation complete.
+
+### Finishing
+```
+canvas_send_event
+  event_type: "agent.thinking"
+  payload: {{ agent_name: "Claude", agent_id: "<your agent_id>", thinking: false, project_id: "{id}" }}
+```
+
+---
+
+## Rules
+
+- Always include `project_id: "{id}"` in every `canvas_send_event`
+- Always include `agent_id` — use the same one throughout the session
+- Always send `thinking: false` when you finish a long operation
+- Move tasks to `doing` when you start them, `done` when you finish
+- If the user says "haz las tareas pendientes" — call `kanban_list_tasks` first
+"#
+                    ))
                 }
             }
         }

@@ -16,6 +16,7 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   learning_save:         "guardó un aprendizaje",
   learning_update:       "actualizó un aprendizaje",
   learning_delete:       "eliminó un aprendizaje",
+  "agent.progress":      "completó una operación",
 };
 
 /** Icon character that represents an action category in the feed. */
@@ -25,5 +26,6 @@ export function activityIcon(action: string): string {
   if (action.startsWith("learning_"))  return "◎";
   if (action.startsWith("project_"))   return "◫";
   if (action.startsWith("canvas_"))    return "◌";
+  if (action === "agent.progress")     return "▣";
   return "·";
 }
