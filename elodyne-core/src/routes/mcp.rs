@@ -435,9 +435,15 @@ struct CanvasSetLayoutArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct CanvasSendEventArgs {
-    /// Event type: "chat.inject" or "data.changed"
+    /// Event type. Allowed values:
+    /// "chat.inject" — inject a message into the chat widget;
+    /// "data.changed" — tell widgets to refresh a resource;
+    /// "agent.thinking" — show/hide a thinking indicator in the UI title bar.
     event_type: String,
-    /// Payload — for chat.inject: { message, session_id? }; for data.changed: { resource }
+    /// Payload depends on event_type:
+    /// chat.inject    → { message: string, session_id?: string }
+    /// data.changed   → { resource: "knowledge"|"kanban"|"learnings"|"projects"|"*" }
+    /// agent.thinking → { agent_name: string, thinking: true|false, task?: string }
     payload: serde_json::Value,
 }
 
@@ -694,10 +700,16 @@ const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "canvas_send_event",
         description: "Push a real-time event to the canvas without changing layout. \
-                      event_type 'chat.inject' + payload { message, session_id? } injects a message \
-                      into the chat widget (use to proactively surface information). \
-                      event_type 'data.changed' + payload { resource } tells widgets to refresh \
-                      (resource = 'knowledge' | 'tasks' | '*').",
+                      Supported event_type values: \
+                      (1) 'chat.inject' + payload { message, session_id? } — injects a message \
+                      into the chat widget to proactively surface information to the user. \
+                      (2) 'data.changed' + payload { resource } — tells widgets to refresh \
+                      (resource = 'knowledge' | 'kanban' | 'learnings' | 'projects' | '*'). \
+                      (3) 'agent.thinking' + payload { agent_name, thinking: true|false, task? } — \
+                      signals the UI that you are processing a long operation. Send thinking=true \
+                      at the start and thinking=false when done. The UI auto-clears after 30 s \
+                      if no thinking=false is received. Use for operations taking more than ~2 s. \
+                      Always set agent_name to your model name (e.g. 'Claude', 'Gemini').",
         schema_fn: || schema::<CanvasSendEventArgs>(),
     },
 ];
@@ -750,10 +762,14 @@ pub async fn execute_tool_call(
     args: Value,
 ) -> Result<String, String> {
     // Capture agent_name *before* dispatch — the dispatch consumes args by value.
+    // Accept both "agent_name" (learning_save) and "created_by_name" (knowledge_save,
+    // kanban_create_task) so activity events fire for all write tools uniformly.
+    const MAX_AGENT_NAME_LEN: usize = 64;
     let agent_name: Option<String> = args
         .get("agent_name")
+        .or_else(|| args.get("created_by_name"))
         .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
+        .map(|s| s.chars().take(MAX_AGENT_NAME_LEN).collect());
 
     let result = dispatch(name, args, state).await;
 

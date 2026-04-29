@@ -664,12 +664,14 @@ export function KanbanWidget({ id }: WidgetProps) {
   const kanban = useKanban();
 
   const rootRef   = useRef<HTMLDivElement>(null);
-  const [isNarrow,  setIsNarrow]  = useState(false);
-  const [activeTab, setActiveTab] = useState<TaskStatus>("todo");
-  const [modalTask, setModalTask] = useState<KanbanTask | null>(null);
-  const [activeTask, setActiveTask] = useState<KanbanTask | null>(null);
-  const [addingCol, setAddingCol] = useState<TaskStatus | null>(null);
-  const [newTitle,  setNewTitle]  = useState("");
+  const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isNarrow,    setIsNarrow]    = useState(false);
+  const [agentActive, setAgentActive] = useState(false);
+  const [activeTab,   setActiveTab]   = useState<TaskStatus>("todo");
+  const [modalTask,   setModalTask]   = useState<KanbanTask | null>(null);
+  const [activeTask,  setActiveTask]  = useState<KanbanTask | null>(null);
+  const [addingCol,   setAddingCol]   = useState<TaskStatus | null>(null);
+  const [newTitle,    setNewTitle]    = useState("");
 
   // Local ordered tasks during drag — null means use server state
   const [localTasks, setLocalTasks] = useState<KanbanTask[] | null>(null);
@@ -685,6 +687,25 @@ export function KanbanWidget({ id }: WidgetProps) {
     });
     ro.observe(el);
     return () => ro.disconnect();
+  }, []);
+
+  // Flash a brief "agent active" indicator when the agent operates on kanban tasks.
+  useEffect(() => {
+    function handleAgentActivity(e: Event) {
+      const p = (e as CustomEvent<{ action?: string } | undefined>).detail;
+      if (!p?.action?.startsWith("kanban_")) return;
+      if (agentTimerRef.current) clearTimeout(agentTimerRef.current);
+      setAgentActive(true);
+      agentTimerRef.current = setTimeout(() => {
+        setAgentActive(false);
+        agentTimerRef.current = null;
+      }, 5_000);
+    }
+    window.addEventListener("elodyne:agent-activity", handleAgentActivity);
+    return () => {
+      window.removeEventListener("elodyne:agent-activity", handleAgentActivity);
+      if (agentTimerRef.current) clearTimeout(agentTimerRef.current);
+    };
   }, []);
 
   // Sync localTasks when server state changes (but not during drag)
@@ -813,6 +834,12 @@ export function KanbanWidget({ id }: WidgetProps) {
       <div className="km-main">
         <div className="km-header">
           <span className="km-header-title">Tareas</span>
+          {agentActive && (
+            <span className="km-agent-active" aria-label="Agente operando en el tablero">
+              <span className="km-agent-active-dot" aria-hidden="true" />
+              Agente
+            </span>
+          )}
           <div className="km-header-right">
             {totalCards > 0 && (
               <span className="km-global-stat">

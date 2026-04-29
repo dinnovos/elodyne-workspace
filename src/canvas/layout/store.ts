@@ -39,6 +39,9 @@ export interface DesktopStore {
   batchArrange: (updates: Array<{ id: string; pos: Vec2; size: Vec2 }>) => void;
   // Maximize one widget and minimize all others in a single update
   focusOne: (id: string) => void;
+  // Minimize / restore all widgets at once
+  minimizeAll: () => void;
+  restoreAll:  () => void;
 
   // Persistence
   loadLayout: (layout: DesktopLayout) => void;
@@ -232,6 +235,27 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
         }
         return { ...w, minimized: true, maximized: false };
       }),
+    }));
+    debouncedSave(get());
+  },
+
+  minimizeAll() {
+    set(s => ({
+      widgets: s.widgets.map(w => ({
+        ...w,
+        minimized: true,
+        maximized: false,
+        pos:  w.savedRect?.pos  ?? w.pos,
+        size: w.savedRect?.size ?? w.size,
+        savedRect: null,
+      })),
+    }));
+    debouncedSave(get());
+  },
+
+  restoreAll() {
+    set(s => ({
+      widgets: s.widgets.map(w => ({ ...w, minimized: false })),
     }));
     debouncedSave(get());
   },

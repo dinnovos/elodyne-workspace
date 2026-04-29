@@ -4,26 +4,9 @@ import { useDesktopStore } from "../layout/store";
 import { setTheme, getTheme, subscribeTheme, type Theme } from "../../hooks/themeStore";
 import { setBackground, getBackground, subscribeBackground } from "../../hooks/useBackground";
 import { showToast } from "../../hooks/toastStore";
+import { ACTIVITY_LABELS } from "./activityLabels";
+import { useAgentPresence } from "./agentPresenceStore";
 import type { BackgroundId } from "../renderer/backgrounds";
-
-// Maps MCP tool names to short, user-friendly verbs in Spanish.
-const ACTIVITY_LABELS: Record<string, string> = {
-  knowledge_save:        "guardó una nota",
-  knowledge_update:      "actualizó una nota",
-  knowledge_delete:      "archivó una nota",
-  knowledge_link:        "creó un vínculo",
-  knowledge_unlink:      "eliminó un vínculo",
-  kanban_create_project: "creó un proyecto",
-  kanban_update_project: "actualizó un proyecto",
-  kanban_delete_project: "eliminó un proyecto",
-  kanban_create_task:    "creó una tarea",
-  kanban_update_task:    "actualizó una tarea",
-  kanban_move_task:      "movió una tarea",
-  kanban_delete_task:    "eliminó una tarea",
-  learning_save:         "guardó un aprendizaje",
-  learning_update:       "actualizó un aprendizaje",
-  learning_delete:       "eliminó un aprendizaje",
-};
 
 const WS_URL = SERVER_URL.replace(/^http/, "ws") + "/api/v1/canvas/ws";
 const RECONNECT_DELAY = 2000;
@@ -86,7 +69,7 @@ function applyLayout(layout: DesiredLayout): void {
       if (d.minimized !== undefined) store.setMinimized(existing.id, d.minimized);
       if (d.maximized !== undefined) store.setMaximized(existing.id, d.maximized);
       if (d.config) store.updateConfig(existing.id, d.config);
-      // Ensure visible
+      // Ensure visible when not explicitly minimized
       if (existing.minimized && d.minimized === undefined) store.setMinimized(existing.id, false);
     } else {
       // Auto-position: cascade based on current count
@@ -116,17 +99,35 @@ function handleEvent(eventType: string, payload: unknown): void {
     case "chat.inject":
       window.dispatchEvent(new CustomEvent("elodyne:chat-inject", { detail: payload }));
       break;
+
     case "data.changed":
       window.dispatchEvent(new CustomEvent("elodyne:data-changed", { detail: payload }));
       break;
+
     case "agent.activity": {
       window.dispatchEvent(new CustomEvent("elodyne:agent-activity", { detail: payload }));
       const p = payload as { agent_name?: string; action?: string; detail?: string | null } | undefined;
       const verb = p?.action ? (ACTIVITY_LABELS[p.action] ?? p.action) : "actuó";
       const who  = p?.agent_name ?? "Un agente";
       showToast(p?.detail ? `${who} ${verb} — ${p.detail}` : `${who} ${verb}`);
+      // Persist to presence store for the activity feed and TitleBar indicator.
+      useAgentPresence.getState().recordActivity(
+        p?.agent_name ?? "Agente",
+        p?.action     ?? "",
+        p?.detail      ?? null,
+      );
       break;
     }
+
+    case "agent.thinking": {
+      window.dispatchEvent(new CustomEvent("elodyne:agent-thinking", { detail: payload }));
+      const p = payload as { agent_name?: string; thinking?: boolean; task?: string } | undefined;
+      // Absence of the `thinking` field is treated as true (start thinking).
+      const isThinking = p?.thinking !== false;
+      useAgentPresence.getState().setThinking(isThinking, p?.agent_name, p?.task);
+      break;
+    }
+
     default:
       console.warn("[canvas-sync] unknown event type:", eventType);
   }
@@ -151,10 +152,10 @@ function buildStateMessage(): string {
 // ---------------------------------------------------------------------------
 
 export function useCanvasSync(): void {
-  const wsRef = useRef<WebSocket | null>(null);
-  const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wsRef         = useRef<WebSocket | null>(null);
+  const retryRef      = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
+  const mountedRef    = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -166,7 +167,6 @@ export function useCanvasSync(): void {
       wsRef.current = ws;
 
       ws.onopen = () => {
-        // Send current canvas state immediately on connect
         ws.send(buildStateMessage());
       };
 
@@ -177,7 +177,6 @@ export function useCanvasSync(): void {
 
         if (msg.type === "set_layout" && msg.layout) {
           applyLayout(msg.layout);
-          // Ack with updated state
           if (ws.readyState === WebSocket.OPEN) ws.send(buildStateMessage());
         } else if (msg.type === "event" && msg.event_type) {
           handleEvent(msg.event_type, msg.payload);
@@ -186,6 +185,8 @@ export function useCanvasSync(): void {
 
       ws.onclose = () => {
         wsRef.current = null;
+        // Clear thinking state so the indicator doesn't hang indefinitely on disconnect.
+        useAgentPresence.getState().setThinking(false);
         if (mountedRef.current) {
           retryRef.current = setTimeout(connect, RECONNECT_DELAY);
         }
@@ -208,10 +209,7 @@ export function useCanvasSync(): void {
       }, STATE_DEBOUNCE_MS);
     }
 
-    // Push canvas state to server whenever widgets/viewport change (debounced)
-    const unsubStore = useDesktopStore.subscribe(pushStateDebounced);
-
-    // Also push when theme or background change (they live outside Zustand)
+    const unsubStore      = useDesktopStore.subscribe(pushStateDebounced);
     const unsubTheme      = subscribeTheme(pushStateDebounced);
     const unsubBackground = subscribeBackground(pushStateDebounced);
 
@@ -220,7 +218,7 @@ export function useCanvasSync(): void {
       unsubStore();
       unsubTheme();
       unsubBackground();
-      if (retryRef.current) clearTimeout(retryRef.current);
+      if (retryRef.current)      clearTimeout(retryRef.current);
       if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
       wsRef.current?.close();
     };

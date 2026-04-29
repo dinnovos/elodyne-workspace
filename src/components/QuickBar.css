@@ -533,3 +533,221 @@
   color: var(--accent-bright);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
+
+/* ── Layout picker panel ───────────────────────────────────────────────────── */
+
+.qb-layout-panel {
+  min-width: 260px;
+}
+
+/* Grid of layout cards */
+.qblp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.qblp-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 6px 7px;
+  background: transparent;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast),
+    border-color var(--dur-fast),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.qblp-card:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.qblp-card:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.qblp-card:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.qblp-icon {
+  color: var(--text-muted);
+  display: flex;
+  transition: color var(--dur-fast);
+}
+
+.qblp-card:hover:not(:disabled) .qblp-icon {
+  color: var(--accent-bright);
+}
+
+.qblp-label {
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-align: center;
+  white-space: nowrap;
+  transition: color var(--dur-fast);
+}
+
+.qblp-card:hover:not(:disabled) .qblp-label {
+  color: var(--text-secondary);
+}
+
+/* Minimize / restore all */
+.qblp-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.qblp-action-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 8px;
+  background: transparent;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast),
+    color var(--dur-fast),
+    border-color var(--dur-fast);
+}
+
+.qblp-action-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.qblp-action-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* ── Widget list panel ─────────────────────────────────────────────────────── */
+
+.qb-widget-list {
+  min-width: 200px;
+  max-width: 240px;
+}
+
+.qbwl-empty {
+  display: block;
+  padding: 8px 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.qbwl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qbwl-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 6px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.qbwl-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.qbwl-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.qbwl-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.qbwl-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qbwl-item--minimized {
+  opacity: 0.65;
+}
+
+.qbwl-item--minimized:hover {
+  opacity: 1;
+}
+
+.qbwl-badge {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  background: var(--bg-overlay);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 1px 4px;
+  flex-shrink: 0;
+  text-transform: uppercase;
+}
+
+/* ── Activity feed button + unread badge ──────────────────────────────────── */
+
+.quickbar-btn--feed {
+  position: relative;
+}
+
+.qb-feed-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--radius-full);
+  background: var(--accent-bright);
+  color: var(--color-black, #000);
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+  /* Crisp appearance */
+  font-variant-numeric: tabular-nums;
+}

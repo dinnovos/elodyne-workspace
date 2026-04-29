@@ -1,9 +1,72 @@
+import { useEffect, useState } from "react";
 import { useVoice } from "../voice/VoiceContext";
 import { useTitleBar } from "./useTitleBar";
+import { useAgentPresence } from "../canvas/sync/agentPresenceStore";
 import "./TitleBar.css";
 
 const SESSION_ID = "titlebar-voice";
 const USER_ID    = "desktop-user";
+
+/** Milliseconds after last activity during which the agent is shown as active. */
+const ACTIVE_WINDOW_MS = 8_000;
+
+// ---------------------------------------------------------------------------
+// AgentIndicator — shows presence dot or thinking spinner in the title bar.
+// Returns null when idle to have zero rendering cost.
+// ---------------------------------------------------------------------------
+
+function AgentIndicator() {
+  const { agentName, lastActivityAt, isThinking, thinkingAgentName, thinkingTask } =
+    useAgentPresence();
+
+  const [isActive, setIsActive] = useState(false);
+
+  useEffect(() => {
+    if (!lastActivityAt) {
+      setIsActive(false);
+      return;
+    }
+    const remaining = ACTIVE_WINDOW_MS - (Date.now() - lastActivityAt);
+    if (remaining <= 0) {
+      setIsActive(false);
+      return;
+    }
+    setIsActive(true);
+    const id = setTimeout(() => setIsActive(false), remaining);
+    return () => clearTimeout(id);
+  }, [lastActivityAt]);
+
+  if (!isThinking && !isActive) return null;
+
+  const displayName = isThinking
+    ? (thinkingAgentName ?? agentName)
+    : agentName;
+
+  const label = isThinking
+    ? (thinkingTask ?? "El agente está pensando…")
+    : `${displayName ?? "Agente"} activo`;
+
+  return (
+    <div
+      className={[
+        "agent-indicator",
+        isThinking ? "agent-indicator--thinking" : "agent-indicator--active",
+      ].join(" ")}
+      title={label}
+      aria-label={label}
+      aria-live="polite"
+    >
+      <span className="agent-indicator-dot" aria-hidden="true" />
+      {displayName && (
+        <span className="agent-indicator-name">{displayName}</span>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// VoiceButton
+// ---------------------------------------------------------------------------
 
 function VoiceButton() {
   const voice = useVoice();
@@ -59,6 +122,10 @@ function VoiceButton() {
   );
 }
 
+// ---------------------------------------------------------------------------
+// TitleBar
+// ---------------------------------------------------------------------------
+
 export function TitleBar() {
   const { maximized, minimize, toggleMaximize, close } = useTitleBar();
 
@@ -71,6 +138,7 @@ export function TitleBar() {
         <span className="app-titlebar-name">Elodyne</span>
       </div>
 
+      <AgentIndicator />
       <VoiceButton />
 
       <div className="app-titlebar-controls">
