@@ -9,6 +9,7 @@ import { learningsDefinition } from "./learnings";
 import { projectsDefinition }  from "./projects";
 import { terminalDefinition }  from "./terminal";
 import { noteDefinition }      from "./note";
+import { missionDefinition }   from "./mission";
 
 registry.register(chatDefinition);
 registry.register(sessionsDefinition);
@@ -20,3 +21,4 @@ registry.register(learningsDefinition);
 registry.register(projectsDefinition);
 registry.register(terminalDefinition);
 registry.register(noteDefinition);
+registry.register(missionDefinition);

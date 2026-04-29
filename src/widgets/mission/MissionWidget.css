@@ -1,0 +1,303 @@
+/* ── Mission Control widget ─────────────────────────────────────────────── */
+
+.mc-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.mc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.mc-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mc-badge {
+  font-size: 10px;
+  color: var(--color-green, #10b981);
+  font-weight: 500;
+}
+
+.mc-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* ── Projects scroll area ───────────────────────────────────────────────── */
+
+.mc-projects {
+  flex: 1;
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  align-items: flex-start;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-default) transparent;
+}
+
+.mc-projects::-webkit-scrollbar       { height: 4px; }
+.mc-projects::-webkit-scrollbar-track { background: transparent; }
+.mc-projects::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 2px; }
+
+/* ── Project card ───────────────────────────────────────────────────────── */
+
+.mc-project-card {
+  flex-shrink: 0;
+  width: 230px;
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--project-color, var(--accent-bright));
+  border-radius: var(--radius-md);
+  background: var(--bg-overlay);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.mc-project-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 6px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.mc-project-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--project-color, var(--accent-bright));
+  flex-shrink: 0;
+}
+
+.mc-project-name {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mc-project-agent-count {
+  font-size: 9px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* ── Agent rows ─────────────────────────────────────────────────────────── */
+
+.mc-agents-list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0 4px;
+}
+
+.mc-agent-row {
+  padding: 4px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mc-agent-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mc-agent-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.mc-agent-dot--active   {
+  background: var(--color-green, #10b981);
+  animation: mc-pulse 1.8s ease-in-out infinite;
+}
+.mc-agent-dot--thinking {
+  background: transparent;
+  border: 1.5px solid var(--color-amber, #f59e0b);
+  animation: mc-spin 0.75s linear infinite;
+}
+.mc-agent-dot--progress {
+  background: var(--color-cyan, #22d3ee);
+  animation: mc-pulse 1s ease-in-out infinite;
+}
+
+.mc-agent-name {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.mc-agent-task-ref {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+
+.mc-agent-thinking {
+  font-size: 10px;
+  color: var(--color-amber, #f59e0b);
+  padding-left: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Progress bars ──────────────────────────────────────────────────────── */
+
+.mc-progress {
+  padding-left: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mc-progress-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.mc-progress-label {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+
+.mc-progress-pct {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-cyan, #22d3ee);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-progress-track {
+  height: 2px;
+  background: var(--border-default);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.mc-progress-fill {
+  height: 100%;
+  width: var(--pct, 0%);
+  background: var(--color-cyan, #22d3ee);
+  border-radius: var(--radius-full);
+  transition: width 0.3s var(--ease-out);
+}
+
+/* ── Doing tasks ────────────────────────────────────────────────────────── */
+
+.mc-doing-tasks {
+  border-top: 1px solid var(--border-default);
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mc-doing-task {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mc-doing-arrow {
+  font-size: 8px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.mc-doing-title {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mc-doing-task--linked .mc-doing-arrow { color: var(--color-cyan, #22d3ee); }
+.mc-doing-task--linked .mc-doing-title { color: var(--text-primary); }
+
+.mc-doing-more {
+  font-size: 9px;
+  color: var(--text-muted);
+  padding-left: 13px;
+}
+
+/* ── Feed strip ─────────────────────────────────────────────────────────── */
+
+.mc-feed {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border-default);
+  max-height: 96px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-default) transparent;
+}
+
+.mc-feed-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 14px;
+  transition: background var(--dur-fast);
+}
+
+.mc-feed-item:hover { background: var(--bg-overlay); }
+
+.mc-feed-agent  { font-size: 10px; font-weight: 600; color: var(--accent-bright); flex-shrink: 0; }
+.mc-feed-action { font-size: 10px; color: var(--text-primary); flex-shrink: 0; }
+.mc-feed-detail {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.mc-feed-time   { font-size: 10px; color: var(--text-muted); flex-shrink: 0; white-space: nowrap; }
+
+/* ── Animations ─────────────────────────────────────────────────────────── */
+
+@keyframes mc-pulse {
+  0%, 100% { opacity: 1;    transform: scale(1);    }
+  50%       { opacity: 0.4; transform: scale(0.75); }
+}
+
+@keyframes mc-spin {
+  to { transform: rotate(360deg); }
+}
