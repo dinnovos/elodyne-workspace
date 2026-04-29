@@ -178,6 +178,7 @@ export function useChat(sessionId: string, userId?: string) {
     textareaRef: RefObject<HTMLTextAreaElement | null>,
   ) {
     function handleSend() {
+      if (state.streaming) return;
       const text = input.trim();
       if (!text) return;
       setInput("");

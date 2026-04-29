@@ -179,7 +179,6 @@ export function ChatWidget({ id, config }: WidgetProps) {
           onKeyDown={handleKeyDown}
           onInput={handleInput}
           rows={1}
-          disabled={state.streaming}
         />
         {state.streaming ? (
           <button className="chat-send-btn chat-send-btn--abort" onClick={abort} title="Detener">■</button>
