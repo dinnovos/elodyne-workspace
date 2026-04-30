@@ -26,6 +26,7 @@ use axum::routing::{delete, get, patch, post, put};
 use tower_http::cors::{Any, CorsLayer};
 use tracing_subscriber::EnvFilter;
 
+mod agent_config;
 mod routes;
 mod state;
 
@@ -87,8 +88,9 @@ async fn main() -> anyhow::Result<()> {
         .allow_headers(Any);
 
     let app = Router::new()
-        // Health
-        .route("/api/v1/health", get(health))
+        // Health + system info
+        .route("/api/v1/health",       get(health))
+        .route("/api/v1/system/info",  get(system_info))
         // Knowledge graph
         .route("/api/v1/knowledge/nodes",                 get(knowledge::list_nodes).post(knowledge::create_node))
         .route("/api/v1/knowledge/nodes/{id}",             get(knowledge::get_node).patch(knowledge::update_node).delete(knowledge::archive_node))
@@ -132,6 +134,8 @@ async fn main() -> anyhow::Result<()> {
         .layer(cors)
         .with_state(state);
 
+    write_mcp_config(port);
+
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     tracing::info!(addr = %addr, "listening");
 
@@ -146,4 +150,58 @@ async fn health() -> axum::response::Json<serde_json::Value> {
         "status": "ok",
         "version": env!("CARGO_PKG_VERSION"),
     }))
+}
+
+async fn system_info() -> axum::response::Json<serde_json::Value> {
+    axum::response::Json(serde_json::json!({
+        "platform":        std::env::consts::OS,
+        "mcp_config_path": mcp_config_path(),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// MCP config helpers
+// ---------------------------------------------------------------------------
+
+fn elodyne_home() -> String {
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .map(|h| format!("{h}/.elodyne"))
+        .unwrap_or_else(|_| ".elodyne".to_string())
+}
+
+fn mcp_config_path() -> String {
+    format!("{}/mcp-config.json", elodyne_home())
+}
+
+// Write ~/.elodyne/mcp-config.json at startup.
+// This file documents the MCP server URL for reference — agents and users
+// can point any MCP-compatible CLI to it for one-time setup.
+fn write_mcp_config(port: u16) {
+    let path_str = mcp_config_path();
+    let path     = std::path::Path::new(&path_str);
+
+    if let Some(parent) = path.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            tracing::warn!("mcp-config: could not create dir: {e}");
+            return;
+        }
+    }
+
+    let config = serde_json::json!({
+        "mcpServers": {
+            "elodyne": {
+                "type": "sse",
+                "url":  format!("http://localhost:{port}/api/v1/mcp/sse")
+            }
+        }
+    });
+
+    match serde_json::to_string_pretty(&config) {
+        Ok(content) => match std::fs::write(path, content) {
+            Ok(_)  => tracing::info!(path = %path_str, "mcp-config.json written"),
+            Err(e) => tracing::warn!("mcp-config: write failed: {e}"),
+        },
+        Err(e) => tracing::warn!("mcp-config: serialize failed: {e}"),
+    }
 }

@@ -152,6 +152,14 @@ struct ProjectCreateArgs {
     /// path-based resolution (e.g. kanban_next_task or learning_save by path).
     #[schemars(default)]
     path: Option<String>,
+    /// Technology stack summary, e.g. "Rust+Axum / React+Tauri / SurrealDB".
+    /// Injected into agent context at every session start.
+    #[schemars(default)]
+    stack: Option<String>,
+    /// Authoritative project conventions (plain text or markdown list, max 4096 chars).
+    /// Injected at session start so agents don't need to re-learn them each session.
+    #[schemars(default)]
+    conventions: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -174,6 +182,12 @@ struct ProjectUpdateArgs {
     /// Change status: "active" | "archived".
     #[schemars(default)]
     status: Option<String>,
+    /// Update technology stack summary. Pass null to clear.
+    #[schemars(default)]
+    stack: Option<String>,
+    /// Update authoritative conventions. Pass null to clear.
+    #[schemars(default)]
+    conventions: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -194,6 +208,35 @@ struct ProjectResolveArgs {
     /// Resolve by project name (case-insensitive exact match).
     #[schemars(default)]
     project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ProjectGetContextArgs {
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+    /// Output format. Valid: "claude" (default), "gemini", "codex", "agents".
+    #[schemars(default)]
+    format: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ProjectSetupAgentsArgs {
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+    /// Which agents to configure. Valid values: "claude", "gemini", "codex".
+    /// Omit or pass null to configure all three.
+    #[schemars(default)]
+    agents: Option<Vec<String>>,
 }
 
 // ── Kanban arg structs ──────────────────────────────────────────────────────
@@ -460,287 +503,214 @@ struct CanvasSendEventArgs {
 }
 
 const TOOL_DEFS: &[ToolDef] = &[
+    // ── Knowledge graph ───────────────────────────────────────────────────────
     ToolDef {
         name: "knowledge_search",
-        description: "Full-text search over the user's personal knowledge graph. \
-                      Returns nodes ranked by relevance with id, title, type, tags and a content snippet. \
-                      Always call this BEFORE knowledge_save (to avoid duplicates) and BEFORE \
-                      knowledge_update (to find the node id). Limit defaults to 10, max 50.",
+        description: "BM25 search over the knowledge graph. Returns id/title/type/tags/snippet ranked \
+                      by relevance. Call BEFORE knowledge_save (dedup) and knowledge_update (find id). \
+                      node_type='workflow' finds project procedures. Default limit 10, max 50.",
         schema_fn: || schema::<SearchArgs>(),
     },
     ToolDef {
         name: "knowledge_read",
-        description: "Read the complete content of a single node by id or exact title. \
-                      Use this after knowledge_search when you need the full text before updating \
-                      or summarising. Returns title, content, type, status, tags, and timestamps.",
+        description: "Read complete content of a node by id (obtain from knowledge_search). \
+                      Use when you need full text before updating or summarizing a node.",
         schema_fn: || schema::<ReadArgs>(),
     },
     ToolDef {
         name: "knowledge_save",
-        description: "Create a new node in the user's personal knowledge graph. \
-                      Workflow: (1) call knowledge_search first — if a matching node exists, \
-                      call knowledge_update instead. (2) Choose node_type carefully: \
-                      'atomic' = single idea (default), 'concept' = abstract principle, \
-                      'research' = findings/sources, 'project' = active project, \
-                      'person' = real person, 'moc' = index/map of content, \
-                      'daily' = journal entry for today. \
-                      (3) For node_type 'daily' you MUST pass at least one existing node id in \
-                      'links' — the request will be rejected otherwise. \
-                      (4) After saving, call knowledge_link to connect the new node to related ones. \
-                      (5) Always set created_by_name to your model name (e.g. 'Claude', 'GPT-4o', \
-                      'Gemini') and agent_context to a brief sentence explaining why you created \
-                      this node. Both are shown to the user as agent attribution.",
+        description: "Create a node in the knowledge graph. Call knowledge_search first (dedup). \
+                      node_type: atomic (default)|concept|research|project|person|moc|daily| \
+                      workflow (step-by-step project procedure, e.g. 'how to deploy', 'release checklist'). \
+                      'daily' requires links[]. After saving, call knowledge_link. \
+                      Set created_by_name (your model) and agent_context (why). \
+                      For agent-specific session learnings (conventions, errors, decisions), use learning_save instead.",
         schema_fn: || schema::<SaveArgs>(),
     },
     ToolDef {
         name: "knowledge_update",
         description: "Update title, content, tags, status, or type of an existing node. \
-                      Workflow: (1) call knowledge_search to get the node id, \
-                      (2) call knowledge_read to fetch current content so you can merge rather than \
-                      overwrite, (3) call this with only the fields that need to change. \
-                      Status values: 'active' (default), 'archived', 'draft'.",
+                      search → read → update only changed fields. status: active|archived|draft.",
         schema_fn: || schema::<UpdateArgs>(),
     },
     ToolDef {
         name: "knowledge_link",
-        description: "Create a directed typed link between two nodes (from_id → to_id). \
-                      Relation types: 'related' (default), 'supports', 'contradicts', \
-                      'part_of', 'references', 'created_by'. \
-                      Call this after knowledge_save to integrate the new node into the graph. \
-                      Use knowledge_edges first if you are unsure whether a link already exists.",
+        description: "Create a directed link (from_id → to_id). \
+                      relation_type: related (default)|supports|contradicts|parent|child|cites|tagged_with. \
+                      Check knowledge_edges first to avoid duplicates.",
         schema_fn: || schema::<LinkArgs>(),
     },
     ToolDef {
         name: "knowledge_delete",
-        description: "Soft-archive a node — it is hidden from search but not permanently deleted. \
-                      Use only when the user explicitly asks to forget, remove, or delete something \
-                      from their memory. If the user just wants to update content, use knowledge_update.",
+        description: "Soft-archive a node (hidden from search, not deleted). \
+                      Use only when user explicitly asks to forget/remove. Use knowledge_update otherwise.",
         schema_fn: || schema::<DeleteArgs>(),
     },
     ToolDef {
         name: "knowledge_list",
         description: "List nodes with optional filters: node_type, tag, status, title_contains. \
-                      Use to browse, discover, or audit the graph when you do not have a specific \
-                      search query. Defaults to status='active', limit=20.",
+                      node_type='workflow' lists all project procedures. Default status=active, limit=20.",
         schema_fn: || schema::<ListArgs>(),
     },
     ToolDef {
         name: "knowledge_edges",
-        description: "Get all outgoing (→) and incoming (←) links of a node, including link ids. \
-                      Use this before knowledge_link (to avoid duplicate links) and before \
-                      knowledge_unlink (to find the link id to delete).",
+        description: "Get outgoing (→) and incoming (←) links of a node with their ids. \
+                      Call before knowledge_link (dedup) and before knowledge_unlink (find link id).",
         schema_fn: || schema::<EdgesArgs>(),
     },
     ToolDef {
         name: "knowledge_unlink",
-        description: "Permanently delete a specific link by its link id. \
-                      Call knowledge_edges first to list links and find the correct id. \
-                      This cannot be undone — prefer knowledge_delete on a node only when \
-                      the user explicitly asks to sever a connection.",
+        description: "Permanently delete a link by link id. Call knowledge_edges first to find the id.",
         schema_fn: || schema::<UnlinkArgs>(),
     },
-    // ── Projects (master) ─────────────────────────────────────────────────────
+    // ── Projects ──────────────────────────────────────────────────────────────
     ToolDef {
         name: "project_list",
-        description: "List all projects (kanban tasks, learnings, and notes are organized by project). \
-                      Each project has: id, name, kind ('code'|'personal'|'other'), color, optional \
-                      description and path, and status ('active'|'archived'). Filter by kind or status. \
-                      Call this when discovering what projects exist before referencing one.",
+        description: "List projects (id, name, kind, color, description, path, status, stack). \
+                      Filter by kind (code|personal|other) or status (active|archived).",
         schema_fn: || schema::<ProjectListArgs>(),
     },
     ToolDef {
         name: "project_create",
-        description: "Create a new project. \
-                      kind: 'code' (filesystem-backed, requires `path` for path-based resolution), \
-                      'personal' (life/study/work projects without a filesystem path), \
-                      'other'. Defaults to 'code'. \
-                      Color is hex (e.g. '#6366f1') and defaults to indigo.",
+        description: "Create a project. kind: code (default, filesystem-backed)|personal|other. \
+                      Set stack (tech summary) and conventions (rules) for session-start context injection.",
         schema_fn: || schema::<ProjectCreateArgs>(),
     },
     ToolDef {
         name: "project_update",
-        description: "Update an existing project's name, color, description, path, kind, or status. \
-                      Set status='archived' to hide it from default listings. \
-                      Pass path=null to clear the filesystem binding (e.g. moving to kind='personal').",
+        description: "Update project fields: name, color, description, path, kind, status, stack, conventions. \
+                      Pass null to clear optional fields. status=archived hides from listings.",
         schema_fn: || schema::<ProjectUpdateArgs>(),
     },
     ToolDef {
         name: "project_delete",
-        description: "Permanently delete a project. Tasks/learnings/notes belonging to it become \
-                      orphaned (their project_id remains but no longer resolves). \
-                      Prefer project_update with status='archived' when you only want to hide it.",
+        description: "Permanently delete a project. Orphans its tasks/learnings. \
+                      Prefer status=archived to hide without deleting.",
         schema_fn: || schema::<ProjectDeleteArgs>(),
     },
     ToolDef {
         name: "project_resolve",
-        description: "Resolve a project reference (id, path, or name) to its canonical project_id. \
-                      Useful when you know the filesystem path or name but need the UUID to pass \
-                      to other tools. Returns the project_id and full project details. \
-                      Provide exactly one of: project_id, project_path, or project_name.",
+        description: "Resolve project_id|project_path|project_name → canonical project_id + details. \
+                      Provide exactly one of the three.",
         schema_fn: || schema::<ProjectResolveArgs>(),
     },
     ToolDef {
         name: "project_get_claude_md",
-        description: "Generate a ready-to-use CLAUDE.md for a project. \
-                      The file instructs Claude Code on how to integrate with Elodyne: \
-                      session startup, task management, and visual feedback via Mission Control. \
-                      The project_id is pre-filled so no manual editing is needed. \
-                      Call this once per project and save the output as CLAUDE.md in the project root. \
-                      Provide exactly one of: project_id, project_path, or project_name.",
-        schema_fn: || schema::<ProjectResolveArgs>(),
+        description: "Generate a context file for a project. \
+                      format: claude (default)→CLAUDE.md | gemini→GEMINI.md | codex→codex.md | agents→AGENTS.md. \
+                      Returns file content as string — save to project root.",
+        schema_fn: || schema::<ProjectGetContextArgs>(),
     },
-    // ── Kanban tasks ──────────────────────────────────────────────────────────
+    ToolDef {
+        name: "project_setup_agents",
+        description: "Generate AND write agent config files to project.path in one call. \
+                      Writes: .claude/settings.json, .gemini/settings.json, .codex/hooks.json, \
+                      CLAUDE.md, GEMINI.md, codex.md, AGENTS.md. \
+                      agents: [claude|gemini|codex] or omit for all. Requires project.path set.",
+        schema_fn: || schema::<ProjectSetupAgentsArgs>(),
+    },
+    // ── Kanban ────────────────────────────────────────────────────────────────
     ToolDef {
         name: "kanban_list_tasks",
-        description: "List Kanban tasks with optional filters: project_id, status (todo/doing/done), \
-                      priority (low/medium/high). Returns id, title, status, priority, due_date, \
-                      and project_id for each task. Defaults to limit 50. \
-                      Use kanban_get_task to read the full description of a specific task.",
+        description: "List tasks. Filters: project_id, status (todo|doing|done), priority (low|medium|high). \
+                      Default limit 50. Use kanban_get_task for full description.",
         schema_fn: || schema::<KanbanListTasksArgs>(),
     },
     ToolDef {
         name: "kanban_get_task",
-        description: "Get the full details of a single Kanban task by id: title, description, \
-                      status, priority, due_date, project_id, and timestamps. \
-                      Use this after kanban_next_task or kanban_list_tasks when you need the \
-                      complete task content (especially the description, which list views may truncate). \
-                      Prefer kanban_list_tasks when you need multiple tasks at once.",
+        description: "Get full task details by id: title, description, status, priority, due_date, project_id.",
         schema_fn: || schema::<KanbanGetTaskArgs>(),
     },
     ToolDef {
         name: "kanban_create_task",
-        description: "Create a new task in the Kanban board. Status defaults to 'todo'. \
-                      Provide project_id to assign it to a project. \
-                      Always set created_by_name to your model name (e.g. 'Claude', 'GPT-4o', \
-                      'Gemini') and agent_context to a brief sentence explaining why you created \
-                      this task. Both are shown to the user as agent attribution.",
+        description: "Create a task (status defaults to todo). Set created_by_name (model name) \
+                      and agent_context (why you created it).",
         schema_fn: || schema::<KanbanCreateTaskArgs>(),
     },
     ToolDef {
         name: "kanban_update_task",
-        description: "Update any field of an existing task: title, description, status, priority, \
-                      due_date, or project assignment. Pass null to clear optional fields.",
+        description: "Update task fields: title, description, status, priority, due_date, project_id. \
+                      Pass null to clear optional fields.",
         schema_fn: || schema::<KanbanUpdateTaskArgs>(),
     },
     ToolDef {
         name: "kanban_move_task",
-        description: "Move a task to a different status column: 'todo', 'doing', or 'done'. \
-                      The task is appended at the bottom of the target column.",
+        description: "Move a task to todo|doing|done. Appended at bottom of target column.",
         schema_fn: || schema::<KanbanMoveTaskArgs>(),
     },
     ToolDef {
         name: "kanban_delete_task",
-        description: "Permanently delete a task from the Kanban board.",
+        description: "Permanently delete a task.",
         schema_fn: || schema::<KanbanDeleteTaskArgs>(),
     },
     ToolDef {
         name: "kanban_next_task",
-        description: "Find the next pending task to work on (status='todo', lowest position). \
-                      Three modes: \
-                      (1) pass project_id to target a specific project; \
-                      (2) pass path (absolute working directory) to auto-resolve the project \
-                      via longest-prefix match — ideal when the agent is working in a local repo; \
-                      (3) omit both to get the first todo task across all projects. \
-                      Returns id, title, priority, due date, and a short description excerpt. \
-                      Call kanban_get_task with the returned id to read the full description. \
-                      Returns a plain message if no pending tasks exist.",
+        description: "Get the next todo task (lowest position). Scope with project_id or path; \
+                      omit for all projects. Returns id/title/priority/due/excerpt. \
+                      Then call kanban_move_task(id, 'doing') to claim it before starting work.",
         schema_fn: || schema::<KanbanNextTaskArgs>(),
     },
     // ── Agent learnings ───────────────────────────────────────────────────────
     ToolDef {
         name: "learning_save",
-        description: "Save a technical learning about a project or globally. \
-                      Use this to preserve important discoveries so they survive across sessions: \
-                      conventions ('use real DB in tests, never mocks'), \
-                      errors ('rusqlite panics when the DB file path has spaces'), \
-                      decisions ('chose axum over actix for simpler state sharing'), \
-                      patterns ('all route handlers return impl IntoResponse'), \
-                      gotchas ('SurrealDB {id} syntax, not :id like Axum 0.7'). \
-                      scope defaults to 'global'; set scope='project' and provide project_path \
-                      for project-specific learnings. \
-                      Always set agent_name to your model name (e.g. 'Claude', 'Gemini', 'Codex').",
+        description: "Persist an agent-session learning (convention, error, decision, pattern, gotcha) across sessions. \
+                      For user-visible semantic knowledge, use knowledge_save instead. \
+                      category: convention|error|decision|pattern|gotcha. \
+                      scope: global (default) or project (+ project_path). \
+                      Set agent_name to your model name.",
         schema_fn: || schema::<LearningSaveArgs>(),
     },
     ToolDef {
         name: "learning_list",
-        description: "List active learnings for a project or globally. \
-                      When working in a project directory, pass scope='project' and project_path \
-                      to get both project-specific learnings and global ones in a single call. \
-                      Filter by category ('convention', 'error', 'decision', 'pattern', 'gotcha') \
-                      to focus on what's relevant. \
-                      Call this at the start of a session to load relevant context.",
+        description: "List learnings. scope=project + project_path returns project + global combined. \
+                      Filter by category. Call at session start to load context.",
         schema_fn: || schema::<LearningListArgs>(),
     },
     ToolDef {
         name: "learning_search",
-        description: "Full-text search over learning content. \
-                      Use this when you encounter an error or situation and want to know if \
-                      a similar one was seen before. \
-                      Example: query='rusqlite migration' when debugging a DB migration issue. \
-                      When project_path is provided, searches within that project's learnings \
-                      and global ones; otherwise searches all learnings.",
+        description: "BM25 search over learnings. Use when encountering an error to find prior solutions. \
+                      project_path scopes to that project + globals.",
         schema_fn: || schema::<LearningSearchArgs>(),
     },
     ToolDef {
         name: "learning_update",
-        description: "Update an existing learning's content, category, scope, or project_path. \
-                      Use to fix mistakes (wrong category, outdated content) without losing the id. \
-                      Pass project_path: null to clear the path when moving to scope='global'. \
+        description: "Update a learning's content, category, scope, or project_id \
+                      (tri-state: omit=keep, null=clear, string=set). \
                       Call learning_list first to find the id.",
         schema_fn: || schema::<LearningUpdateArgs>(),
     },
     ToolDef {
         name: "learning_delete",
-        description: "Delete a learning by id. \
-                      Use when a learning is outdated, wrong, or no longer applies. \
-                      Call learning_list first to find the correct id.",
+        description: "Delete a learning by id. Use when outdated or wrong.",
         schema_fn: || schema::<LearningDeleteArgs>(),
     },
     // ── Canvas ────────────────────────────────────────────────────────────────
     ToolDef {
         name: "canvas_get_state",
-        description: "Read the current state of the user's desktop canvas: open widgets with \
-                      their ids, types, positions (x, y), sizes (w, h), and window states, \
-                      plus the active theme and background. \
-                      Call this before canvas_set_layout to understand what is already open \
-                      and avoid closing widgets the user is working with. \
-                      Returns 'no_client_connected' if the desktop app is not running.",
+        description: "Read canvas state: widgets (id, type, x, y, w, h, window_state), theme, background. \
+                      Call before canvas_set_layout to avoid closing user's open widgets.",
         schema_fn: || schema::<CanvasGetStateArgs>(),
     },
     ToolDef {
         name: "canvas_set_layout",
-        description: "Declaratively set the canvas layout. The desktop applies only the diff. \
-                      Fields: 'theme' ('dark'|'light'|'jarvis'), \
-                      'background' ('none'|'aurora'|'jarvis'|'nebula'|'orb'|'fire-orb'), \
-                      'widgets' (complete desired widget list — widgets absent from the list are closed). \
-                      Widget types: chat, knowledge, kanban, learnings, projects, sessions, settings, terminal, note. \
-                      Each widget needs: type, x, y, w, h, window_state ('normal'|'minimized'|'maximized'). \
-                      Omit 'widgets' to change only theme or background without touching open windows. \
-                      Call canvas_get_state first to preserve widgets the user already has open.",
+        description: "Declaratively set canvas layout — desktop applies only the diff. \
+                      theme: dark|light|jarvis. background: none|aurora|jarvis|nebula|orb|fire-orb. \
+                      widgets: complete desired list (absent = closed). \
+                      Each widget: type (chat|knowledge|kanban|learnings|projects|sessions|settings|terminal|note), \
+                      x, y, w, h, window_state (normal|minimized|maximized). \
+                      Omit widgets to change only theme/background.",
         schema_fn: || schema::<CanvasSetLayoutArgs>(),
     },
     ToolDef {
         name: "canvas_send_event",
-        description: "Push a real-time event to the canvas without changing layout. \
-                      Supported event_type values: \
-                      (1) 'chat.inject' + payload { message, session_id? } — injects a message \
-                      into the chat widget to proactively surface information to the user. \
-                      (2) 'data.changed' + payload { resource } — tells widgets to refresh \
-                      (resource = 'knowledge' | 'kanban' | 'learnings' | 'projects' | '*'). \
-                      (3) 'agent.thinking' + payload { agent_name, agent_id?, thinking: true|false, \
-                      task?, project_id?, task_id? } — \
-                      signals the UI that you are processing a long operation. Send thinking=true \
-                      at the start and thinking=false when done. The UI auto-clears after 30 s \
-                      if no thinking=false is received. Use for operations taking more than ~2 s. \
-                      Always set agent_name to your model name (e.g. 'Claude', 'Gemini'). \
-                      (4) 'agent.progress' + payload { agent_name, agent_id?, operation_id?, \
-                      label: string, current: integer, total: integer, project_id?, task_id? } — \
-                      shows an animated progress bar in the activity feed. Send updates as the \
-                      operation advances. Send current==total to mark completion (bar disappears \
-                      and a completion entry is added to the feed). Use agent_id consistently \
-                      across thinking and progress events for the same agent session. \
-                      IMPORTANT: always include project_id (from project_resolve) and task_id when \
-                      working on a specific task — this powers the Mission Control widget.",
+        description: "Push a real-time event to the canvas (no layout change). event_type options: \
+                      'chat.inject'    → { message, session_id? } \
+                      'data.changed'   → { resource: knowledge|kanban|learnings|projects|* } \
+                      'agent.thinking' → { agent_name, thinking: true|false, task?, project_id?, task_id? } \
+                      'agent.progress' → { agent_name, operation_id?, label, current, total, project_id?, task_id? } \
+                      (current==total = done) \
+                      'agent.activity' → { agent_name, action, detail?, project_id?, task_id? } \
+                      Always include project_id (from project_resolve) and task_id when applicable.",
         schema_fn: || schema::<CanvasSendEventArgs>(),
     },
 ];
@@ -1317,6 +1287,8 @@ async fn dispatch(
                 color:       get(&args, "color"),
                 description: get(&args, "description"),
                 path:        get(&args, "path"),
+                stack:       get(&args, "stack"),
+                conventions: get(&args, "conventions"),
             };
             let project = state.projects.create(input).await.map_err(|e| e.to_string())?;
             Ok(format!(
@@ -1328,19 +1300,19 @@ async fn dispatch(
         "project_update" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
 
-            let path_val: Option<Option<String>> = match args.get("path") {
-                None              => None,
-                Some(Value::Null) => Some(None),
-                Some(Value::String(s)) => Some(Some(s.clone())),
-                _ => return Err("'path' must be a string or null".into()),
+            let nullable_string = |key: &str| -> Result<Option<Option<String>>, String> {
+                match args.get(key) {
+                    None                   => Ok(None),
+                    Some(Value::Null)      => Ok(Some(None)),
+                    Some(Value::String(s)) => Ok(Some(Some(s.clone()))),
+                    _ => Err(format!("'{key}' must be a string or null")),
+                }
             };
 
-            let desc_val: Option<Option<String>> = match args.get("description") {
-                None              => None,
-                Some(Value::Null) => Some(None),
-                Some(Value::String(s)) => Some(Some(s.clone())),
-                _ => return Err("'description' must be a string or null".into()),
-            };
+            let path_val  = nullable_string("path")?;
+            let desc_val  = nullable_string("description")?;
+            let stack_val = nullable_string("stack")?;
+            let conv_val  = nullable_string("conventions")?;
 
             let kind = match get::<String>(&args, "kind") {
                 None    => None,
@@ -1360,6 +1332,8 @@ async fn dispatch(
                 path:        path_val,
                 kind,
                 status,
+                stack:       stack_val,
+                conventions: conv_val,
             };
 
             match state.projects.update(&id, patch).await.map_err(|e| e.to_string())? {
@@ -1404,79 +1378,117 @@ async fn dispatch(
                     let proj = state.projects.get(&id).await
                         .map_err(|e| e.to_string())?
                         .ok_or_else(|| format!("project '{id}' not found"))?;
-                    let name = &proj.name;
-                    let slug = name.to_lowercase()
-                        .chars()
-                        .map(|c| if c.is_alphanumeric() { c } else { '-' })
-                        .collect::<String>();
-                    Ok(format!(
-r#"# Elodyne Integration
 
-This project is connected to **Elodyne** — an AI workspace running at `localhost:3335`.
-You have access to Elodyne tools via MCP for task management and visual feedback.
+                    let fmt: String = get(&args, "format").unwrap_or_else(|| "claude".to_string());
+                    let agent = match fmt.as_str() {
+                        "gemini" => crate::agent_config::Agent::Gemini,
+                        "codex"  => crate::agent_config::Agent::Codex,
+                        "agents" => {
+                            let learnings = state.learnings.list(elodyne_memory::LearningFilter {
+                                user_id:    user_id.to_string(),
+                                scope:      Some("project".to_string()),
+                                project_id: Some(id.clone()),
+                                category:   None,
+                                limit:      Some(50),
+                            }).await.map_err(|e| e.to_string())?;
+                            let server_url = std::env::var("ELODYNE_SERVER_URL")
+                                .unwrap_or_else(|_| "http://localhost:3335".to_string());
+                            return Ok(crate::agent_config::build_agents_md_pub(&proj, &learnings, &server_url));
+                        }
+                        _ => crate::agent_config::Agent::Claude,
+                    };
 
-## Project
-- **Name**: {name}
-- **project_id**: `{id}`
+                    let learnings = state.learnings.list(elodyne_memory::LearningFilter {
+                        user_id:    user_id.to_string(),
+                        scope:      Some("project".to_string()),
+                        project_id: Some(id.clone()),
+                        category:   None,
+                        limit:      Some(50),
+                    }).await.map_err(|e| e.to_string())?;
 
----
+                    let server_url = std::env::var("ELODYNE_SERVER_URL")
+                        .unwrap_or_else(|_| "http://localhost:3335".to_string());
 
-## Session startup — do this first, every session
+                    Ok(crate::agent_config::build_context_file(agent, &proj, &learnings, &server_url))
+                }
+            }
+        }
 
-1. Your `project_id` is `{id}` — use it in every canvas_send_event.
-2. Pick a unique `agent_id` for this session (e.g. `cc-{slug}-XXXX` with 4 random chars).
-3. Call `kanban_list_tasks` with `project_id: "{id}"` and `status: "todo"` to see pending tasks.
+        "project_setup_agents" => {
+            let project_id = resolve_project_arg(&args, state).await?;
+            match project_id {
+                None => Err("provide project_id, project_path, or project_name".to_string()),
+                Some(id) => {
+                    let proj = state.projects.get(&id).await
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| format!("project '{id}' not found"))?;
 
----
+                    if proj.path.is_none() {
+                        return Err(format!(
+                            "project '{}' has no registered path — set path via project_update first",
+                            proj.name
+                        ));
+                    }
+                    let path_str = proj.path.as_deref().unwrap(); // safe: just checked is_none()
+                    if !std::path::Path::new(path_str).is_absolute() {
+                        return Err(format!(
+                            "project path '{}' is not absolute — update project with an absolute filesystem path",
+                            path_str
+                        ));
+                    }
 
-## Task workflow
+                    let agents: Vec<crate::agent_config::Agent> = match get::<Vec<String>>(&args, "agents") {
+                        None => crate::agent_config::Agent::all().to_vec(),
+                        Some(names) => {
+                            let mut out = Vec::new();
+                            for n in &names {
+                                match crate::agent_config::Agent::from_str(n) {
+                                    Some(a) => out.push(a),
+                                    None    => return Err(format!("unknown agent '{n}'; valid: claude, gemini, codex")),
+                                }
+                            }
+                            out
+                        }
+                    };
 
-| Step | Action |
-|------|--------|
-| Pick up a task | `kanban_move_task(task_id, "doing")` |
-| Finish a task  | `kanban_update_task(task_id, {{ status: "done" }})` |
-| Create a task  | `kanban_create_task(title, project_id: "{id}")` |
+                    let learnings = state.learnings.list(elodyne_memory::LearningFilter {
+                        user_id:    user_id.to_string(),
+                        scope:      Some("project".to_string()),
+                        project_id: Some(id.clone()),
+                        category:   None,
+                        limit:      Some(50),
+                    }).await.map_err(|e| e.to_string())?;
 
----
+                    let server_url = std::env::var("ELODYNE_SERVER_URL")
+                        .unwrap_or_else(|_| "http://localhost:3335".to_string());
 
-## Visual feedback — required for every operation > 2 seconds
+                    let result = crate::agent_config::setup_agents(
+                        &proj, &learnings, &agents, &server_url
+                    ).await;
 
-### Starting a long operation
-```
-canvas_send_event
-  event_type: "agent.thinking"
-  payload: {{ agent_name: "Claude", agent_id: "<your agent_id>", thinking: true,
-             task: "<what you are doing>", project_id: "{id}", task_id: "<task id if applicable>" }}
-```
-
-### Reporting progress
-```
-canvas_send_event
-  event_type: "agent.progress"
-  payload: {{ agent_name: "Claude", agent_id: "<your agent_id>", operation_id: "<unique op id>",
-             label: "<description>", current: <n>, total: <total>,
-             project_id: "{id}", task_id: "<task id if applicable>" }}
-```
-Send `current == total` to mark the operation complete.
-
-### Finishing
-```
-canvas_send_event
-  event_type: "agent.thinking"
-  payload: {{ agent_name: "Claude", agent_id: "<your agent_id>", thinking: false, project_id: "{id}" }}
-```
-
----
-
-## Rules
-
-- Always include `project_id: "{id}"` in every `canvas_send_event`
-- Always include `agent_id` — use the same one throughout the session
-- Always send `thinking: false` when you finish a long operation
-- Move tasks to `doing` when you start them, `done` when you finish
-- If the user says "haz las tareas pendientes" — call `kanban_list_tasks` first
-"#
-                    ))
+                    let mut lines: Vec<String> = Vec::new();
+                    if !result.written.is_empty() {
+                        lines.push(format!("✓ Written {} file(s):", result.written.len()));
+                        for path in &result.written {
+                            lines.push(format!("  {path}"));
+                        }
+                    }
+                    // Partial or total write failures → propagate as Err so the agent retries.
+                    if !result.write_errors.is_empty() {
+                        let ok_count = result.written.len();
+                        let errors   = result.write_errors.join("\n  ");
+                        return Err(format!(
+                            "{ok_count} file(s) written, {} error(s):\n  {errors}",
+                            result.write_errors.len()
+                        ));
+                    }
+                    if result.written.is_empty() {
+                        lines.push("Generated (no path to write — set project path first)".to_string());
+                        for f in &result.generated {
+                            lines.push(format!("  {}", f.relative_path));
+                        }
+                    }
+                    Ok(lines.join("\n"))
                 }
             }
         }

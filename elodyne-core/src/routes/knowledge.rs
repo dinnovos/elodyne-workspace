@@ -68,6 +68,7 @@ pub struct ListNodesQuery {
     pub tag: Option<String>,
     pub status: Option<String>,
     pub title_contains: Option<String>,
+    pub project_id: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
 }
@@ -82,6 +83,7 @@ pub struct SearchQuery {
 #[derive(Debug, Deserialize)]
 pub struct GraphQuery {
     pub user_id: Option<String>,
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -97,6 +99,7 @@ pub struct CreateNodeRequest {
     pub tags: Option<Vec<String>>,
     pub aliases: Option<Vec<String>>,
     pub user_id: Option<String>,
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,6 +110,7 @@ pub struct UpdateNodeRequest {
     pub status: Option<String>,
     pub tags: Option<Vec<String>>,
     pub aliases: Option<Vec<String>>,
+    pub project_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,6 +143,7 @@ pub async fn list_nodes(
         tag: q.tag,
         status: q.status,
         title_contains: q.title_contains,
+        project_id: q.project_id,
         limit: q.limit,
         offset: q.offset,
     };
@@ -170,6 +175,7 @@ pub async fn create_node(
         properties: serde_json::Value::Object(Default::default()),
         embedding: None,
         user_id,
+        project_id: body.project_id,
         created_by: None,
         created_by_name: None,
         agent_context: None,
@@ -198,6 +204,14 @@ pub async fn update_node(
     Path(id): Path<String>,
     Json(body): Json<UpdateNodeRequest>,
 ) -> impl IntoResponse {
+    if let Some(nt) = &body.node_type {
+        if let Err(e) = NodeType::try_from(nt.as_str()) {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({ "error": e })),
+            ).into_response();
+        }
+    }
     let patch = NodePatch {
         title: body.title,
         content: body.content,
@@ -207,6 +221,7 @@ pub async fn update_node(
         aliases: body.aliases,
         properties: None,
         embedding: None,
+        project_id: body.project_id,
     };
     match state.store.update_node(&id, patch).await {
         Ok(node) => {
@@ -306,12 +321,18 @@ pub async fn search_nodes(
 }
 
 /// GET /api/v1/knowledge/graph
+/// Accepts optional `?project_id=<uuid>` to scope the graph to a single project.
 pub async fn get_full_graph(
     State(state): State<AppState>,
     Query(q): Query<GraphQuery>,
 ) -> impl IntoResponse {
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
-    match state.store.get_full_graph(&uid).await {
+    let result = if let Some(pid) = q.project_id {
+        state.store.get_project_graph(&uid, &pid).await
+    } else {
+        state.store.get_full_graph(&uid).await
+    };
+    match result {
         Ok(graph) => (StatusCode::OK, Json(serde_json::to_value(graph).unwrap())).into_response(),
         Err(e) => internal_error(e).into_response(),
     }

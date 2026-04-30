@@ -36,6 +36,8 @@ pub struct CreateBody {
     pub color:       Option<String>,
     pub description: Option<String>,
     pub path:        Option<String>,
+    pub stack:       Option<String>,
+    pub conventions: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,6 +50,10 @@ pub struct UpdateBody {
     pub path:        Option<Option<String>>,
     pub kind:        Option<String>,
     pub status:      Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_optional_string")]
+    pub stack:       Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_optional_optional_string")]
+    pub conventions: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -211,6 +217,8 @@ pub async fn create(
         color:       body.color,
         description: body.description,
         path:        body.path,
+        stack:       body.stack,
+        conventions: body.conventions,
     };
 
     match state.projects.create(input).await {
@@ -250,6 +258,8 @@ pub async fn update(
         path:        body.path,
         kind,
         status,
+        stack:       body.stack,
+        conventions: body.conventions,
     };
 
     match state.projects.update(&id, patch).await {
