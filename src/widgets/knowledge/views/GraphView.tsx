@@ -106,6 +106,77 @@ function stripMarkdown(md: string): string {
     .trim();
 }
 
+// Draws the shape path for a node — call ctx.fill()/stroke() after.
+function pathNodeShape(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, r: number,
+  nodeType: NodeType,
+) {
+  ctx.beginPath();
+  switch (nodeType) {
+    case "atomic": {
+      // Diamond (square rotated 45°)
+      const d = r * 1.1;
+      ctx.moveTo(x,     y - d);
+      ctx.lineTo(x + d, y    );
+      ctx.lineTo(x,     y + d);
+      ctx.lineTo(x - d, y    );
+      ctx.closePath();
+      break;
+    }
+    case "research": {
+      // Equilateral triangle, point up
+      ctx.moveTo(x,            y - r);
+      ctx.lineTo(x + r * 0.866, y + r * 0.5);
+      ctx.lineTo(x - r * 0.866, y + r * 0.5);
+      ctx.closePath();
+      break;
+    }
+    case "project": {
+      // Rounded square
+      const s  = r * 0.82;
+      const cr = r * 0.22;
+      ctx.moveTo(x - s + cr, y - s);
+      ctx.lineTo(x + s - cr, y - s);
+      ctx.arcTo(x + s, y - s, x + s, y - s + cr, cr);
+      ctx.lineTo(x + s, y + s - cr);
+      ctx.arcTo(x + s, y + s, x + s - cr, y + s, cr);
+      ctx.lineTo(x - s + cr, y + s);
+      ctx.arcTo(x - s, y + s, x - s, y + s - cr, cr);
+      ctx.lineTo(x - s, y - s + cr);
+      ctx.arcTo(x - s, y - s, x - s + cr, y - s, cr);
+      ctx.closePath();
+      break;
+    }
+    case "moc": {
+      // Hexagon (flat-top)
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        const px = x + r * Math.cos(a);
+        const py = y + r * Math.sin(a);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      break;
+    }
+    case "person": {
+      // Pentagon, point up
+      for (let i = 0; i < 5; i++) {
+        const a  = (2 * Math.PI / 5) * i - Math.PI / 2;
+        const px = x + r * Math.cos(a);
+        const py = y + r * Math.sin(a);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      break;
+    }
+    case "daily":
+    case "concept":
+    default:
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+  }
+}
+
 export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }: Props) {
   const containerRef  = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -133,7 +204,9 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
   const [quickCreate, setQuickCreate]   = useState<QuickCreate | null>(null);
   const [quickTitle, setQuickTitle]     = useState("");
   const [isCreating, setIsCreating]     = useState(false);
-  const quickInputRef = useRef<HTMLInputElement>(null);
+  const quickInputRef  = useRef<HTMLInputElement>(null);
+  const colorInputRef  = useRef<HTMLInputElement>(null);
+  const [localColor, setLocalColor] = useState<string | null>(null);
 
   const neighborSet    = useRef<Set<string>>(new Set());
   const connectedLinks = useRef<Set<string>>(new Set());
@@ -170,7 +243,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
           id:             n.id,
           label:          n.title,
           nodeType:       n.node_type as NodeType,
-          color:          NODE_TYPE_COLORS[n.node_type as NodeType] ?? "#888888",
+          color:          n.properties?.custom_color ?? NODE_TYPE_COLORS[n.node_type as NodeType] ?? "#888888",
           connectionCount: count,
           radius:         count > 5 ? NODE_RADIUS * 1.25 : NODE_RADIUS,
           createdAt:      n.created_at,
@@ -322,6 +395,36 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
     if (hideTimer.current) clearTimeout(hideTimer.current);
   }, []);
 
+  // ── Color change handlers ────────────────────────────────────────────────────
+
+  const handleColorSave = useCallback(async (hex: string) => {
+    if (!popup?.node) return;
+    try {
+      const updated = await api.updateNode(popup.nodeId, {
+        properties: { ...popup.node.properties, custom_color: hex },
+      });
+      setPopup(prev => prev ? { ...prev, color: hex, node: updated } : null);
+      setLocalColor(null);
+      onGraphChanged?.();
+    } catch (err) {
+      console.error("color update failed:", err);
+    }
+  }, [popup, onGraphChanged]);
+
+  const handleColorReset = useCallback(async () => {
+    if (!popup?.node) return;
+    const { custom_color: _, ...rest } = popup.node.properties ?? {};
+    try {
+      const updated = await api.updateNode(popup.nodeId, { properties: rest });
+      const defaultColor = NODE_TYPE_COLORS[popup.node.node_type as NodeType] ?? "#888888";
+      setPopup(prev => prev ? { ...prev, color: defaultColor, node: updated } : null);
+      setLocalColor(null);
+      onGraphChanged?.();
+    } catch (err) {
+      console.error("color reset failed:", err);
+    }
+  }, [popup, onGraphChanged]);
+
   // ── Canvas event handlers ────────────────────────────────────────────────────
 
   const handleNodeHover = useCallback((node: NodeObject | null) => {
@@ -467,22 +570,28 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
         ctx.fill();
       }
 
-      // === Main circle ===
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      // === Main shape ===
+      pathNodeShape(ctx, x, y, radius, n.nodeType);
       ctx.fillStyle = color;
       ctx.fill();
 
+      // Inner ring for "concept" nodes (double-circle effect)
+      if (n.nodeType === "concept" && !isDimmed) {
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 0.48, 0, Math.PI * 2);
+        ctx.strokeStyle = isLightThemeRef.current ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.30)";
+        ctx.lineWidth   = 1.2;
+        ctx.stroke();
+      }
+
       // === Ring for popup/hover node ===
       if (isPopupNode) {
-        ctx.beginPath();
-        ctx.arc(x, y, radius + 3, 0, Math.PI * 2);
+        pathNodeShape(ctx, x, y, radius + 3, n.nodeType);
         ctx.strokeStyle = color + "dd";
         ctx.lineWidth   = 2;
         ctx.stroke();
       } else if (isHovered) {
-        ctx.beginPath();
-        ctx.arc(x, y, radius + 2.5, 0, Math.PI * 2);
+        pathNodeShape(ctx, x, y, radius + 2.5, n.nodeType);
         ctx.strokeStyle = isLightThemeRef.current ? "rgba(0,0,0,0.70)" : "rgba(255,255,255,0.85)";
         ctx.lineWidth   = 1.5;
         ctx.stroke();
@@ -822,6 +931,37 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
               {popup.node.tags.length > 3 && (
                 <span className="gv-popup-tag gv-popup-tag--more">+{popup.node.tags.length - 3}</span>
               )}
+              {/* Color picker — visible in meta row */}
+              <div className="gv-popup-color">
+                <button
+                  className="gv-popup-color-btn"
+                  style={{ "--swatch": localColor ?? popup.color } as React.CSSProperties}
+                  title="Cambiar color del nodo"
+                  onClick={() => colorInputRef.current?.click()}
+                >
+                  <span className="gv-popup-color-dot" />
+                  <span>Color</span>
+                </button>
+                {popup.node.properties?.custom_color && (
+                  <button
+                    className="gv-popup-color-reset"
+                    title="Restaurar color del tipo"
+                    onClick={() => void handleColorReset()}
+                  >↺</button>
+                )}
+                <input
+                  ref={colorInputRef}
+                  type="color"
+                  className="gv-popup-color-input"
+                  value={localColor ?? (popup.node.properties?.custom_color ?? NODE_TYPE_COLORS[popup.node.node_type as NodeType] ?? "#888888")}
+                  onChange={e => setLocalColor(e.target.value)}
+                  onBlur={() => {
+                    if (localColor && localColor !== popup.color) {
+                      void handleColorSave(localColor);
+                    }
+                  }}
+                />
+              </div>
             </div>
           )}
 
