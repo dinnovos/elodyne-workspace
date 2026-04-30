@@ -37,7 +37,7 @@ pub mod test_utils;
 // ── Re-exports ──────────────────────────────────────────────────────────────
 pub use canvas_settings::{CanvasSettings, CanvasSettingsStore, NewCanvasSettings};
 pub use kanban_store::{
-    KanbanStore, KanbanTask, NewKanbanTask, PatchKanbanTask,
+    KanbanStore, KanbanTask, NewKanbanTask, PatchKanbanTask, TaskStatusCounts,
 };
 pub use project_store::{
     NewProject, PatchProject, Project, ProjectCandidate, ProjectKind, ProjectRef,

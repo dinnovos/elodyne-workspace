@@ -136,6 +136,8 @@ DEFINE FIELD kind        ON TABLE projects TYPE string DEFAULT 'code';
 DEFINE FIELD color       ON TABLE projects TYPE string DEFAULT '#6366f1';
 DEFINE FIELD description ON TABLE projects TYPE option<string>;
 DEFINE FIELD path        ON TABLE projects TYPE option<string>;
+DEFINE FIELD stack       ON TABLE projects TYPE option<string>;
+DEFINE FIELD conventions ON TABLE projects TYPE option<string>;
 DEFINE FIELD status      ON TABLE projects TYPE string DEFAULT 'active';
 DEFINE FIELD created_at  ON TABLE projects TYPE datetime;
 DEFINE FIELD updated_at  ON TABLE projects TYPE datetime;

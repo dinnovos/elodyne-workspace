@@ -25,9 +25,11 @@ use crate::traits::MemoryError;
 // Limits and validation
 // ---------------------------------------------------------------------------
 
-pub const MAX_NAME_LEN:        usize = 200;
-pub const MAX_DESCRIPTION_LEN: usize = 4096;
-pub const MAX_PATH_LEN:        usize = 4096;
+pub const MAX_NAME_LEN:          usize = 200;
+pub const MAX_DESCRIPTION_LEN:   usize = 4096;
+pub const MAX_PATH_LEN:          usize = 4096;
+pub const MAX_STACK_LEN:         usize = 500;
+pub const MAX_CONVENTIONS_LEN:   usize = 4096;
 pub const MAX_PROJECTS_PER_USER: usize = 1000;
 
 // ---------------------------------------------------------------------------
@@ -109,6 +111,8 @@ pub struct Project {
     pub description: Option<String>,
     pub path:        Option<String>,
     pub status:      String,    // ProjectStatus serialized
+    pub stack:       Option<String>,
+    pub conventions: Option<String>,
     pub created_at:  String,
     pub updated_at:  String,
 }
@@ -121,6 +125,8 @@ pub struct NewProject {
     pub color:       Option<String>,
     pub description: Option<String>,
     pub path:        Option<String>,
+    pub stack:       Option<String>,
+    pub conventions: Option<String>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -131,6 +137,8 @@ pub struct PatchProject {
     pub path:        Option<Option<String>>,
     pub kind:        Option<ProjectKind>,
     pub status:      Option<ProjectStatus>,
+    pub stack:       Option<Option<String>>,
+    pub conventions: Option<Option<String>>,
 }
 
 /// Reference used by every tool that operates on a project.
@@ -186,6 +194,10 @@ struct ProjectRow {
     description: Option<String>,
     path:        Option<String>,
     status:      String,
+    #[serde(default)]
+    stack:       Option<String>,
+    #[serde(default)]
+    conventions: Option<String>,
     created_at:  SurrealDatetime,
     updated_at:  SurrealDatetime,
 }
@@ -201,6 +213,8 @@ impl From<ProjectRow> for Project {
             description: r.description,
             path:        r.path,
             status:      r.status,
+            stack:       r.stack,
+            conventions: r.conventions,
             created_at:  r.created_at.0.to_rfc3339(),
             updated_at:  r.updated_at.0.to_rfc3339(),
         }
@@ -312,6 +326,20 @@ fn validate_description(desc: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_stack(stack: &str) -> Result<(), String> {
+    if stack.len() > MAX_STACK_LEN {
+        return Err(format!("stack exceeds {MAX_STACK_LEN} characters"));
+    }
+    Ok(())
+}
+
+fn validate_conventions(conventions: &str) -> Result<(), String> {
+    if conventions.len() > MAX_CONVENTIONS_LEN {
+        return Err(format!("conventions exceeds {MAX_CONVENTIONS_LEN} characters"));
+    }
+    Ok(())
+}
+
 fn map_validation(e: String) -> MemoryError {
     MemoryError::Storage(e)
 }
@@ -380,6 +408,8 @@ impl ProjectStore {
         validate_color(&color).map_err(map_validation)?;
 
         if let Some(d) = &input.description { validate_description(d).map_err(map_validation)?; }
+        if let Some(s) = &input.stack       { validate_stack(s).map_err(map_validation)?; }
+        if let Some(c) = &input.conventions { validate_conventions(c).map_err(map_validation)?; }
 
         let normalized_path = match input.path {
             Some(p) => Some(normalize_path(&p).map_err(map_validation)?),
@@ -406,6 +436,8 @@ impl ProjectStore {
                     color:       $color,
                     description: $description,
                     path:        $path,
+                    stack:       $stack,
+                    conventions: $conventions,
                     status:      'active',
                     created_at:  time::now(),
                     updated_at:  time::now()
@@ -418,6 +450,8 @@ impl ProjectStore {
             .bind(("color",       color))
             .bind(("description", input.description))
             .bind(("path",        normalized_path))
+            .bind(("stack",       input.stack))
+            .bind(("conventions", input.conventions))
             .await
             .map_err(|e| MemoryError::Storage(format!("projects create failed: {e}")))?;
 
@@ -446,6 +480,8 @@ impl ProjectStore {
         if let Some(n) = &patch.name        { validate_name(n).map_err(map_validation)?; }
         if let Some(c) = &patch.color       { validate_color(c).map_err(map_validation)?; }
         if let Some(Some(d)) = &patch.description { validate_description(d).map_err(map_validation)?; }
+        if let Some(Some(s)) = &patch.stack       { validate_stack(s).map_err(map_validation)?; }
+        if let Some(Some(c)) = &patch.conventions { validate_conventions(c).map_err(map_validation)?; }
 
         let normalized_path = match &patch.path {
             None             => None,             // leave unchanged
@@ -460,6 +496,8 @@ impl ProjectStore {
         if normalized_path.is_some()   { sets.push("path = $path"); }
         if patch.kind.is_some()        { sets.push("kind = $kind"); }
         if patch.status.is_some()      { sets.push("status = $status"); }
+        if patch.stack.is_some()       { sets.push("stack = $stack"); }
+        if patch.conventions.is_some() { sets.push("conventions = $conventions"); }
 
         if sets.is_empty() {
             return self.get(id).await;
@@ -479,6 +517,8 @@ impl ProjectStore {
         if let Some(v) = normalized_path   { q = q.bind(("path",        v)); }
         if let Some(v) = patch.kind        { q = q.bind(("kind",        v.as_str().to_string())); }
         if let Some(v) = patch.status      { q = q.bind(("status",      v.as_str().to_string())); }
+        if let Some(v) = patch.stack       { q = q.bind(("stack",       v)); }
+        if let Some(v) = patch.conventions { q = q.bind(("conventions", v)); }
 
         let mut res = q.await
             .map_err(|e| MemoryError::Storage(format!("projects update failed: {e}")))?;
@@ -637,10 +677,12 @@ impl ProjectStore {
                 let new = NewProject {
                     user_id: user_id.into(),
                     name,
-                    kind:    ProjectKind::Code,
-                    color:   None,
+                    kind:        ProjectKind::Code,
+                    color:       None,
                     description: Some("Auto-created from agent path".into()),
-                    path:    Some(path),
+                    path:        Some(path),
+                    stack:       None,
+                    conventions: None,
                 };
                 let project = self.create(new).await
                     .map_err(|e| ResolveError::Storage(e.to_string()))?;

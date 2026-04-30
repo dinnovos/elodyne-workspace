@@ -56,6 +56,14 @@ pub struct PatchKanbanTask {
     pub project_id:  Option<Option<String>>,
 }
 
+/// Task counts per status column, returned by `count_by_status`.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct TaskStatusCounts {
+    pub todo:  usize,
+    pub doing: usize,
+    pub done:  usize,
+}
+
 // ---------------------------------------------------------------------------
 // Internal row shape
 // ---------------------------------------------------------------------------
@@ -337,6 +345,10 @@ impl KanbanStore {
             }
         }
 
+        // String interpolation is intentional here: SurrealDB's driver does not support
+        // bind variables inside multi-statement TRANSACTION blocks. Safe because `id` and
+        // `status` are validated above against strict allowlists (UUID chars and a fixed
+        // enum) before reaching this point.
         let mut sql = String::from("BEGIN TRANSACTION;\n");
         for (id, position, status) in items {
             sql.push_str(&format!(
@@ -361,6 +373,49 @@ impl KanbanStore {
             .await
             .map_err(|e| MemoryError::Storage(format!("kanban_tasks delete failed: {e}")))?;
         Ok(())
+    }
+
+    /// Return task counts grouped by status for a user, optionally filtered by project.
+    /// Runs 3 count queries in parallel via tokio::join!.
+    pub async fn count_by_status(
+        &self,
+        user_id:    &str,
+        project_id: Option<&str>,
+    ) -> Result<TaskStatusCounts, MemoryError> {
+        #[derive(Deserialize)]
+        struct Cnt { cnt: i64 }
+
+        let base_sql = if project_id.is_some() {
+            "SELECT count() AS cnt FROM kanban_tasks WHERE user_id = $uid AND project_id = $pid AND status = $st GROUP ALL"
+        } else {
+            "SELECT count() AS cnt FROM kanban_tasks WHERE user_id = $uid AND status = $st GROUP ALL"
+        };
+
+        let count_for = |status: &'static str| {
+            let mut q = self.db.query(base_sql)
+                .bind(("uid", user_id.to_string()))
+                .bind(("st",  status.to_string()));
+            if let Some(pid) = project_id {
+                q = q.bind(("pid", pid.to_string()));
+            }
+            async move {
+                let mut res = q.await.map_err(|e| MemoryError::Storage(format!("kanban count failed: {e}")))?;
+                let rows: Vec<Cnt> = res.take(0).unwrap_or_default();
+                Ok::<usize, MemoryError>(rows.first().map(|r| r.cnt as usize).unwrap_or(0))
+            }
+        };
+
+        let (todo, doing, done) = tokio::join!(
+            count_for("todo"),
+            count_for("doing"),
+            count_for("done"),
+        );
+
+        Ok(TaskStatusCounts {
+            todo:  todo?,
+            doing: doing?,
+            done:  done?,
+        })
     }
 }
 
