@@ -2,9 +2,10 @@
 
 **A personal workspace controlled by AI.**
 
-Elodyne is a desktop app where your tools — chat, tasks, memory, kanban, knowledge graph —
-live as floating widgets on a canvas. What makes it different: the canvas is not just for
-the user. Any AI agent connected via MCP can see it, organize it, and control it completely.
+Elodyne is a desktop app where your tools — chat, tasks, notes, kanban, knowledge graph,
+projects, terminal — live as floating widgets on a canvas. What makes it different: the
+canvas is not just for the user. Any AI agent connected via MCP can see it, organize it,
+and control it completely.
 
 ---
 
@@ -13,67 +14,326 @@ the user. Any AI agent connected via MCP can see it, organize it, and control it
 Most AI tools live in a separate chat box. You describe your context, the agent responds,
 and you manually act on the result. Elodyne eliminates that gap.
 
-The agent lives **inside the same space as the user** — it sees what widgets are open, knows
-your personal memory, and can act directly on the interface. You can ask it to open a widget,
-rearrange the canvas, change the theme, or search your knowledge graph, and it happens in
-front of you, in real time.
+The agent lives **inside the same space as the user** — it sees what widgets are open,
+knows your personal memory, and can act directly on the interface. You can ask it to open
+a widget, rearrange the canvas, change the theme, or search your knowledge graph, and it
+happens in front of you, in real time.
 
 **For the user:** an augmented desktop — everything in one place, no context switching,
 with an agent that is always up to date with what you are working on.
 
 **For the agent:** a two-layer environment:
-- A **persistent memory** (knowledge graph) to store and retrieve information across sessions
+
+- A **persistent memory** (knowledge graph in SurrealDB) to store and retrieve information
 - A **controllable canvas** to open widgets, organize the interface, and react visually
 
 ---
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────┐
-│  Desktop app (Tauri + React)                         │
-│                                                      │
-│  ┌────────┐  ┌──────────┐  ┌───────┐  ┌─────────┐  │
-│  │  Chat  │  │ Knowledge│  │ Tasks │  │  ...    │  │
-│  └────────┘  └──────────┘  └───────┘  └─────────┘  │
-│                    floating widget canvas            │
-└──────────────────────┬──────────────────────────────┘
-                       │ WebSocket (canvas control)
-                       │
-┌──────────────────────▼──────────────────────────────┐
-│  elodyne-core  (Rust + Axum — port 3335)             │
-│                                                      │
-│  Knowledge graph API  ←──── SurrealDB                │
-│  Canvas WebSocket relay                              │
-│  MCP SSE endpoint  ◄──────── Claude Code / agents   │
-└─────────────────────────────────────────────────────┘
+```text
+┌─────────────────────────────────────────────────────────────────┐
+│  Desktop app  (Tauri 2 + React 18)                              │
+│                                                                 │
+│  QuickBar (input · voice · layout · widget list · settings)     │
+│                                                                 │
+│  ┌──────┐ ┌──────────┐ ┌───────┐ ┌──────────┐ ┌───────────┐  │
+│  │ Chat │ │Knowledge │ │Kanban │ │ Projects │ │  ...      │  │
+│  └──────┘ └──────────┘ └───────┘ └──────────┘ └───────────┘  │
+│                  floating widget canvas                         │
+└────────────────────────────┬────────────────────────────────────┘
+                             │ WebSocket (canvas sync)
+┌────────────────────────────▼────────────────────────────────────┐
+│  elodyne-core  (Rust + Axum — port 3335)                        │
+│                                                                 │
+│  REST API    Knowledge · Kanban · Learnings · Projects          │
+│  Canvas WS   Declarative layout relay                           │
+│  MCP SSE     Tools for external agents (Claude Code, etc.)      │
+│  Voice API   Audio transcription (POST /transcribe)             │
+│  Terminal WS  Interactive shell (xterm.js)                      │
+└────────────────────────────┬────────────────────────────────────┘
+                             │ Embedded
+                    ┌────────▼────────┐
+                    │   SurrealDB 2   │
+                    │  (KV embedded)  │
+                    └─────────────────┘
 ```
 
-**elodyne-core** is the single backend sidecar. It serves the knowledge graph REST API,
-relays canvas control commands to the desktop, and exposes everything to external agents
-via the MCP protocol.
+---
+
+## Widgets
+
+Ten widgets disponibles, cada uno es una ventana flotante redimensionable y arrastrable:
+
+| Widget | Label | Description |
+|--------|-------|-------------|
+| `chat` | Chat | Conversational chat with the agent — streaming responses, voice input |
+| `sessions` | Sesiones | Browse and resume past conversation sessions |
+| `knowledge` | Knowledge Graph | Visual knowledge graph — node editor, link explorer, graph view |
+| `kanban` | Kanban | Task board with Todo / In Progress / Done columns, projects |
+| `projects` | Proyectos | Project registry with color labels and path tracking |
+| `learnings` | Aprendizajes | Structured learning log (conventions, patterns, decisions, errors) |
+| `note` | Nota | Freeform markdown note with autosave indicator |
+| `terminal` | Terminal | Interactive shell (xterm.js + pty via Rust) |
+| `settings` | Ajustes | App settings panel |
+| `dynamic` | Contenido | Dynamic content widget controlled by the agent |
+
+All widgets support: **drag**, **resize**, **minimize**, **maximize**, **close**,
+**bring to front** (z-order), and glass-effect active/idle states.
+
+---
+
+## Canvas
+
+### Interaction
+
+- **Drag** — click-drag any widget titlebar; physics momentum on release
+- **Resize** — drag the SE corner handle; respects per-widget `minSize`
+- **Minimize** — collapses widget to its titlebar
+- **Maximize** — expands to 80 % of the stage with saved rect for restore
+- **Z-order** — clicking any widget brings it to front
+
+### Layout templates
+
+Five layout presets are available from the QuickBar layout picker:
+
+| Template | Slots | Description |
+|----------|-------|-------------|
+| 2 columnas | 2 | Two equal columns |
+| 3 columnas | 3 | Three equal columns |
+| Grid 2×2 | 4 | Two rows, two columns |
+| Grid 3×3 | 9 | Three rows, three columns |
+| 2 arriba · 3 abajo | 5 | Top row split in 2, bottom row split in 3 |
+
+Widgets are assigned to slots in zIndex order (most recently focused first).
+Widgets beyond the slot count are left untouched.
+Actions: **Minimize all** / **Restore all** are also available.
+
+### Viewport
+
+- Zoom: 0.2×–3.0× (mouse wheel, configurable step)
+- Pan: disabled by default (`PAN_ENABLED = false`), can be enabled
+- Double-click empty canvas: reset zoom to 100 %
+
+---
+
+## QuickBar
+
+The persistent input bar at the bottom of the canvas. From left to right:
+
+| Control | Function |
+|---------|----------|
+| **Widget list** | Dropdown listing all open and minimized widgets — click to focus |
+| **Settings** | Theme picker, opacity slider, SFX toggle |
+| **Layout picker** | Apply a layout template or minimize/restore all |
+| **Text input** | Send a message to the agent (`/api/v1/chat`); auto-expanding textarea |
+| **STT button** | Press and hold to record voice — transcribes to text on release |
+| **Live voice** | Toggle real-time bidirectional voice session (PCM 16 kHz ↔ 24 kHz) |
+
+---
+
+## Themes and backgrounds
+
+### Themes
+
+| Group | ID | Color | Description |
+|-------|----|-------|-------------|
+| Minimal | `dark` | #252526 | Default dark mode |
+| Minimal | `light` | #d6ccc2 | Light mode |
+| Animated | `neo` | #00c8e8 | Neon cyan with paired background |
+| Animated | `jarvis` | #00d4f5 | Bright cyan JARVIS aesthetic |
+| Animated | `orb` | #2288ff | Blue orb with radial background |
+| Animated | `fire` | #ff5500 | Fire orange with fire-orb background |
+
+Animated themes come paired with a background. Each theme exposes a full set of CSS
+design tokens (`--glass-*`, `--bg-*`, `--text-*`, `--border-*`, `--accent-*`).
+
+### Backgrounds
+
+| ID | Description |
+|----|-------------|
+| `none` | No background (transparent / OS) |
+| `aurora` | Animated conic gradient (#7c5cfc → #00d68f → #f0508c) |
+| `jarvis` | Cyan Canvas 2D animation with scan lines and process log |
+| `nebula` | Purple gradient nebula |
+| `orb` | Radial blue orb (#0051bb → #00bbff) |
+| `fire-orb` | Radial fire orb (#aa2200 → #ff6600) |
+
+Opacity of glass panels is adjustable (0–100 %) via the QuickBar settings.
+
+---
+
+## Voice
+
+### Push-to-talk (STT)
+
+1. User holds the microphone button in the QuickBar
+2. Audio is captured as WebM via `MediaRecorder`
+3. `POST /api/v1/voice/transcribe` — Rust backend pipes to Whisper / LLM transcription
+4. Transcribed text is appended to the QuickBar input
+
+### Live voice session
+
+Full-duplex real-time voice between user and agent:
+
+- **Uplink:** microphone → `ScriptProcessor` → PCM 16 kHz → WebSocket
+- **Downlink:** WebSocket → PCM 24 kHz → `AudioContext` → speaker
+- Auto-close after 8 s of silence
+- Status labels: *Escuchando…* / *Elodyne hablando…* / *Sesión activa*
+
+### Wake word detection
+
+- Continuous listening via Web Speech API (`SpeechRecognition`)
+- Configurable trigger phrase
+- 500 ms cooldown between detections, auto-restart after silence
 
 ---
 
 ## MCP tools
 
-Connect any MCP-compatible agent (Claude Code, etc.) to `http://localhost:3335` and it gets
-access to:
+Connect any MCP-compatible agent to `http://localhost:3335/api/v1/mcp/sse`.
+
+### Knowledge graph (9 tools)
 
 | Tool | Description |
 |------|-------------|
-| `knowledge_search` | Search personal knowledge graph by text |
+| `knowledge_search` | Full-text search across nodes |
 | `knowledge_read` | Read a node by id or title |
-| `knowledge_save` | Save a note or analysis |
-| `knowledge_update` | Update title, content, or tags |
-| `knowledge_link` | Create a link between two nodes |
+| `knowledge_save` | Create a node (`atomic`, `concept`, `research`, `project`, `moc`, `daily`) |
+| `knowledge_update` | Update title, content, tags, or status |
+| `knowledge_list` | List nodes with filters (type, tag, status, title) |
+| `knowledge_link` | Create a named relationship between two nodes |
+| `knowledge_edges` | Get all outgoing and incoming links of a node |
+| `knowledge_unlink` | Delete a specific relationship |
 | `knowledge_delete` | Archive a node |
-| `knowledge_list` | List nodes with filters |
-| `knowledge_edges` | Get all links of a node |
-| `knowledge_unlink` | Delete a specific link |
-| `canvas_get_state` | Read current canvas state |
-| `canvas_set_layout` | Set desired layout declaratively |
-| `canvas_send_event` | Send real-time events (chat.inject, etc.) |
+
+### Kanban (7 tools)
+
+| Tool | Description |
+|------|-------------|
+| `kanban_list_tasks` | List tasks (filterable by status, project) |
+| `kanban_create_task` | Create a task with title, description, project |
+| `kanban_get_task` | Read a task by id |
+| `kanban_update_task` | Update title, description, or notes |
+| `kanban_move_task` | Move task to `todo`, `doing`, or `done` |
+| `kanban_delete_task` | Delete a task |
+| `kanban_next_task` | Get the most important pending task |
+
+### Learnings (5 tools)
+
+| Tool | Description |
+|------|-------------|
+| `learning_search` | Search learnings by keyword |
+| `learning_list` | List learnings (filterable by category) |
+| `learning_save` | Create a learning (`convention`, `pattern`, `decision`, `error`, `gotcha`) |
+| `learning_update` | Update a learning |
+| `learning_delete` | Delete a learning |
+
+### Projects (5 tools)
+
+| Tool | Description |
+|------|-------------|
+| `project_list` | List projects (filterable by kind, status) |
+| `project_create` | Create a project with name, color, path, description |
+| `project_update` | Update project fields |
+| `project_delete` | Delete a project |
+| `project_resolve` | Resolve a project by id, path, or name |
+
+### Canvas (3 tools)
+
+| Tool | Description |
+|------|-------------|
+| `canvas_get_state` | Read current canvas state (widgets, viewport, widget states) |
+| `canvas_set_layout` | Declaratively set theme, background, and widget positions |
+| `canvas_send_event` | Send a real-time event (`chat.inject`, `data.changed`, etc.) |
+
+---
+
+## REST API
+
+All endpoints are served by `elodyne-core` on port 3335.
+
+### Knowledge graph — `/api/v1/knowledge`
+
+```text
+GET  /nodes              — list nodes
+POST /nodes              — create node
+GET  /nodes/:id          — get node
+PUT  /nodes/:id          — update node
+POST /nodes/:id/archive  — archive node
+GET  /nodes/:id/edges    — outgoing links
+GET  /nodes/:id/backlinks — incoming links
+POST /links              — create relationship
+DELETE /links/:id        — delete relationship
+GET  /search             — full-text search
+GET  /graph/full         — full graph
+GET  /graph/local        — local neighborhood (n hops)
+GET  /stats              — graph statistics
+GET  /daily/:date        — get or create daily note
+```
+
+### Kanban — `/api/v1/kanban`
+
+```text
+GET  /tasks          — list tasks
+POST /tasks          — create task
+PUT  /tasks/:id      — update task
+PUT  /tasks/:id/move — move to column
+PUT  /tasks/reorder  — reorder tasks
+DELETE /tasks/:id    — delete task
+```
+
+### Learnings — `/api/v1/learnings`
+
+```text
+GET  /          — list learnings
+GET  /search    — search learnings
+POST /          — create learning
+PUT  /:id       — update learning
+DELETE /:id     — delete learning
+```
+
+### Projects — `/api/v1/projects`
+
+```text
+GET  /          — list projects
+POST /          — create project
+GET  /:id       — get project
+PUT  /:id       — update project
+DELETE /:id     — delete project
+POST /resolve   — resolve by id, path, or name
+```
+
+### Canvas — `/api/v1/canvas`
+
+```text
+GET  /state   — canvas snapshot
+POST /layout  — apply layout
+POST /event   — broadcast event
+WS   /ws      — bidirectional canvas sync
+```
+
+### Voice — `/api/v1/voice`
+
+```text
+POST /transcribe   — transcribe WebM audio → text
+POST /session/start — start a live voice session
+```
+
+### MCP — `/api/v1/mcp`
+
+```text
+GET  /sse      — MCP Server-Sent Events transport
+POST /messages — MCP message endpoint
+GET  /tools    — list available tools (JSON Schema)
+POST /call     — call a tool directly (testing)
+```
+
+### Terminal
+
+```text
+WS /ws/terminal — interactive shell session (xterm.js ↔ portable-pty)
+```
 
 ---
 
@@ -82,10 +342,18 @@ access to:
 | Layer | Technology |
 |-------|------------|
 | Desktop shell | Tauri 2 |
-| Frontend | React 18 + Vite 5 |
+| Frontend | React 18 + Vite 5 + TypeScript |
 | State | Zustand |
-| Backend | Rust + Axum 0.8 |
-| Database | SurrealDB 2 (embedded) |
+| UI primitives | Custom CSS design tokens, no CSS framework |
+| Terminal | xterm.js + @xterm/addon-fit |
+| 3D / Canvas | Three.js (available), Canvas 2D |
+| Drag & drop | dnd-kit |
+| Backend | Rust 2021, Axum 0.8 |
+| Async runtime | Tokio 1 (full) |
+| Database | SurrealDB 2 (embedded, kv-surrealkv) |
+| HTTP client | Reqwest 0.12 |
+| Schema | Schemars 0.8 (JSON Schema for MCP) |
+| Terminal pty | portable-pty 0.8 |
 | Agent protocol | MCP over SSE |
 | Canvas protocol | WebSocket (declarative layout) |
 
@@ -95,27 +363,72 @@ access to:
 
 ```bash
 # Terminal 1 — backend sidecar
-cd D:/proyectos/dinnovos/elodyne
 cargo run -p elodyne-core
+# Listening on http://localhost:3335
 
 # Terminal 2 — frontend
-cd D:/proyectos/dinnovos/elodyne
 npm run dev
 # → http://localhost:5180
 ```
 
-Connect Claude Code to the MCP:
+As a Tauri desktop app (bundles the sidecar automatically):
+
+```bash
+npm run tauri dev
+```
+
+### Connect an agent via MCP
+
 ```bash
 claude mcp add elodyne --transport sse http://localhost:3335/api/v1/mcp/sse
 ```
+
+The agent now has read/write access to your knowledge graph, kanban, learnings,
+projects, and full canvas control.
+
+---
+
+## Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ELODYNE_PORT` | `3335` | Backend HTTP port |
+| `ELODYNE_DB_PATH` | `~/.elodyne/core-db` | SurrealDB data directory |
+| `VITE_SERVER_URL` | `http://localhost:3335` | Frontend → backend URL |
 
 ---
 
 ## Project structure
 
-```
-crates/elodyne-memory/   — SurrealDB knowledge store and graph types
-elodyne-core/            — Axum HTTP binary (port 3335)
-src/                     — React + Vite frontend
-src-tauri/               — Tauri shell (sidecar launcher, tray icon, local DB)
+```text
+crates/
+  elodyne-memory/         — SurrealDB store and knowledge graph types
+
+elodyne-core/
+  src/
+    routes/
+      canvas.rs           — WebSocket + declarative layout API
+      knowledge.rs        — Knowledge graph REST API
+      kanban.rs           — Kanban REST API
+      learnings.rs        — Learnings REST API
+      projects.rs         — Projects REST API
+      voice.rs            — Audio transcription
+      mcp.rs              — MCP tool registry and dispatch
+      mcp_sse.rs          — MCP SSE transport
+
+src/                      — React + Vite frontend
+  canvas/
+    engine/               — Drag, resize, viewport physics
+    layout/               — Zustand store, layout templates, persistence
+    registry/             — Widget type registry
+    renderer/             — Backgrounds, world renderer
+  components/             — QuickBar, LayoutPicker, ConfirmDialog, Dock, Toast
+  hooks/                  — Theme, opacity, SFX, STT, click-outside, toast
+  voice/                  — VoiceContext, live voice session, wake word
+  widgets/                — All widget components (chat, knowledge, kanban, …)
+
+src-tauri/                — Tauri shell
+  src/
+    lib.rs                — Sidecar launch, tray icon, Tauri commands
+    tasks.rs              — Local SQLite tasks DB
 ```

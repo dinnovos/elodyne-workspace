@@ -1,0 +1,16 @@
+{
+  "mcpServers": [
+    {
+      "name": "elodyne",
+      "transport": "sse",
+      "url": "http://localhost:3335/api/v1/mcp/sse"
+    }
+  ],
+  "hooks": {
+    "SessionStart": [
+      {
+        "command": "curl -sf -X POST http://localhost:3335/api/v1/hooks/session-start -H 'Content-Type: application/json' -d '{\"project_path\":\"$PWD\",\"agent\":\"gemini\",\"project_id\":\"8d34f470-ec42-4177-9094-86ae122fa7ba\"}'"
+      }
+    ]
+  }
+}

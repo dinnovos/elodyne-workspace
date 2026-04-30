@@ -1,0 +1,8 @@
+{
+  "hooks": [
+    {
+      "event": "SessionStart",
+      "command": "curl -sf -X POST http://localhost:3335/api/v1/hooks/session-start -H 'Content-Type: application/json' -d '{\"project_path\":\"$PWD\",\"agent\":\"codex\",\"project_id\":\"8d34f470-ec42-4177-9094-86ae122fa7ba\"}'"
+    }
+  ]
+}
