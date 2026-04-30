@@ -127,8 +127,10 @@ export function useTerminal(
   const [dragState, setDragState]       = useState<DragState>(DRAG_IDLE);
   const [sessionKey, setSessionKey]     = useState(0);
 
-  const termRef   = useRef<Terminal | null>(null);
-  const onDropRef = useRef(onDrop);
+  const termRef          = useRef<Terminal | null>(null);
+  const onDropRef        = useRef(onDrop);
+  const wsRef            = useRef<WebSocket | null>(null);
+  const pendingCmdRef    = useRef<string | null>(null);
   onDropRef.current = onDrop;
 
   const clearSelection = () => {
@@ -146,6 +148,37 @@ export function useTerminal(
         termRef.current.options.theme = buildXtermTheme(theme);
       }
     });
+  }, []);
+
+  // Allow other widgets to inject commands into this terminal.
+  // Accepts { commands: string[] } — each string is sent as a separate line
+  // with a 200 ms gap so the shell can process each before the next arrives.
+  // If the WebSocket is not yet open the commands are buffered and flushed on connect.
+  useEffect(() => {
+    function sendCommands(ws: WebSocket, commands: string[]): void {
+      commands.forEach((cmd, i) => {
+        setTimeout(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            // Terminals expect \r (carriage return) to execute a command, not \n.
+            ws.send(JSON.stringify({ type: "input", data: cmd + "\r" }));
+          }
+        }, i * 300);
+      });
+    }
+
+    function handleExec(e: Event) {
+      const { commands } = (e as CustomEvent<{ commands: string[] }>).detail;
+      if (!Array.isArray(commands) || commands.length === 0) return;
+      const ws = wsRef.current;
+      if (ws?.readyState === WebSocket.OPEN) {
+        sendCommands(ws, commands);
+      } else {
+        // Join with the unit separator so we can split on flush
+        pendingCmdRef.current = commands.join("\x1f");
+      }
+    }
+    window.addEventListener("elodyne:terminal-exec", handleExec);
+    return () => window.removeEventListener("elodyne:terminal-exec", handleExec);
   }, []);
 
   useEffect(() => {
@@ -177,6 +210,7 @@ export function useTerminal(
     const wsUrl = SERVER_URL.replace(/^http/, "ws") + "/api/v1/terminal/ws";
     const ws    = new WebSocket(wsUrl);
     ws.binaryType = "arraybuffer";
+    wsRef.current = ws;
 
     let lastSentCols    = 0;
     let lastSentRows    = 0;
@@ -206,7 +240,20 @@ export function useTerminal(
         clearTimeout(resizeTimer);
         resizeTimer = null;
       }
-      requestAnimationFrame(() => sendResize());
+      requestAnimationFrame(() => {
+        sendResize();
+        if (pendingCmdRef.current !== null) {
+          const pending = pendingCmdRef.current;
+          pendingCmdRef.current = null;
+          pending.split("\x1f").forEach((cmd, i) => {
+            setTimeout(() => {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: "input", data: cmd + "\r" }));
+              }
+            }, i * 300);
+          });
+        }
+      });
     };
 
     ws.onmessage = (event) => {
@@ -353,6 +400,7 @@ export function useTerminal(
       ws.close();
       term.dispose();
       termRef.current = null;
+      wsRef.current   = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containerRef, sessionKey]);
