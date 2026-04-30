@@ -10,14 +10,6 @@ import type { BackgroundId } from "../renderer/backgrounds";
 
 const WS_URL = SERVER_URL.replace(/^http/, "ws") + "/api/v1/canvas/ws";
 const RECONNECT_DELAY = 2000;
-const MISSION_DEFAULT_POS:  [number, number] = [220, 50];
-const MISSION_DEFAULT_SIZE: [number, number] = [720, 420];
-
-function ensureMissionControl(): void {
-  const store = useDesktopStore.getState();
-  if (store.widgets.some(w => w.type === "mission")) return;
-  store.addWidget("mission", MISSION_DEFAULT_POS, MISSION_DEFAULT_SIZE, {});
-}
 const STATE_DEBOUNCE_MS = 400;
 
 // ---------------------------------------------------------------------------
@@ -62,9 +54,16 @@ function applyLayout(layout: DesiredLayout): void {
   const desired = layout.widgets;
   const current = store.widgets;
 
+  // Types used as background in the active canvas must not be created as floating widgets
+  const activeCanvas    = store.canvases.find(c => c.id === store.activeCanvasId);
+  const backgroundType  = activeCanvas?.backgroundWidget?.type;
+
   const touchedIds = new Set<string>();
 
   for (const d of desired) {
+    // Skip types that are already the canvas background — don't create a floating duplicate
+    if (!d.id && d.type === backgroundType) continue;
+
     // Match by explicit id first, then by type (singleton pattern)
     const existing = d.id
       ? current.find(w => w.id === d.id)
@@ -144,7 +143,6 @@ function handleEvent(eventType: string, payload: unknown): void {
       useAgentPresence.getState().setThinkingForAgent(
         id, name, isThinking, p?.task, p?.project_id, p?.task_id,
       );
-      if (isThinking && p?.project_id) ensureMissionControl();
       break;
     }
 
@@ -180,7 +178,6 @@ function handleEvent(eventType: string, payload: unknown): void {
       useAgentPresence.getState().recordProgress(
         id, name, opId, label, current, total, p?.project_id, p?.task_id,
       );
-      if (p?.project_id) ensureMissionControl();
       break;
     }
 

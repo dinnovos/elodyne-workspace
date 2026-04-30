@@ -1,17 +1,22 @@
-import { registry } from "../canvas/registry/registry";
-import { useDesktopStore } from "../canvas/layout/store";
-import { sfx } from "../hooks/sfx";
+import { registry }         from "../canvas/registry/registry";
+import { useDesktopStore }  from "../canvas/layout/store";
+import { sfx }              from "../hooks/sfx";
 
 const SINGLETON_TYPES = new Set([
   "chat", "knowledge", "kanban", "sessions", "settings",
 ]);
 
 export function useDock(onAdded: () => void) {
-  const { addWidget, widgets, bringToFront, setMinimized } = useDesktopStore();
+  const { addWidget, widgets, bringToFront, setMinimized, canvases, activeCanvasId } = useDesktopStore();
+
+  const activeCanvas   = canvases.find(c => c.id === activeCanvasId);
+  const backgroundType = activeCanvas?.backgroundWidget?.type;
 
   const openTypes = new Set(widgets.map(w => w.type));
 
   function addWidgetByType(type: string) {
+    if (backgroundType === type) return;
+
     const def = registry.get(type);
     if (!def) return;
 
@@ -35,5 +40,5 @@ export function useDock(onAdded: () => void) {
     onAdded();
   }
 
-  return { addWidgetByType, openTypes, widgets: registry.list() };
+  return { addWidgetByType, openTypes, widgets: registry.list(), backgroundType };
 }

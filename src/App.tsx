@@ -28,10 +28,23 @@ export default function App() {
 
     loadLayout()
       .then(layout => {
-        const validWidgets = layout?.widgets.filter(w => registry.get(w.type) !== undefined) ?? [];
-        if (validWidgets.length > 0) {
-          applyLayout({ ...layout!, widgets: validWidgets });
-        } else if (layout === null) {
+        if (!layout) {
+          addWidget("chat", [120, 80], [400, 540]);
+          return;
+        }
+        if (layout.canvases) {
+          // v1.1 multi-canvas: validate widget types in every canvas
+          const validatedCanvases = layout.canvases.map(c => ({
+            ...c,
+            widgets: c.widgets.filter(w => registry.get(w.type) !== undefined),
+          }));
+          applyLayout({ ...layout, canvases: validatedCanvases });
+        } else if (layout.widgets) {
+          // v1.0 legacy single-canvas: store.loadLayout migrates automatically
+          const validWidgets = layout.widgets.filter(w => registry.get(w.type) !== undefined);
+          applyLayout({ ...layout, widgets: validWidgets });
+        } else {
+          // Layout exists but has no usable data — start fresh
           addWidget("chat", [120, 80], [400, 540]);
         }
       })

@@ -4,6 +4,8 @@ import type { Vec2 } from "../engine/types";
 export interface WidgetProps {
   id: string;
   config: Record<string, unknown>;
+  /** True when the widget is rendered as the canvas background (fullscreen, no chrome). */
+  backgroundMode?: boolean;
 }
 
 export interface WidgetDefinition {

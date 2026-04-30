@@ -1,16 +1,17 @@
 import { useEffect, useRef } from "react";
-import { initViewport }       from "../engine/viewport";
-import type { ViewportHandle } from "../engine/viewport";
-import { useDesktopStore }    from "../layout/store";
-import { Background }         from "./Background";
-import { WidgetHost }         from "./WidgetHost";
-import { Dock }               from "../../components/Dock";
-import { QuickBar }           from "../../components/QuickBar";
-import { TitleBar }           from "../../components/TitleBar";
-import { useBackground }      from "../../hooks/useBackground";
-import { VoiceProvider }      from "../../voice/VoiceContext";
-import { useCanvasSync }      from "../sync/useCanvasSync";
-import { ToastContainer }     from "../../components/Toast";
+import { initViewport }          from "../engine/viewport";
+import type { ViewportHandle }   from "../engine/viewport";
+import { useDesktopStore }       from "../layout/store";
+import { Background }            from "./Background";
+import { WidgetHost }            from "./WidgetHost";
+import { BackgroundWidgetHost }  from "./BackgroundWidgetHost";
+import { Dock }                  from "../../components/Dock";
+import { QuickBar }              from "../../components/QuickBar";
+import { TitleBar }              from "../../components/TitleBar";
+import { useBackground }         from "../../hooks/useBackground";
+import { VoiceProvider }         from "../../voice/VoiceContext";
+import { useCanvasSync }         from "../sync/useCanvasSync";
+import { ToastContainer }        from "../../components/Toast";
 import {
   JarvisBackground,
   AuroraBackground,
@@ -59,6 +60,7 @@ export function CanvasRoot() {
         <ToastContainer />
         <Background />
         <div ref={worldRef} className="ed-world" data-canvas-world>
+          <BackgroundWidgetHost />
           {widgets.map((record, index) => (
             <WidgetHost
               key={record.id}

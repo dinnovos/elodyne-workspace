@@ -1,17 +1,54 @@
 import { create } from "zustand";
 import type { Vec2, ViewportState } from "../engine/types";
-import type { WidgetRecord, DesktopLayout } from "./types";
+import type { WidgetRecord, DesktopLayout, CanvasTab } from "./types";
 import { LAYOUT_VERSION } from "./types";
 import { saveLayout } from "./persistence";
 import { PAN_ENABLED } from "../engine/viewport";
 import { registry } from "../registry/registry";
 
+function uid(): string {
+  return `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function cid(): string {
+  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+}
+
+function sanitizeWidgets(widgets: WidgetRecord[]): WidgetRecord[] {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight - 32;
+  return widgets.map(w => ({
+    ...w,
+    pos: [
+      Math.min(Math.max(0, w.pos[0]), Math.max(0, vw  - (w.size[0] ?? 280) - 4)),
+      Math.min(Math.max(0, w.pos[1]), Math.max(0, vh  - (w.size[1] ?? 160) - 4)),
+    ] as Vec2,
+  }));
+}
+
+function makeDefaultCanvas(id: string, label: string): CanvasTab {
+  return { id, label, widgets: [], viewport: { x: 0, y: 0, zoom: 1 }, maxZ: 10 };
+}
+
+const DEFAULT_CANVAS_ID = "canvas-1";
+
 export interface DesktopStore {
+  // Multi-canvas
+  canvases: CanvasTab[];
+  activeCanvasId: string;
+
+  // Active canvas flat state — mirrors active canvas, kept for component compat
   widgets: WidgetRecord[];
   viewport: ViewportState;
   maxZ: number;
-  /** Runtime widget states reported by each widget — NOT persisted to disk. */
   widgetStates: Record<string, Record<string, unknown>>;
+
+  // Canvas management
+  addCanvas: (label?: string) => string;
+  removeCanvas: (id: string) => void;
+  switchCanvas: (id: string) => void;
+  renameCanvas: (id: string, label: string) => void;
+  setBackgroundWidget: (canvasId: string, type: string | null, config?: Record<string, unknown>) => void;
 
   // Widget lifecycle
   addWidget: (type: string, pos?: Vec2, size?: Vec2, config?: Record<string, unknown>) => string;
@@ -31,27 +68,18 @@ export interface DesktopStore {
   // Viewport
   updateViewport: (viewport: ViewportState) => void;
 
-  // Widget state reporting — called by each widget to expose internal state to the agent
+  // Widget state reporting
   setWidgetState: (id: string, state: Record<string, unknown>) => void;
-  // Update persisted config of a widget (e.g. content of a dynamic widget)
   updateConfig: (id: string, partial: Record<string, unknown>) => void;
-  // Batch-apply position+size changes in a single store update (for layout commands)
   batchArrange: (updates: Array<{ id: string; pos: Vec2; size: Vec2 }>) => void;
-  // Maximize one widget and minimize all others in a single update
   focusOne: (id: string) => void;
-  // Minimize / restore all widgets at once
   minimizeAll: () => void;
   restoreAll:  () => void;
 
   // Persistence
   loadLayout: (layout: DesktopLayout) => void;
   snapshot: () => DesktopLayout;
-  /** Full canvas snapshot including runtime widget states — sent to the agent via WS. */
   canvasSnapshot: () => DesktopLayout & { widget_states: Record<string, Record<string, unknown>> };
-}
-
-function uid(): string {
-  return `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -62,11 +90,100 @@ function debouncedSave(state: Pick<DesktopStore, "snapshot">): void {
   }, 500);
 }
 
+// Syncs current flat widgets/viewport/maxZ back into canvases for the active canvas.
+function syncActive(
+  s: Pick<DesktopStore, "canvases" | "activeCanvasId">,
+  widgets: WidgetRecord[],
+  viewport: ViewportState,
+  maxZ: number,
+): CanvasTab[] {
+  return s.canvases.map(c =>
+    c.id === s.activeCanvasId ? { ...c, widgets, viewport, maxZ } : c
+  );
+}
+
 export const useDesktopStore = create<DesktopStore>((set, get) => ({
+  canvases: [makeDefaultCanvas(DEFAULT_CANVAS_ID, "Principal")],
+  activeCanvasId: DEFAULT_CANVAS_ID,
   widgets: [],
   viewport: { x: 0, y: 0, zoom: 1 },
   maxZ: 10,
   widgetStates: {},
+
+  // ── Canvas management ───────────────────────────────────────────────────────
+
+  addCanvas(label) {
+    const id = cid();
+    const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
+    const canvas = makeDefaultCanvas(id, label ?? `Canvas ${canvases.length + 1}`);
+    set({
+      canvases: [...syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ), canvas],
+      activeCanvasId: id,
+      widgets: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      maxZ: 10,
+      widgetStates: {},
+    });
+    debouncedSave(get());
+    return id;
+  },
+
+  removeCanvas(id) {
+    const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
+    if (canvases.length <= 1) return;
+
+    const synced = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
+    const remaining = synced.filter(c => c.id !== id);
+
+    if (id !== activeCanvasId) {
+      set({ canvases: remaining });
+    } else {
+      const removedIdx = canvases.findIndex(c => c.id === id);
+      const next = remaining[Math.min(removedIdx, remaining.length - 1)];
+      set({
+        canvases: remaining,
+        activeCanvasId: next.id,
+        widgets: next.widgets,
+        viewport: PAN_ENABLED ? next.viewport : { x: 0, y: 0, zoom: 1 },
+        maxZ: next.maxZ,
+        widgetStates: {},
+      });
+    }
+    debouncedSave(get());
+  },
+
+  switchCanvas(id) {
+    const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
+    if (id === activeCanvasId) return;
+    const target = canvases.find(c => c.id === id);
+    if (!target) return;
+    set({
+      canvases: syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ),
+      activeCanvasId: id,
+      widgets: target.widgets,
+      viewport: PAN_ENABLED ? target.viewport : { x: 0, y: 0, zoom: 1 },
+      maxZ: target.maxZ,
+      widgetStates: {},
+    });
+  },
+
+  renameCanvas(id, label) {
+    set(s => ({ canvases: s.canvases.map(c => c.id === id ? { ...c, label } : c) }));
+    debouncedSave(get());
+  },
+
+  setBackgroundWidget(canvasId, type, config = {}) {
+    set(s => ({
+      canvases: s.canvases.map(c =>
+        c.id === canvasId
+          ? { ...c, backgroundWidget: type ? { type, config } : undefined }
+          : c
+      ),
+    }));
+    debouncedSave(get());
+  },
+
+  // ── Widget lifecycle ────────────────────────────────────────────────────────
 
   addWidget(type, pos = [80, 80], size, config = {}) {
     const id = uid();
@@ -80,7 +197,15 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       savedRect: null,
       config,
     };
-    set(s => ({ widgets: [...s.widgets, record], maxZ: s.maxZ + 1 }));
+    set(s => {
+      const newWidgets = [...s.widgets, record];
+      const newMaxZ = s.maxZ + 1;
+      return {
+        widgets: newWidgets,
+        maxZ: newMaxZ,
+        canvases: syncActive(s, newWidgets, s.viewport, newMaxZ),
+      };
+    });
     debouncedSave(get());
     return id;
   },
@@ -88,31 +213,37 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   removeWidget(id) {
     set(s => {
       const { [id]: _, ...rest } = s.widgetStates;
-      return { widgets: s.widgets.filter(w => w.id !== id), widgetStates: rest };
+      const newWidgets = s.widgets.filter(w => w.id !== id);
+      return {
+        widgets: newWidgets,
+        widgetStates: rest,
+        canvases: syncActive(s, newWidgets, s.viewport, s.maxZ),
+      };
     });
     debouncedSave(get());
   },
 
   updatePosition(id, pos) {
-    set(s => ({
-      widgets: s.widgets.map(w => w.id === id ? { ...w, pos } : w),
-    }));
+    set(s => {
+      const newWidgets = s.widgets.map(w => w.id === id ? { ...w, pos } : w);
+      return { widgets: newWidgets, canvases: syncActive(s, newWidgets, s.viewport, s.maxZ) };
+    });
     debouncedSave(get());
   },
 
   updateSize(id, size) {
-    set(s => ({
-      widgets: s.widgets.map(w => w.id === id ? { ...w, size } : w),
-    }));
+    set(s => {
+      const newWidgets = s.widgets.map(w => w.id === id ? { ...w, size } : w);
+      return { widgets: newWidgets, canvases: syncActive(s, newWidgets, s.viewport, s.maxZ) };
+    });
     debouncedSave(get());
   },
 
   setMinimized(id, value) {
-    set(s => ({
-      widgets: s.widgets.map(w => {
+    set(s => {
+      const newWidgets = s.widgets.map(w => {
         if (w.id !== id) return w;
         if (value && w.maximized) {
-          // Restore from maximized first, then minimize
           return {
             ...w,
             minimized: true,
@@ -123,14 +254,15 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
           };
         }
         return { ...w, minimized: value };
-      }),
-    }));
+      });
+      return { widgets: newWidgets, canvases: syncActive(s, newWidgets, s.viewport, s.maxZ) };
+    });
     debouncedSave(get());
   },
 
   setMaximized(id, value, stageSize) {
-    set(s => ({
-      widgets: s.widgets.map(w => {
+    set(s => {
+      const newWidgets = s.widgets.map(w => {
         if (w.id !== id) return w;
         if (value) {
           const stage = stageSize ?? [window.innerWidth, window.innerHeight];
@@ -147,7 +279,6 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
             size: [w80, h80] as Vec2,
           };
         }
-        // Restore from maximized
         return {
           ...w,
           maximized: false,
@@ -156,39 +287,32 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
           size: w.savedRect?.size ?? w.size,
           savedRect: null,
         };
-      }),
-    }));
+      });
+      return { widgets: newWidgets, canvases: syncActive(s, newWidgets, s.viewport, s.maxZ) };
+    });
     debouncedSave(get());
   },
 
   bringToFront(id) {
-    const next = get().maxZ + 1;
-    set(s => ({
-      widgets: s.widgets.map(w => w.id === id ? { ...w, zIndex: next } : w),
-      maxZ: next,
-    }));
+    let next = 0;
+    set(s => {
+      next = s.maxZ + 1;
+      const newWidgets = s.widgets.map(w => w.id === id ? { ...w, zIndex: next } : w);
+      return {
+        widgets: newWidgets,
+        maxZ: next,
+        canvases: syncActive(s, newWidgets, s.viewport, next),
+      };
+    });
     return next;
   },
 
   updateViewport(viewport) {
-    set({ viewport });
-    debouncedSave(get());
-  },
-
-  loadLayout(layout) {
-    const maxZ = layout.widgets.reduce((m, w) => Math.max(m, w.zIndex), 10);
-    const viewport = PAN_ENABLED ? layout.viewport : { x: 0, y: 0, zoom: 1 };
-    // Clamp positions so no widget starts hidden under the app titlebar or off-screen.
-    const vw = window.innerWidth;
-    const vh = window.innerHeight - 32; // ed-world starts at 32px
-    const sanitized = layout.widgets.map(w => ({
-      ...w,
-      pos: [
-        Math.min(Math.max(0, w.pos[0]), Math.max(0, vw  - (w.size[0] ?? 280) - 4)),
-        Math.min(Math.max(0, w.pos[1]), Math.max(0, vh  - (w.size[1] ?? 160) - 4)),
-      ] as Vec2,
+    set(s => ({
+      viewport,
+      canvases: syncActive(s, s.widgets, viewport, s.maxZ),
     }));
-    set({ widgets: sanitized, viewport, maxZ });
+    debouncedSave(get());
   },
 
   setWidgetState(id, state) {
@@ -196,29 +320,31 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   },
 
   updateConfig(id, partial) {
-    set(s => ({
-      widgets: s.widgets.map(w =>
+    set(s => {
+      const newWidgets = s.widgets.map(w =>
         w.id === id ? { ...w, config: { ...w.config, ...partial } } : w
-      ),
-    }));
+      );
+      return { widgets: newWidgets, canvases: syncActive(s, newWidgets, s.viewport, s.maxZ) };
+    });
     debouncedSave(get());
   },
 
   batchArrange(updates) {
     const index = new Map(updates.map(u => [u.id, u]));
-    set(s => ({
-      widgets: s.widgets.map(w => {
+    set(s => {
+      const newWidgets = s.widgets.map(w => {
         const u = index.get(w.id);
         return u ? { ...w, pos: u.pos, size: u.size, minimized: false, maximized: false } : w;
-      }),
-    }));
+      });
+      return { widgets: newWidgets, canvases: syncActive(s, newWidgets, s.viewport, s.maxZ) };
+    });
     debouncedSave(get());
   },
 
   focusOne(id) {
-    set(s => ({
-      maxZ: s.maxZ + 1,
-      widgets: s.widgets.map(w => {
+    set(s => {
+      const newMaxZ = s.maxZ + 1;
+      const newWidgets = s.widgets.map(w => {
         if (w.id === id) {
           const stage: Vec2 = [window.innerWidth, window.innerHeight];
           const w80 = Math.round(stage[0] * 0.8);
@@ -227,51 +353,104 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
             ...w,
             maximized: true,
             minimized: false,
-            zIndex: s.maxZ + 1,
+            zIndex: newMaxZ,
             savedRect: w.savedRect ?? { pos: w.pos, size: w.size },
             pos: [Math.round((stage[0] - w80) / 2), Math.round((stage[1] - h80) / 2)] as Vec2,
             size: [w80, h80] as Vec2,
           };
         }
         return { ...w, minimized: true, maximized: false };
-      }),
-    }));
+      });
+      return {
+        maxZ: newMaxZ,
+        widgets: newWidgets,
+        canvases: syncActive(s, newWidgets, s.viewport, newMaxZ),
+      };
+    });
     debouncedSave(get());
   },
 
   minimizeAll() {
-    set(s => ({
-      widgets: s.widgets.map(w => ({
+    set(s => {
+      const newWidgets = s.widgets.map(w => ({
         ...w,
         minimized: true,
         maximized: false,
         pos:  w.savedRect?.pos  ?? w.pos,
         size: w.savedRect?.size ?? w.size,
         savedRect: null,
-      })),
-    }));
+      }));
+      return { widgets: newWidgets, canvases: syncActive(s, newWidgets, s.viewport, s.maxZ) };
+    });
     debouncedSave(get());
   },
 
   restoreAll() {
-    set(s => ({
-      widgets: s.widgets.map(w => ({ ...w, minimized: false })),
-    }));
+    set(s => {
+      const newWidgets = s.widgets.map(w => ({ ...w, minimized: false }));
+      return { widgets: newWidgets, canvases: syncActive(s, newWidgets, s.viewport, s.maxZ) };
+    });
     debouncedSave(get());
   },
 
+  loadLayout(layout) {
+    if (layout.canvases && layout.canvases.length > 0) {
+      // v1.1+ multi-canvas format
+      const activeId = layout.activeCanvasId ?? layout.canvases[0].id;
+      const active = layout.canvases.find(c => c.id === activeId) ?? layout.canvases[0];
+      // Sanitize all canvases so off-screen widgets are clamped regardless of activation order
+      const allSanitized = layout.canvases.map(c => ({ ...c, widgets: sanitizeWidgets(c.widgets) }));
+      const sanitizedActive = allSanitized.find(c => c.id === active.id)!;
+      const viewport = PAN_ENABLED ? sanitizedActive.viewport : { x: 0, y: 0, zoom: 1 };
+      set({
+        canvases: allSanitized.map(c => c.id === active.id ? { ...c, viewport } : c),
+        activeCanvasId: active.id,
+        widgets: sanitizedActive.widgets,
+        viewport,
+        maxZ: sanitizedActive.maxZ,
+      });
+    } else if (layout.widgets) {
+      // v1.0 legacy single-canvas — migrate automatically
+      const maxZ = layout.widgets.reduce((m, w) => Math.max(m, w.zIndex), 10);
+      const viewport = PAN_ENABLED
+        ? (layout.viewport ?? { x: 0, y: 0, zoom: 1 })
+        : { x: 0, y: 0, zoom: 1 };
+      const sanitized = sanitizeWidgets(layout.widgets);
+      const firstCanvas: CanvasTab = {
+        id: DEFAULT_CANVAS_ID,
+        label: "Principal",
+        widgets: sanitized,
+        viewport,
+        maxZ,
+      };
+      set({
+        canvases: [firstCanvas],
+        activeCanvasId: DEFAULT_CANVAS_ID,
+        widgets: sanitized,
+        viewport,
+        maxZ,
+      });
+    }
+  },
+
   snapshot() {
-    const { widgets, viewport } = get();
-    return { version: LAYOUT_VERSION, viewport, widgets };
+    const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
+    const updatedCanvases = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
+    return { version: LAYOUT_VERSION, canvases: updatedCanvases, activeCanvasId };
   },
 
   canvasSnapshot() {
-    const { widgets, viewport, widgetStates } = get();
+    const { canvases, activeCanvasId, widgets, viewport, maxZ, widgetStates } = get();
+    const updatedCanvases = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
     return {
       version: LAYOUT_VERSION,
+      // Legacy fields for server backward compat
       viewport,
-      screen_size: { width: window.innerWidth, height: window.innerHeight },
       widgets,
+      screen_size: { width: window.innerWidth, height: window.innerHeight },
+      // Multi-canvas fields
+      canvases: updatedCanvases,
+      activeCanvasId,
       widget_states: widgetStates,
     };
   },

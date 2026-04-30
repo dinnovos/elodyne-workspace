@@ -14,10 +14,28 @@ export interface WidgetRecord {
   config: Record<string, unknown>;
 }
 
-export interface DesktopLayout {
-  version: string;
-  viewport: ViewportState;
-  widgets: WidgetRecord[];
+export interface BackgroundWidgetConfig {
+  type: string;
+  config: Record<string, unknown>;
 }
 
-export const LAYOUT_VERSION = "1.0";
+export interface CanvasTab {
+  id: string;
+  label: string;
+  backgroundWidget?: BackgroundWidgetConfig;
+  widgets: WidgetRecord[];
+  viewport: ViewportState;
+  maxZ: number;
+}
+
+export interface DesktopLayout {
+  version: string;
+  // v1.1+ multi-canvas
+  canvases?: CanvasTab[];
+  activeCanvasId?: string;
+  // v1.0 legacy single-canvas (kept for migration)
+  viewport?: ViewportState;
+  widgets?: WidgetRecord[];
+}
+
+export const LAYOUT_VERSION = "1.1";

@@ -125,6 +125,33 @@
   flex-shrink: 0;
 }
 
+/* Widget already set as canvas background — disabled with badge */
+
+.dock-item--background {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dock-item--background:hover {
+  background: transparent;
+  border-color: transparent;
+  transform: none;
+}
+
+.dock-item-bg-badge {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: var(--radius-full);
+  background: var(--accent-dim);
+  color: var(--accent-bright);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  flex-shrink: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 /* ── FAB button ───────────────────────────────────────────────────────────── */
 
 .dock-fab {

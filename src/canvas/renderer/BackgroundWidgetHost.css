@@ -1,0 +1,16 @@
+/* Background widget host — fills ed-world behind all floating widgets */
+
+.ed-bg-widget-host {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  /* Pointer events pass naturally: floating widgets (z-index 11+) intercept
+     their own area; empty canvas space falls through to this element. */
+}
+
+/* Flex layout lets widgets with backgroundMode fill the host without !important hacks */
+.ed-bg-widget-host {
+  display: flex;
+  flex-direction: column;
+}

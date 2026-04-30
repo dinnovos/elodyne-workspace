@@ -1,0 +1,270 @@
+/* ── Canvas tab strip — sits above quickbar-inner ───────────────────────────── */
+
+.canvas-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  margin-bottom: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.canvas-tabs::-webkit-scrollbar { display: none; }
+
+/* ── Individual tab ─────────────────────────────────────────────────────────── */
+
+.ct-tab {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 150px;
+  transition:
+    background  var(--dur-fast),
+    color       var(--dur-fast),
+    border-color var(--dur-fast);
+}
+
+.ct-tab:hover {
+  background: color-mix(in srgb, var(--bg-raised) 60%, transparent);
+  color: var(--text-secondary);
+}
+
+.ct-tab--active {
+  background: var(--bg-raised);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+  box-shadow: var(--widget-shadow);
+}
+
+/* ── Background indicator dot ───────────────────────────────────────────────── */
+
+.ct-bg-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  flex-shrink: 0;
+  box-shadow: 0 0 5px var(--accent-glow);
+}
+
+/* ── Label ──────────────────────────────────────────────────────────────────── */
+
+.ct-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100px;
+}
+
+/* ── Inline rename input ────────────────────────────────────────────────────── */
+
+.ct-label-input {
+  background: transparent;
+  border: none;
+  outline: none;
+  font-size: 11px;
+  font-family: var(--font-ui);
+  color: var(--text-primary);
+  width: 80px;
+  padding: 0;
+}
+
+/* ── Options button (···) ───────────────────────────────────────────────────── */
+
+.ct-menu-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  letter-spacing: 1px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+  padding: 0 1px;
+  border-radius: var(--radius-sm);
+  transition:
+    background  var(--dur-fast),
+    opacity     var(--dur-fast),
+    color       var(--dur-fast);
+}
+
+.ct-tab:hover .ct-menu-btn,
+.ct-tab--active .ct-menu-btn {
+  opacity: 0.55;
+}
+
+.ct-menu-btn:hover {
+  background: var(--bg-overlay);
+  color: var(--text-primary);
+  opacity: 1 !important;
+}
+
+/* ── Close button ────────────────────────────────────────────────────────────── */
+
+.ct-close {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    background  var(--dur-fast),
+    opacity     var(--dur-fast),
+    color       var(--dur-fast);
+}
+
+.ct-tab:hover .ct-close,
+.ct-tab--active .ct-close {
+  opacity: 0.55;
+}
+
+.ct-close:hover {
+  background: var(--bg-overlay);
+  color: var(--text-primary);
+  opacity: 1 !important;
+}
+
+/* ── Add canvas button ──────────────────────────────────────────────────────── */
+
+.ct-add {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--border-default);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 15px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1;
+  padding: 0;
+  transition:
+    background   var(--dur-fast),
+    color        var(--dur-fast),
+    border-color var(--dur-fast);
+}
+
+.ct-add:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+/* ── Context / picker menu ───────────────────────────────────────────────────── */
+
+.ct-context-menu {
+  position: fixed;
+  /* top/bottom and left are set inline — always opens upward */
+  background: var(--bg-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  padding: 6px;
+  box-shadow: var(--widget-shadow-lift);
+  backdrop-filter: var(--widget-blur);
+  -webkit-backdrop-filter: var(--widget-blur);
+  z-index: calc(var(--z-launcher) + 10);
+  min-width: 170px;
+  animation: ct-menu-enter var(--dur-mid) var(--ease-spring) both;
+}
+
+@keyframes ct-menu-enter {
+  from { opacity: 0; transform: scale(0.92) translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.ct-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.ct-menu-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.ct-menu-item--active {
+  background: var(--accent-dim);
+  color: var(--accent-bright);
+}
+
+.ct-menu-item--active:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.ct-menu-item--danger {
+  color: var(--color-red, #ef4444);
+}
+
+.ct-menu-item--danger:hover {
+  background: color-mix(in srgb, var(--color-red, #ef4444) 12%, transparent);
+  color: var(--color-red, #ef4444);
+}
+
+.ct-menu-divider {
+  height: 1px;
+  background: var(--border-default);
+  margin: 4px 0;
+}
+
+/* ── Background picker section ──────────────────────────────────────────────── */
+
+.ct-bg-picker-title {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 2px 10px 6px;
+}
+
+.ct-menu-icon {
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent-bright);
+}
+
+.ct-menu-icon svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}

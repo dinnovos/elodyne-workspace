@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useVoice } from "../voice/VoiceContext";
 import { useStt } from "../hooks/useStt";
 import { useTheme, MINIMAL_THEMES, ANIMATED_THEMES } from "../hooks/useTheme";
@@ -8,92 +8,11 @@ import { showToast } from "../hooks/toastStore";
 import { setSfxEnabled, isSfxEnabled } from "../hooks/sfx";
 import { SERVER_URL } from "../config";
 import { LayoutPicker } from "./LayoutPicker";
-import { ActivityFeed } from "./ActivityFeed";
-import { useDesktopStore } from "../canvas/layout/store";
-import { useAgentPresence } from "../canvas/sync/agentPresenceStore";
-import { registry } from "../canvas/registry/registry";
+import { CanvasTabs } from "./CanvasTabs";
 import "./QuickBar.css";
 
 const LIVE_SESSION_ID = "quickbar-live";
 const LIVE_USER_ID    = "desktop-user";
-
-// ---------------------------------------------------------------------------
-// Widget list panel — focus any open widget
-// ---------------------------------------------------------------------------
-
-function WidgetList({ onClose }: { onClose: () => void }) {
-  const widgets      = useDesktopStore(s => s.widgets);
-  const bringToFront = useDesktopStore(s => s.bringToFront);
-  const setMinimized = useDesktopStore(s => s.setMinimized);
-
-  const visible   = widgets.filter(w => !w.minimized);
-  const minimized = widgets.filter(w =>  w.minimized);
-
-  function focus(id: string) {
-    setMinimized(id, false);
-    bringToFront(id);
-    onClose();
-  }
-
-  if (widgets.length === 0) {
-    return (
-      <div className="qb-menu qb-widget-list">
-        <span className="qbwl-empty">No hay widgets abiertos</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="qb-menu qb-widget-list" role="dialog" aria-label="Lista de widgets">
-      {visible.length > 0 && (
-        <div className="qb-menu-section">
-          <span className="qb-menu-label">Abiertos</span>
-          <ul className="qbwl-list" role="list">
-            {visible.map(w => {
-              const def = registry.get(w.type);
-              return (
-                <li key={w.id}>
-                  <button className="qbwl-item" onClick={() => focus(w.id)}>
-                    {def?.icon && (
-                      <span className="qbwl-icon" aria-hidden="true"
-                        dangerouslySetInnerHTML={{ __html: def.icon }} />
-                    )}
-                    <span className="qbwl-label">{def?.label ?? w.type}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
-
-      {visible.length > 0 && minimized.length > 0 && <div className="qb-menu-divider" />}
-
-      {minimized.length > 0 && (
-        <div className="qb-menu-section">
-          <span className="qb-menu-label">Minimizados</span>
-          <ul className="qbwl-list" role="list">
-            {minimized.map(w => {
-              const def = registry.get(w.type);
-              return (
-                <li key={w.id}>
-                  <button className="qbwl-item qbwl-item--minimized" onClick={() => focus(w.id)}>
-                    {def?.icon && (
-                      <span className="qbwl-icon" aria-hidden="true"
-                        dangerouslySetInnerHTML={{ __html: def.icon }} />
-                    )}
-                    <span className="qbwl-label">{def?.label ?? w.type}</span>
-                    <span className="qbwl-badge">minimizado</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Settings menu — theme, opacity, background
@@ -199,32 +118,20 @@ function SettingsMenu({ onClose }: { onClose: () => void }) {
 // ---------------------------------------------------------------------------
 
 export function QuickBar() {
-  const [input, setInput]               = useState("");
-  const [menuOpen, setMenuOpen]         = useState(false);
-  const [layoutOpen, setLayoutOpen]     = useState(false);
-  const [widgetListOpen, setWidgetListOpen] = useState(false);
-  const [feedOpen, setFeedOpen]         = useState(false);
-  const [pending, setPending]           = useState(false);
-  const textareaRef                 = useRef<HTMLTextAreaElement>(null);
-  const menuRef                     = useRef<HTMLDivElement>(null);
-  const voice                       = useVoice();
-  const unreadCount                 = useAgentPresence(s => s.unreadCount);
-  const markFeedRead                = useAgentPresence(s => s.markFeedRead);
-
-  // Auto-reset unread badge while the feed panel is open so new entries don't
-  // accumulate a stale count when the user is already watching the feed.
-  useEffect(() => {
-    if (feedOpen && unreadCount > 0) markFeedRead();
-  }, [feedOpen, unreadCount, markFeedRead]);
+  const [input, setInput]           = useState("");
+  const [menuOpen, setMenuOpen]     = useState(false);
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  const [pending, setPending]       = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const menuRef     = useRef<HTMLDivElement>(null);
+  const voice       = useVoice();
 
   function resetMenus() {
     setMenuOpen(false);
     setLayoutOpen(false);
-    setWidgetListOpen(false);
-    setFeedOpen(false);
   }
 
-  useClickOutside(menuRef, resetMenus, menuOpen || layoutOpen || widgetListOpen || feedOpen);
+  useClickOutside(menuRef, resetMenus, menuOpen || layoutOpen);
 
   const { sttState, startRecording, stopRecording } = useStt(text => {
     setInput(prev => prev ? `${prev} ${text}` : text);
@@ -288,10 +195,10 @@ export function QuickBar() {
     <div className="quickbar">
       {/* Settings + layout menus — open above */}
       <div ref={menuRef} className="qb-menu-anchor">
-        {menuOpen        && <SettingsMenu  onClose={resetMenus} />}
-        {layoutOpen      && <LayoutPicker  onClose={resetMenus} />}
-        {widgetListOpen  && <WidgetList    onClose={resetMenus} />}
-        {feedOpen        && <ActivityFeed  onClose={resetMenus} />}
+        {menuOpen   && <SettingsMenu onClose={resetMenus} />}
+        {layoutOpen && <LayoutPicker onClose={resetMenus} />}
+
+        <CanvasTabs />
 
         <div className={[
           "quickbar-inner",
@@ -300,43 +207,6 @@ export function QuickBar() {
           voice.isSpeaking  ? "quickbar-inner--speaking"  : "",
           isLiveActive      ? "quickbar-inner--live"       : "",
         ].filter(Boolean).join(" ")}>
-
-          {/* Widget list toggle */}
-          <button
-            className={`quickbar-btn quickbar-btn--widgets${widgetListOpen ? " quickbar-btn--active" : ""}`}
-            title="Lista de widgets"
-            onClick={() => { const next = !widgetListOpen; resetMenus(); setWidgetListOpen(next); }}
-          >
-            <svg viewBox="0 0 16 16" fill="currentColor" width="14" height="14">
-              <rect x="1" y="2.5" width="5" height="1.5" rx="0.7"/>
-              <rect x="8" y="2.5" width="7" height="1.5" rx="0.7"/>
-              <rect x="1" y="7.2" width="5" height="1.5" rx="0.7"/>
-              <rect x="8" y="7.2" width="7" height="1.5" rx="0.7"/>
-              <rect x="1" y="12"  width="5" height="1.5" rx="0.7"/>
-              <rect x="8" y="12"  width="7" height="1.5" rx="0.7"/>
-            </svg>
-          </button>
-
-          {/* Activity feed toggle */}
-          <button
-            className={`quickbar-btn quickbar-btn--feed${feedOpen ? " quickbar-btn--active" : ""}`}
-            title="Actividad del agente"
-            onClick={() => { const next = !feedOpen; resetMenus(); setFeedOpen(next); }}
-          >
-            <svg viewBox="0 0 16 16" fill="currentColor" width="14" height="14">
-              <circle cx="3.5" cy="4"  r="1.3"/>
-              <rect   x="7"   y="3"  width="7" height="1.5" rx="0.7"/>
-              <circle cx="3.5" cy="8"  r="1.3"/>
-              <rect   x="7"   y="7"  width="7" height="1.5" rx="0.7"/>
-              <circle cx="3.5" cy="12" r="1.3"/>
-              <rect   x="7"   y="11" width="5" height="1.5" rx="0.7"/>
-            </svg>
-            {unreadCount > 0 && (
-              <span className="qb-feed-badge" aria-label={`${unreadCount} acciones sin leer`}>
-                {unreadCount > 9 ? "9+" : unreadCount}
-              </span>
-            )}
-          </button>
 
           {/* Menu toggle */}
           <button
