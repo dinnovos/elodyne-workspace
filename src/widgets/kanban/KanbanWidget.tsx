@@ -14,10 +14,17 @@ import type { WidgetProps } from "../../canvas/registry/types";
 import { useWidgetReport } from "../../canvas/hooks/useWidgetReport";
 import { useKanban } from "./useKanban";
 import { useAgentPresence, type AgentSlot } from "../../canvas/sync/agentPresenceStore";
+import { useDesktopStore } from "../../canvas/layout/store";
+import { getSystemInfo } from "../../lib/api/systemInfo";
+import {
+  PROJECT_KIND_ICONS, PROJECT_KIND_LABELS,
+  type ProjectKind, type ProjectStatus,
+} from "../../lib/types/project";
 import {
   COLUMNS, PROJECT_COLORS, PRIORITY_META,
   type KanbanTask, type KanbanProject, type TaskStatus, type TaskPriority,
 } from "./types";
+import { KnowledgePanel } from "./KnowledgePanel";
 import "./KanbanWidget.css";
 
 const NARROW_BREAKPOINT = 520;
@@ -374,6 +381,194 @@ function KanbanColumn({
 }
 
 // ---------------------------------------------------------------------------
+// Project create modal (centered, full-featured)
+// ---------------------------------------------------------------------------
+
+function ProjectCreateModal({
+  onClose, onCreate,
+}: {
+  onClose:  () => void;
+  onCreate: (
+    name: string, color: string, kind: ProjectKind,
+    path?: string, stack?: string, conventions?: string,
+  ) => Promise<void>;
+}) {
+  const [name,        setName]        = useState("");
+  const [kind,        setKind]        = useState<ProjectKind>("code");
+  const [path,        setPath]        = useState("");
+  const [stack,       setStack]       = useState("");
+  const [conventions, setConventions] = useState("");
+  const [color,       setColor]       = useState(PROJECT_COLORS[0]);
+  const [saving,      setSaving]      = useState(false);
+  const [status,      setStatus]      = useState<string | null>(null);
+
+  async function handlePickPath() {
+    const picked = await pickFolder();
+    if (picked !== null) setPath(picked);
+  }
+
+  async function handleCreate() {
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    setStatus(null);
+    try {
+      await onCreate(
+        name.trim(), color, kind,
+        path.trim() || undefined,
+        stack.trim() || undefined,
+        conventions.trim() || undefined,
+      );
+      onClose();
+    } catch (e) {
+      setStatus(String(e));
+      setSaving(false);
+    }
+  }
+
+  function handleBackdrop(e: React.MouseEvent) {
+    if (e.target !== e.currentTarget) return;
+    onClose();
+  }
+
+  return (
+    <div className="km-backdrop" onClick={handleBackdrop}>
+      <div
+        className="km-modal km-modal--create"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Nuevo proyecto"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="km-modal-header">
+          <span className="km-modal-title-text">Nuevo proyecto</span>
+          <button className="km-modal-close" aria-label="Cerrar" onClick={onClose}>✕</button>
+        </div>
+
+        <div className="km-modal-body">
+
+          {/* Nombre */}
+          <div className="km-modal-field">
+            <label className="km-modal-label">Nombre <span className="km-modal-required">*</span></label>
+            <input
+              className="km-modal-input"
+              value={name}
+              autoFocus
+              placeholder="Mi proyecto…"
+              onChange={e => setName(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter") void handleCreate(); if (e.key === "Escape") onClose(); }}
+            />
+          </div>
+
+          {/* Tipo */}
+          <div className="km-modal-field">
+            <label className="km-modal-label">Tipo</label>
+            <div className="km-project-kind-row">
+              {KIND_OPTIONS.map(k => (
+                <button
+                  key={k}
+                  className={`km-kind-chip${kind === k ? " km-kind-chip--active" : ""}`}
+                  onClick={() => setKind(k)}
+                  title={PROJECT_KIND_LABELS[k]}
+                >
+                  {PROJECT_KIND_ICONS[k]} {PROJECT_KIND_LABELS[k]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Carpeta (solo para proyectos de código) */}
+          {kind === "code" && (
+            <div className="km-modal-field">
+              <label className="km-modal-label">Carpeta del proyecto</label>
+              <div className="km-modal-path-row">
+                <input
+                  className="km-modal-input km-modal-input--path"
+                  value={path}
+                  placeholder="Selecciona o escribe la ruta…"
+                  onChange={e => setPath(e.target.value)}
+                />
+                <button
+                  className="km-modal-browse-btn"
+                  title="Seleccionar carpeta"
+                  onClick={() => void handlePickPath()}
+                >
+                  📁
+                </button>
+              </div>
+              {path && (
+                <p className="km-modal-hint">
+                  Se generarán <code>.claude/settings.json</code>, <code>CLAUDE.md</code> y configs para Gemini y Codex automáticamente.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Stack */}
+          <div className="km-modal-field">
+            <label className="km-modal-label">Stack tecnológico <span className="km-modal-optional">(opcional)</span></label>
+            <input
+              className="km-modal-input"
+              value={stack}
+              placeholder="ej. React + Node.js + PostgreSQL"
+              onChange={e => setStack(e.target.value)}
+            />
+          </div>
+
+          {/* Convenciones */}
+          <div className="km-modal-field">
+            <label className="km-modal-label">Convenciones <span className="km-modal-optional">(opcional)</span></label>
+            <textarea
+              className="km-modal-textarea"
+              value={conventions}
+              rows={4}
+              placeholder={"Reglas que el agente debe seguir en este proyecto…\n- Usa TypeScript estricto\n- Tests antes de commit"}
+              onChange={e => setConventions(e.target.value)}
+            />
+          </div>
+
+          {/* Color */}
+          <div className="km-modal-field">
+            <label className="km-modal-label">Color</label>
+            <div className="km-color-picker">
+              {PROJECT_COLORS.map(c => (
+                <button
+                  key={c}
+                  className={`km-color-dot${c === color ? " km-color-dot--active" : ""}`}
+                  style={{ background: c }}
+                  aria-label={`Color ${c}`}
+                  aria-pressed={c === color}
+                  onClick={() => setColor(c)}
+                />
+              ))}
+            </div>
+          </div>
+
+          {status && <p className="km-modal-error">{status}</p>}
+        </div>
+
+        <div className="km-modal-footer">
+          <div />
+          <div className="km-modal-footer-right">
+            <button className="km-modal-cancel" onClick={onClose} disabled={saving}>
+              Cancelar
+            </button>
+            <button
+              className="km-modal-save"
+              onClick={() => void handleCreate()}
+              disabled={!name.trim() || saving}
+            >
+              {saving
+                ? (path ? "Creando y configurando…" : "Creando…")
+                : "Crear proyecto"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Project edit modal
 // ---------------------------------------------------------------------------
 
@@ -487,25 +682,27 @@ async function pickFolder(): Promise<string | null> {
   }
 }
 
-function ProjectSidebar({
-  projects, tasks, selectedId, onSelect, onCreate, onEdit, onDelete, onSetPath,
-}: {
-  projects:   KanbanProject[];
-  tasks:      KanbanTask[];
-  selectedId: string | null;
-  onSelect:   (id: string | null) => void;
-  onCreate:   (name: string, color: string) => void;
-  onEdit:     (id: string, patch: { name: string; description: string | null; color: string }) => void;
-  onDelete:   (id: string) => void;
-  onSetPath:  (id: string, path: string | null) => void;
-}) {
-  const [showForm,      setShowForm]      = useState(false);
-  const [newName,       setNewName]       = useState("");
-  const [newColor,      setNewColor]      = useState(PROJECT_COLORS[0]);
-  const [editingProject, setEditingProject] = useState<KanbanProject | null>(null);
-  const [menuAnchor,    setMenuAnchor]    = useState<{ id: string; x: number; y: number } | null>(null);
+const KIND_OPTIONS: ProjectKind[] = ["code", "personal", "other"];
 
-  // Close menu on outside click
+function ProjectSidebar({
+  projects, tasks, selectedId, collapsed,
+  onSelect, onOpenCreate, onEdit, onDelete, onSetPath, onArchive,
+}: {
+  projects:      KanbanProject[];
+  tasks:         KanbanTask[];
+  selectedId:    string | null;
+  collapsed:     boolean;
+  onSelect:      (id: string | null) => void;
+  onOpenCreate:  () => void;
+  onEdit:        (id: string, patch: { name: string; description: string | null; color: string }) => void;
+  onDelete:      (id: string) => void;
+  onSetPath:     (id: string, path: string | null) => void;
+  onArchive:     (id: string, status: ProjectStatus) => void;
+}) {
+  const [showArchived,   setShowArchived]   = useState(false);
+  const [editingProject, setEditingProject] = useState<KanbanProject | null>(null);
+  const [menuAnchor,     setMenuAnchor]     = useState<{ id: string; x: number; y: number } | null>(null);
+
   useEffect(() => {
     if (!menuAnchor) return;
     const close = () => setMenuAnchor(null);
@@ -521,30 +718,39 @@ function ProjectSidebar({
   }
 
   async function handlePickPath(pid: string) {
-    setMenuAnchor(null);
     const path = await pickFolder();
-    if (path !== null) onSetPath(pid, path);
-  }
-
-  function handleCreate() {
-    if (!newName.trim()) return;
-    onCreate(newName.trim(), newColor);
-    setNewName("");
-    setNewColor(PROJECT_COLORS[0]);
-    setShowForm(false);
+    if (path === null) return;
+    setMenuAnchor(null);
+    onSetPath(pid, path);
   }
 
   function countFor(id: string | null) {
-    if (id === null)           return tasks.length;
-    if (id === "unassigned")   return tasks.filter(t => !t.project_id).length;
+    if (id === null)         return tasks.length;
+    if (id === "unassigned") return tasks.filter(t => !t.project_id).length;
     return tasks.filter(t => t.project_id === id).length;
   }
+
+  const visibleProjects = projects.filter(p =>
+    showArchived ? true : p.status !== "archived",
+  );
+  const archivedCount = projects.filter(p => p.status === "archived").length;
+
+  if (collapsed) return null;
 
   return (
     <div className="km-sidebar">
       <div className="km-sidebar-header">
         <span className="km-sidebar-title">Proyectos</span>
-        <button className="km-sidebar-add" title="Nuevo proyecto" onClick={() => setShowForm(v => !v)}>+</button>
+        {archivedCount > 0 && (
+          <button
+            className={`km-sidebar-archived-toggle${showArchived ? " active" : ""}`}
+            title={showArchived ? "Ocultar archivados" : "Mostrar archivados"}
+            onClick={() => setShowArchived(v => !v)}
+          >
+            {archivedCount}
+          </button>
+        )}
+        <button className="km-sidebar-add" title="Nuevo proyecto" onClick={onOpenCreate}>+</button>
       </div>
 
       <div className="km-sidebar-nav">
@@ -566,62 +772,28 @@ function ProjectSidebar({
           <span className="km-nav-count">{countFor("unassigned")}</span>
         </button>
 
-        {projects.map(p => (
-          <div key={p.id} className={`km-nav-item km-nav-item--project${selectedId === p.id ? " km-nav-item--active" : ""}`}>
+        {visibleProjects.map(p => (
+          <div key={p.id} className={[
+            "km-nav-item km-nav-item--project",
+            selectedId === p.id   ? "km-nav-item--active"   : "",
+            p.status === "archived" ? "km-nav-item--archived" : "",
+          ].filter(Boolean).join(" ")}>
             <button className="km-nav-project-btn" onClick={() => onSelect(p.id)}>
               <span className="km-nav-dot" style={{ background: p.color }} />
-              <span
-                className="km-nav-label"
-                title={p.description ?? p.path ?? undefined}
-              >
+              <span className="km-nav-label" title={p.path ?? p.description ?? undefined}>
                 {p.name}
-                {p.path && <span className="km-nav-path-dot" title={p.path}>●</span>}
+              </span>
+              <span className="km-nav-kind-icon" title={PROJECT_KIND_LABELS[p.kind]}>
+                {PROJECT_KIND_ICONS[p.kind]}
               </span>
               <span className="km-nav-count">{countFor(p.id)}</span>
             </button>
-
-            {/* ⋮ context menu — rendered via portal to escape overflow:hidden */}
             <div className="km-nav-menu-wrap" onClick={e => e.stopPropagation()}>
-              <button
-                className="km-nav-menu-btn"
-                title="Opciones"
-                onClick={e => openMenu(e, p.id)}
-              >
-                ⋮
-              </button>
+              <button className="km-nav-menu-btn" title="Opciones" onClick={e => openMenu(e, p.id)}>⋮</button>
             </div>
           </div>
         ))}
       </div>
-
-      {showForm && (
-        <div className="km-project-form">
-          <input
-            className="km-project-input"
-            placeholder="Nombre del proyecto…"
-            value={newName}
-            autoFocus
-            onChange={e => setNewName(e.target.value)}
-            onKeyDown={e => { if (e.key === "Enter") handleCreate(); if (e.key === "Escape") setShowForm(false); }}
-          />
-          <div className="km-color-picker">
-            {PROJECT_COLORS.map(c => (
-              <button
-                key={c}
-                className={`km-color-dot${c === newColor ? " km-color-dot--active" : ""}`}
-                style={{ background: c }}
-                aria-label={`Color ${c}`}
-                aria-pressed={c === newColor}
-                onClick={() => setNewColor(c)}
-              />
-            ))}
-          </div>
-          <div className="km-project-form-actions">
-            <button className="km-project-confirm" onClick={handleCreate}>Crear</button>
-            <button className="km-project-cancel" onClick={() => setShowForm(false)}>Cancelar</button>
-          </div>
-        </div>
-      )}
 
       {editingProject && (
         <ProjectEditModal
@@ -631,7 +803,6 @@ function ProjectSidebar({
         />
       )}
 
-      {/* Context menu portaled to body to escape overflow:hidden containers */}
       {menuAnchor && createPortal(
         (() => {
           const p = projects.find(pr => pr.id === menuAnchor.id);
@@ -642,32 +813,33 @@ function ProjectSidebar({
               style={{ position: "fixed", left: menuAnchor.x, top: menuAnchor.y, zIndex: 99999 }}
               onPointerDown={e => e.stopPropagation()}
             >
-              <button
-                className="km-nav-menu-item"
-                onClick={() => { setEditingProject(p); setMenuAnchor(null); }}
-              >
+              <button className="km-nav-menu-item" onClick={() => { setEditingProject(p); setMenuAnchor(null); }}>
                 ✎ Editar proyecto
               </button>
-              <button
-                className="km-nav-menu-item"
-                onClick={() => void handlePickPath(p.id)}
-              >
+              <button className="km-nav-menu-item" onClick={() => void handlePickPath(p.id)}>
                 📁 {p.path ? "Cambiar carpeta" : "Vincular carpeta"}
               </button>
               {p.path && (
-                <button
-                  className="km-nav-menu-item"
-                  onClick={() => { onSetPath(p.id, null); setMenuAnchor(null); }}
-                >
+                <button className="km-nav-menu-item" onClick={() => { onSetPath(p.id, null); setMenuAnchor(null); }}>
                   ✕ Quitar ruta
                 </button>
               )}
               <div className="km-nav-menu-sep" />
               <button
+                className="km-nav-menu-item"
+                onClick={() => {
+                  onArchive(p.id, p.status === "archived" ? "active" : "archived");
+                  setMenuAnchor(null);
+                }}
+              >
+                {p.status === "archived" ? "↑ Restaurar" : "◻ Archivar"}
+              </button>
+              <div className="km-nav-menu-sep" />
+              <button
                 className="km-nav-menu-item km-nav-menu-item--danger"
                 onClick={() => confirm({
                   title: "Eliminar proyecto",
-                  message: `¿Eliminar el proyecto? Se perderán todas sus tareas.`,
+                  message: `¿Eliminar "${p.name}"? Se perderán todas sus tareas.`,
                   confirmLabel: "Eliminar",
                   danger: true,
                   onConfirm: () => { onDelete(p.id); setMenuAnchor(null); },
@@ -685,6 +857,51 @@ function ProjectSidebar({
 }
 
 // ---------------------------------------------------------------------------
+// Terminal launch helper
+// ---------------------------------------------------------------------------
+
+const TERMINAL_DEFAULT_POS:  [number, number] = [260, 80];
+const TERMINAL_DEFAULT_SIZE: [number, number] = [860, 480];
+
+function ensureTerminalWidget(): void {
+  const store = useDesktopStore.getState();
+  const existing = store.widgets.find(w => w.type === "terminal");
+  if (existing) {
+    if (existing.minimized) store.setMinimized(existing.id, false);
+    store.bringToFront(existing.id);
+  } else {
+    store.addWidget("terminal", TERMINAL_DEFAULT_POS, TERMINAL_DEFAULT_SIZE, {});
+  }
+}
+
+function buildAgentCommands(project: KanbanProject, platform: string): string[] {
+  const isWindows = platform === "windows";
+  const name = project.name;
+  const pid  = project.id;
+
+  // No inner double-quotes — cmd.exe cannot nest them reliably.
+  const prompt = [
+    `Eres un agente autonomo trabajando en el proyecto ${name} (project_id: ${pid}).`,
+    `Sigue estos pasos:`,
+    `1. Llama kanban_list_tasks con project_id ${pid} y status todo para ver las tareas pendientes.`,
+    `2. Para cada tarea: muevela a doing con kanban_move_task, implementala completamente, luego muevela a done.`,
+    `3. Usa canvas_send_event con agent.thinking y agent.progress para reportar tu avance en tiempo real.`,
+    `Si existe un archivo CLAUDE.md en el proyecto, leelo antes de comenzar.`,
+  ].join(" ");
+
+  // MCP is registered globally in ~/.claude.json at backend startup — no flag needed.
+  const claudeCmd = `claude "${prompt}"`;
+
+  if (!project.path) return [claudeCmd];
+
+  const cdCmd = isWindows
+    ? `cd /d "${project.path.replace(/\//g, "\\")}"`
+    : `cd "${project.path}"`;
+
+  return [cdCmd, claudeCmd];
+}
+
+// ---------------------------------------------------------------------------
 // Main widget
 // ---------------------------------------------------------------------------
 
@@ -694,8 +911,11 @@ export function KanbanWidget({ id }: WidgetProps) {
 
   const rootRef   = useRef<HTMLDivElement>(null);
   const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [isNarrow,    setIsNarrow]    = useState(false);
-  const [agentActive, setAgentActive] = useState(false);
+  const [isNarrow,            setIsNarrow]            = useState(false);
+  const [sidebarCollapsed,    setSidebarCollapsed]    = useState(false);
+  const [knowledgePanelOpen,  setKnowledgePanelOpen]  = useState(false);
+  const [agentActive,         setAgentActive]         = useState(false);
+  const [showCreateModal,     setShowCreateModal]      = useState(false);
   const [activeTab,   setActiveTab]   = useState<TaskStatus>("todo");
   const [modalTask,   setModalTask]   = useState<KanbanTask | null>(null);
   const [activeTask,  setActiveTask]  = useState<KanbanTask | null>(null);
@@ -851,24 +1071,65 @@ export function KanbanWidget({ id }: WidgetProps) {
   const visibleColumns = isNarrow ? COLUMNS.filter(c => c.id === activeTab) : COLUMNS;
   const hasSidebar     = !isNarrow;
 
+  const selectedProject = kanban.selectedProjectId
+    ? kanban.projects.find(p => p.id === kanban.selectedProjectId) ?? null
+    : null;
+
+  async function handleRunAgent() {
+    if (!selectedProject) return;
+    const { platform } = await getSystemInfo();
+    ensureTerminalWidget();
+    const commands = buildAgentCommands(selectedProject, platform);
+    // Delay so the terminal widget has time to mount and connect before receiving commands.
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("elodyne:terminal-exec", { detail: { commands } }));
+    }, 600);
+  }
+
   return (
     <div className={`km-root${isNarrow ? " km-root--narrow" : ""}`} ref={rootRef}>
 
       {hasSidebar && (
-        <ProjectSidebar
-          projects={kanban.projects}
-          tasks={kanban.tasks}
-          selectedId={kanban.selectedProjectId}
-          onSelect={kanban.selectProject}
-          onCreate={(name, color) => void kanban.createProject(name, color)}
-          onEdit={(pid, patch)    => void kanban.updateProject(pid, patch)}
-          onDelete={(pid)         => void kanban.deleteProject(pid)}
-          onSetPath={(pid, path)  => void kanban.updateProject(pid, { path })}
-        />
+        <>
+          {/* Collapse toggle — tab on the right edge of the sidebar area */}
+          <button
+            className={`km-sidebar-collapse-btn${sidebarCollapsed ? " km-sidebar-collapse-btn--collapsed" : ""}`}
+            title={sidebarCollapsed ? "Expandir proyectos" : "Colapsar proyectos"}
+            onClick={() => setSidebarCollapsed(v => !v)}
+          >
+            {sidebarCollapsed ? "›" : "‹"}
+          </button>
+          <div className={`km-sidebar-wrap${sidebarCollapsed ? " km-sidebar-wrap--collapsed" : ""}`}>
+            <ProjectSidebar
+              projects={kanban.projects}
+              tasks={kanban.tasks}
+              selectedId={kanban.selectedProjectId}
+              collapsed={sidebarCollapsed}
+              onSelect={kanban.selectProject}
+              onOpenCreate={() => setShowCreateModal(true)}
+              onEdit={(pid, patch)    => void kanban.updateProject(pid, patch)}
+              onDelete={(pid)         => void kanban.deleteProject(pid)}
+              onSetPath={(pid, path)  => void kanban.updateProject(pid, { path })}
+              onArchive={(pid, status) => void kanban.updateProject(pid, { status })}
+            />
+          </div>
+        </>
       )}
 
       <div className="km-main">
         <div className="km-header">
+          {/* Show selected project chip when sidebar is collapsed */}
+          {sidebarCollapsed && selectedProject && (
+            <button
+              className="km-header-project-chip"
+              style={{ "--project-color": selectedProject.color } as React.CSSProperties}
+              title={`Proyecto: ${selectedProject.name}`}
+              onClick={() => setSidebarCollapsed(false)}
+            >
+              <span className="km-header-project-dot" />
+              <span className="km-header-project-name">{selectedProject.name}</span>
+            </button>
+          )}
           <span className="km-header-title">Tareas</span>
           {agentActive && projectAgentSlots.length === 0 && (
             <span className="km-agent-active" aria-label="Agente operando en el tablero">
@@ -903,6 +1164,24 @@ export function KanbanWidget({ id }: WidgetProps) {
                 <span className="km-global-sep">/</span>
                 {totalCards}
               </span>
+            )}
+            {selectedProject && (
+              <button
+                className={`km-knowledge-toggle${knowledgePanelOpen ? " km-knowledge-toggle--active" : ""}`}
+                title={knowledgePanelOpen ? "Ocultar conocimiento" : "Ver conocimiento del proyecto"}
+                onClick={() => setKnowledgePanelOpen(v => !v)}
+              >
+                ◈
+              </button>
+            )}
+            {selectedProject && (
+              <button
+                className="km-run-agent-btn"
+                title={`Ejecutar agente en "${selectedProject.name}"`}
+                onClick={handleRunAgent}
+              >
+                ▶
+              </button>
             )}
             <button
               className="km-header-add"
@@ -1012,6 +1291,19 @@ export function KanbanWidget({ id }: WidgetProps) {
             setModalTask(null);
           }}
           onDelete={tid => { void kanban.deleteTask(tid); setModalTask(null); }}
+        />
+      )}
+
+      {showCreateModal && (
+        <ProjectCreateModal
+          onClose={() => setShowCreateModal(false)}
+          onCreate={async (name, color, kind, path, stack, conventions) => {
+            const project = await kanban.createProject(name, color, kind, path, stack, conventions);
+            if (project) {
+              if (path) await kanban.setupAgents(project.id);
+              kanban.selectProject(project.id);
+            }
+          }}
         />
       )}
     </div>

@@ -3,6 +3,7 @@ import { apiDelete, apiGet, apiPatch, apiPatchVoid, apiPost, apiPostVoid } from 
 import type {
   KanbanProject, KanbanTask, TaskPriority, TaskStatus,
 } from "./types";
+import type { ProjectKind, ProjectStatus } from "../../lib/types/project";
 
 // ---------------------------------------------------------------------------
 // State
@@ -124,12 +125,21 @@ export function useKanban() {
 
   // ── Projects ───────────────────────────────────────────────────────────────
 
-  const createProject = useCallback(async (name: string, color: string) => {
+  const createProject = useCallback(async (
+    name:         string,
+    color:        string,
+    kind?:        ProjectKind,
+    path?:        string,
+    stack?:       string,
+    conventions?: string,
+  ) => {
     try {
-      // Kanban-created projects are kind="code" by default; the user can change
-      // the kind from the master Projects widget.
       const project = await apiPost<KanbanProject>("/api/v1/projects", {
-        name, color, kind: "code",
+        name, color,
+        kind: kind ?? "code",
+        ...(path        ? { path }        : {}),
+        ...(stack       ? { stack }       : {}),
+        ...(conventions ? { conventions } : {}),
       });
       dispatch({ type: "ADD_PROJECT", project });
       return project;
@@ -138,7 +148,23 @@ export function useKanban() {
     }
   }, []);
 
-  const updateProject = useCallback(async (id: string, patch: { name?: string; color?: string; description?: string | null; path?: string | null }) => {
+  const setupAgents = useCallback(async (projectId: string): Promise<string> => {
+    const res = await apiPost<{ content: { type: string; text: string }[]; isError: boolean }>(
+      "/api/v1/mcp/call",
+      { name: "project_setup_agents", arguments: { project_id: projectId } },
+    );
+    if (res.isError) throw new Error(res.content[0]?.text ?? "setup failed");
+    return res.content[0]?.text ?? "";
+  }, []);
+
+  const updateProject = useCallback(async (id: string, patch: {
+    name?:        string;
+    color?:       string;
+    description?: string | null;
+    path?:        string | null;
+    kind?:        ProjectKind;
+    status?:      ProjectStatus;
+  }) => {
     try {
       await apiPatchVoid(`/api/v1/projects/${id}`, patch);
       dispatch({ type: "UPDATE_PROJECT", id, patch });
@@ -248,7 +274,7 @@ export function useKanban() {
   return {
     ...state,
     visibleTasks,
-    createProject, updateProject, deleteProject, selectProject,
+    createProject, setupAgents, updateProject, deleteProject, selectProject,
     createTask, updateTask, moveTask, reorderTasks, deleteTask,
     reload: fetchTasks,
   };

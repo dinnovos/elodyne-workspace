@@ -19,8 +19,8 @@
 
   /* Text */
   --text-primary:   #d4d4d4;
-  --text-secondary: rgba(212, 212, 212, 0.65);
-  --text-muted:     rgba(212, 212, 212, 0.48);
+  --text-secondary: #d4d4d4;
+  --text-muted:     #a3a3a3;
 
   /* Accent — VS Code blue */
   --accent:             #007acc;
