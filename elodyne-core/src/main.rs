@@ -30,7 +30,7 @@ mod agent_config;
 mod routes;
 mod state;
 
-use routes::{canvas, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, terminal};
+use routes::{canvas, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, terminal, users};
 use state::AppState;
 
 #[tokio::main]
@@ -67,7 +67,8 @@ async fn main() -> anyhow::Result<()> {
     let canvas_settings = Arc::new(elodyne_memory::CanvasSettingsStore::new(surreal.clone()));
     let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
     let kanban          = Arc::new(elodyne_memory::KanbanStore::new(surreal.clone()));
-    let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal));
+    let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal.clone()));
+    let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal));
 
     let state = AppState {
         store,
@@ -75,6 +76,7 @@ async fn main() -> anyhow::Result<()> {
         projects,
         kanban,
         learnings,
+        users: users_store,
         user_id,
         mcp_sessions: mcp_sse::new_sessions(),
         canvas_channel: canvas::new_canvas_channel(),
@@ -128,6 +130,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/learnings",                       get(learnings::list).post(learnings::create))
         .route("/api/v1/learnings/search",                get(learnings::search))
         .route("/api/v1/learnings/{id}",                  patch(learnings::update).delete(learnings::delete))
+        // User profile + onboarding
+        .route("/api/v1/user",                            get(users::get_user).post(users::create_user).patch(users::update_user))
         // MCP REST (debug)
         .route("/api/v1/mcp/tools",                       get(mcp::list_tools))
         .route("/api/v1/mcp/call",                        post(mcp::call_tool).layer(DefaultBodyLimit::max(256 * 1024)))

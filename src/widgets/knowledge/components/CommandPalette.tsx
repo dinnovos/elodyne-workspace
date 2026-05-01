@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { KnowledgeNode } from "../types";
-import { NodeTypeIcon } from "./NodeTypeIcon";
+import { NodeTypeIcon } from "../NodeTypeIcon";
 import "./CommandPalette.css";
 
 interface CommandPaletteProps {

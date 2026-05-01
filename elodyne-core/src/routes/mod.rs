@@ -7,3 +7,4 @@ pub mod mcp;
 pub mod mcp_sse;
 pub mod projects;
 pub mod terminal;
+pub mod users;

@@ -7,8 +7,6 @@
 // Retrieval: dense embedding similarity via SurrealDB HNSW vector index +
 // optional full-text search on the summary field.
 //
-// Replaces the previous LanceDB implementation with no public API changes.
-
 use serde::{Deserialize, Serialize};
 use surrealdb::Surreal;
 use surrealdb::engine::local::Db;
@@ -19,7 +17,7 @@ use crate::surreal_db::{SurrealDb, rebuild_span_vector_index};
 use crate::traits::MemoryError;
 
 // ---------------------------------------------------------------------------
-// Public types (unchanged from LanceDB version)
+// Public types
 // ---------------------------------------------------------------------------
 
 /// A single topic ready to be inserted into the buffer.

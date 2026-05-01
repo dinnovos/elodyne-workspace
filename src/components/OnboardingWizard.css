@@ -1,0 +1,422 @@
+/* OnboardingWizard — full-screen elegant modal */
+
+.onboarding-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: ob-fade-in 0.35s ease;
+}
+
+@keyframes ob-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* ── Card ── */
+
+.onboarding-card {
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  background: #1e1e1e;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 16px;
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.80);
+  overflow: hidden;
+  animation: ob-slide-up 0.40s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes ob-slide-up {
+  from { opacity: 0; transform: translateY(24px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0)    scale(1);    }
+}
+
+/* ── Progress bar ── */
+
+.onboarding-progress {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.onboarding-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #007acc, #4db6f0);
+  transition: width 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+  border-radius: 0 2px 2px 0;
+}
+
+/* ── Body ── */
+
+.onboarding-body {
+  padding: 40px 44px 36px;
+}
+
+.onboarding-step-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: #007acc;
+  margin-bottom: 10px;
+}
+
+.onboarding-title {
+  font-size: 22px;
+  font-weight: 600;
+  color: #d4d4d4;
+  margin: 0 0 8px;
+  line-height: 1.3;
+}
+
+.onboarding-subtitle {
+  font-size: 13.5px;
+  color: #8c8c8c;
+  margin: 0 0 28px;
+  line-height: 1.6;
+}
+
+/* ── Input ── */
+
+.onboarding-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(60, 60, 60, 0.40);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  padding: 11px 14px;
+  font-size: 15px;
+  color: #d4d4d4;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  margin-bottom: 8px;
+}
+
+.onboarding-input::placeholder {
+  color: #5a5a5a;
+}
+
+.onboarding-input:focus {
+  border-color: rgba(0, 122, 204, 0.60);
+  box-shadow: 0 0 0 3px rgba(0, 122, 204, 0.12);
+}
+
+/* ── Area chips ── */
+
+.onboarding-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.onboarding-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+  color: #a3a3a3;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.18s;
+  user-select: none;
+}
+
+.onboarding-chip:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #d4d4d4;
+}
+
+.onboarding-chip.selected {
+  border-color: rgba(0, 122, 204, 0.50);
+  background: rgba(0, 122, 204, 0.12);
+  color: #4db6f0;
+}
+
+.onboarding-chip.locked {
+  border-color: rgba(0, 122, 204, 0.30);
+  background: rgba(0, 122, 204, 0.08);
+  color: #4db6f0;
+  opacity: 0.7;
+  cursor: default;
+}
+
+.onboarding-chip-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+
+/* ── Custom area input ── */
+
+.onboarding-add-area {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.onboarding-add-area input {
+  flex: 1;
+  background: rgba(60, 60, 60, 0.40);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: #d4d4d4;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.onboarding-add-area input:focus {
+  border-color: rgba(0, 122, 204, 0.60);
+}
+
+.onboarding-add-area input::placeholder {
+  color: #5a5a5a;
+}
+
+.onboarding-add-area button {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d4d4;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.18s;
+}
+
+.onboarding-add-area button:hover {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+/* ── Project kind selector ── */
+
+.onboarding-kind-group {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.onboarding-kind-btn {
+  flex: 1;
+  padding: 10px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
+  color: #a3a3a3;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: center;
+  transition: all 0.18s;
+}
+
+.onboarding-kind-btn:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #d4d4d4;
+}
+
+.onboarding-kind-btn.selected {
+  border-color: rgba(0, 122, 204, 0.50);
+  background: rgba(0, 122, 204, 0.12);
+  color: #4db6f0;
+}
+
+/* ── Color picker ── */
+
+.onboarding-colors {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.onboarding-color-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  cursor: pointer;
+  border: 2px solid transparent;
+  transition: transform 0.18s, border-color 0.18s;
+}
+
+.onboarding-color-dot:hover {
+  transform: scale(1.15);
+}
+
+.onboarding-color-dot.selected {
+  border-color: #ffffff;
+  transform: scale(1.15);
+}
+
+/* ── Footer ── */
+
+.onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 32px;
+}
+
+.onboarding-footer-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.onboarding-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background 0.2s, transform 0.2s;
+}
+
+.onboarding-dot.active {
+  background: #007acc;
+  transform: scale(1.3);
+}
+
+.onboarding-btn-primary {
+  padding: 10px 24px;
+  border-radius: 8px;
+  border: none;
+  background: #007acc;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.18s, transform 0.12s, opacity 0.18s;
+}
+
+.onboarding-btn-primary:hover:not(:disabled) {
+  background: #0090ee;
+}
+
+.onboarding-btn-primary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.onboarding-btn-primary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ── Step 4 — celebration ── */
+
+.onboarding-celebration {
+  text-align: center;
+  padding: 8px 0 16px;
+}
+
+.onboarding-celebration-icon {
+  font-size: 52px;
+  margin-bottom: 16px;
+  display: block;
+  animation: ob-pop 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes ob-pop {
+  from { transform: scale(0.5); opacity: 0; }
+  to   { transform: scale(1);   opacity: 1; }
+}
+
+.onboarding-graph-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  margin: 20px 0 28px;
+  flex-wrap: wrap;
+}
+
+.onboarding-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  animation: ob-node-in 0.4s ease both;
+}
+
+.onboarding-node:nth-child(1) { animation-delay: 0.05s; }
+.onboarding-node:nth-child(3) { animation-delay: 0.15s; }
+.onboarding-node:nth-child(5) { animation-delay: 0.25s; }
+.onboarding-node:nth-child(7) { animation-delay: 0.35s; }
+
+@keyframes ob-node-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to   { opacity: 1; transform: scale(1);   }
+}
+
+.onboarding-node-circle {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+}
+
+.onboarding-node-circle.root {
+  background: rgba(0, 122, 204, 0.20);
+  border-color: rgba(0, 122, 204, 0.50);
+  width: 54px;
+  height: 54px;
+  font-size: 22px;
+}
+
+.onboarding-node-label {
+  font-size: 10px;
+  color: #6a6a6a;
+  max-width: 56px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.onboarding-edge {
+  width: 20px;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  margin-bottom: 20px;
+  animation: ob-edge-in 0.3s ease both;
+  animation-delay: 0.1s;
+}
+
+@keyframes ob-edge-in {
+  from { width: 0; opacity: 0; }
+  to   { width: 20px; opacity: 1; }
+}
+
+/* ── Error text ── */
+
+.onboarding-error {
+  font-size: 12px;
+  color: #f44747;
+  margin-top: 6px;
+  min-height: 16px;
+}
+
+/* ── Loading spinner ── */
+
+.onboarding-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}

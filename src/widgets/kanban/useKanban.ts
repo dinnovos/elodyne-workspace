@@ -66,8 +66,9 @@ const INITIAL: KanbanState = {
 // Hook
 // ---------------------------------------------------------------------------
 
-export function useKanban() {
+export function useKanban(initialProjectId?: string) {
   const [state, dispatch] = useReducer(reducer, INITIAL);
+  const initialApplied = useRef(false);
 
   const fetchTasks = useCallback(async () => {
     try {
@@ -111,6 +112,17 @@ export function useKanban() {
 
   const fetchAllRef = useRef(fetchAll);
   useEffect(() => { fetchAllRef.current = fetchAll; }, [fetchAll]);
+
+  // Apply initialProjectId once after first project load.
+  useEffect(() => {
+    if (!initialProjectId || initialApplied.current) return;
+    if (state.projects.length === 0) return;
+    const exists = state.projects.some(p => p.id === initialProjectId);
+    if (exists) {
+      dispatch({ type: "SELECT_PROJECT", id: initialProjectId });
+      initialApplied.current = true;
+    }
+  }, [initialProjectId, state.projects]);
 
   useEffect(() => {
     const handler = (e: Event) => {

@@ -8,9 +8,10 @@
 // Database:  memory
 //
 // Tables:
-//   span_buffer     — episodic conversation spans (replaces LanceDB)
-//   knowledge_node  — knowledge graph nodes (new)
-//   links           — typed edges between knowledge_node records (new)
+//   span_buffer     — episodic conversation spans
+//   knowledge_node  — knowledge graph nodes
+//   links           — typed edges between knowledge_node records
+//   users           — single-user profile + onboarding state
 
 use std::path::Path;
 use std::sync::Arc;
@@ -71,6 +72,7 @@ DEFINE FIELD aliases    ON TABLE knowledge_node TYPE array<string> DEFAULT [];
 DEFINE FIELD properties ON TABLE knowledge_node FLEXIBLE TYPE object DEFAULT {};
 DEFINE FIELD embedding     ON TABLE knowledge_node TYPE option<array<float>>;
 DEFINE FIELD user_id       ON TABLE knowledge_node TYPE string;
+DEFINE FIELD project_id    ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD created_by      ON TABLE knowledge_node TYPE string DEFAULT 'user';
 DEFINE FIELD created_by_name ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD agent_context   ON TABLE knowledge_node TYPE option<string>;
@@ -201,6 +203,19 @@ DEFINE INDEX al_content_fts ON TABLE agent_learnings
 ";
 
 // ---------------------------------------------------------------------------
+// Schema SQL — users (single-user profile + onboarding)
+// ---------------------------------------------------------------------------
+
+const USERS_SCHEMA: &str = "
+DEFINE TABLE users SCHEMAFULL;
+DEFINE FIELD name                 ON TABLE users TYPE string;
+DEFINE FIELD root_node_id         ON TABLE users TYPE option<string>;
+DEFINE FIELD onboarding_completed ON TABLE users TYPE bool DEFAULT false;
+DEFINE FIELD created_at           ON TABLE users TYPE datetime;
+DEFINE FIELD updated_at           ON TABLE users TYPE datetime;
+";
+
+// ---------------------------------------------------------------------------
 // Connection factory
 // ---------------------------------------------------------------------------
 
@@ -295,6 +310,14 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         .await
         .map_err(|e| {
             let msg = format!("agent_learnings schema init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
+    db.query(USERS_SCHEMA)
+        .await
+        .map_err(|e| {
+            let msg = format!("users schema init failed: {e}");
             tracing::error!("{msg}");
             MemoryError::Storage(msg)
         })?;

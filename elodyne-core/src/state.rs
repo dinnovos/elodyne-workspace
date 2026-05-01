@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use elodyne_memory::{
     AgentLearningsStore, CanvasSettingsStore, KanbanStore, KnowledgeStore, ProjectStore,
+    UserStore,
 };
 
 use crate::routes::canvas::{CanvasChannel, CanvasState, PendingLayout};
@@ -14,6 +15,7 @@ pub struct AppState {
     pub projects:        Arc<ProjectStore>,
     pub kanban:          Arc<KanbanStore>,
     pub learnings:       Arc<AgentLearningsStore>,
+    pub users:           Arc<UserStore>,
     pub user_id:         String,
     pub mcp_sessions:    McpSessions,
     pub canvas_channel:  CanvasChannel,

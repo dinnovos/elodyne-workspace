@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { KnowledgeNode, NodeType } from "../types";
 import { ALL_NODE_TYPES, NODE_TYPE_LABELS, NODE_TYPE_COLORS } from "../types";
-import { NodeTypeIcon } from "../components/NodeTypeIcon";
+import { NodeTypeIcon } from "../NodeTypeIcon";
 import type { CreateNodeBody } from "../api";
 import "./ListView.css";
 

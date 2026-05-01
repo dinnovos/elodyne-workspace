@@ -36,22 +36,6 @@ chrono = { version = "0.4", features = ["serde"] }
 # UUIDs
 uuid = { version = "1", features = ["v4", "serde"] }
 
-# Database (legacy sync driver — kept for entity/fact stores)
-rusqlite = { version = "0.32", features = ["bundled"] }
-
-# Async database driver
-sqlx = { version = "0.8", features = [
-    "runtime-tokio-rustls",
-    "sqlite",
-    "postgres",
-    "any",
-    "chrono",
-    "uuid",
-] }
-
-# pgvector (used by elodyne-memory even if sqlite backend is active)
-pgvector = { version = "0.4", features = ["sqlx"] }
-
 # Embedded multi-model database
 surrealdb = { version = "2", features = ["kv-surrealkv"] }
 

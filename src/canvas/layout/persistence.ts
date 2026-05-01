@@ -12,6 +12,15 @@ export async function saveLayout(layout: DesktopLayout): Promise<void> {
   }
 }
 
+export async function clearLayout(): Promise<void> {
+  if (IS_TAURI) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("save_layout", { layout: "" }).catch(() => {});
+  } else {
+    localStorage.removeItem(LS_KEY);
+  }
+}
+
 export async function loadLayout(): Promise<DesktopLayout | null> {
   try {
     if (IS_TAURI) {
