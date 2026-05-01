@@ -37,8 +37,8 @@
 
 .pgt-search {
   padding: 5px 28px 5px 26px;
-  background: rgba(255,255,255,0.05);
-  border: 1px solid rgba(255,255,255,0.08);
+  background: var(--bg-hover);
+  border: 1px solid var(--border-default);
   border-radius: 20px;
   color: var(--text-primary);
   font-size: 12px;
@@ -48,7 +48,7 @@
 }
 .pgt-search:focus {
   border-color: var(--accent-bright);
-  background: rgba(255,255,255,0.07);
+  background: var(--bg-input);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-bright) 15%, transparent);
 }
 .pgt-search::placeholder { color: var(--text-muted); }
@@ -106,9 +106,9 @@
   align-items: center;
   gap: 5px;
   padding: 5px 12px;
-  border: 1px solid rgba(255,255,255,0.1);
+  border: 1px solid var(--border-default);
   border-radius: 20px;
-  background: rgba(255,255,255,0.04);
+  background: var(--bg-hover);
   color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
@@ -129,7 +129,7 @@
 
 .pgt-create-input {
   padding: 5px 10px;
-  background: rgba(255,255,255,0.05);
+  background: var(--bg-input);
   border: 1px solid var(--accent-bright);
   border-radius: 6px;
   color: var(--text-primary);
@@ -156,7 +156,7 @@
 .pgt-create-cancel {
   padding: 5px 8px;
   background: transparent;
-  border: 1px solid rgba(255,255,255,0.08);
+  border: 1px solid var(--border-default);
   border-radius: 6px;
   color: var(--text-muted);
   font-size: 11px;
@@ -204,7 +204,7 @@
 .pgt-spinner {
   width: 28px;
   height: 28px;
-  border: 2px solid rgba(255,255,255,0.08);
+  border: 2px solid var(--border-default);
   border-top-color: var(--accent-bright);
   border-radius: 50%;
   animation: pgt-spin 0.8s linear infinite;
@@ -255,7 +255,7 @@
 }
 
 .pgt-detail::-webkit-scrollbar { width: 3px; }
-.pgt-detail::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+.pgt-detail::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 2px; }
 
 /* Accent glow strip at top of panel */
 .pgt-detail-glow {
@@ -300,9 +300,9 @@
 .pgt-detail-close {
   width: 24px;
   height: 24px;
-  border: 1px solid rgba(255,255,255,0.08);
+  border: 1px solid var(--border-default);
   border-radius: 6px;
-  background: rgba(255,255,255,0.04);
+  background: var(--bg-hover);
   color: var(--text-muted);
   cursor: pointer;
   display: flex;
@@ -312,9 +312,9 @@
   flex-shrink: 0;
 }
 .pgt-detail-close:hover {
-  background: rgba(255,255,255,0.08);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
   color: var(--text-primary);
-  border-color: rgba(255,255,255,0.14);
+  border-color: var(--border-strong);
 }
 
 .pgt-detail-title {
@@ -322,7 +322,7 @@
   box-sizing: border-box;
   background: transparent;
   border: none;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
+  border-bottom: 1px solid var(--border-default);
   color: var(--text-primary);
   font-size: 14px;
   font-weight: 600;
@@ -343,8 +343,8 @@
   font-size: 10px;
   padding: 2px 7px;
   border-radius: 20px;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(255,255,255,0.08);
+  background: var(--bg-hover);
+  border: 1px solid var(--border-default);
   color: var(--text-secondary);
 }
 
@@ -353,8 +353,8 @@
   width: 100%;
   box-sizing: border-box;
   min-height: 130px;
-  background: rgba(255,255,255,0.03);
-  border: 1px solid rgba(255,255,255,0.07);
+  background: var(--bg-hover);
+  border: 1px solid var(--border-default);
   border-radius: 8px;
   color: var(--text-primary);
   font-size: 12px;
@@ -383,8 +383,8 @@
   gap: 5px;
   padding: 4px 10px;
   border-radius: 20px;
-  border: 1px solid rgba(255,255,255,0.10);
-  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--border-default);
+  background: var(--bg-hover);
   color: var(--text-muted);
   font-size: 10px;
   cursor: pointer;
