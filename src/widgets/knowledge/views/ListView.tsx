@@ -83,7 +83,7 @@ export function ListView({
           <input
             className="lv-search"
             type="text"
-            placeholder="Buscar notas..."
+            placeholder="Buscar nodos… (mín. 2 caracteres)"
             value={searchQuery}
             onChange={e => onSearchChange(e.target.value)}
           />

@@ -483,7 +483,7 @@ export function ProjectGraphTab({ projectId }: Props) {
           </svg>
           <input
             className="pgt-search"
-            placeholder="Buscar nodo…"
+            placeholder="Filtrar nodos…"
             value={search}
             onChange={e => setSearch(e.target.value)}
           />

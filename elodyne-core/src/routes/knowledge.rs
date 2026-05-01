@@ -328,19 +328,19 @@ pub async fn search_nodes(
     State(state): State<AppState>,
     Query(q): Query<SearchQuery>,
 ) -> impl IntoResponse {
-    if q.q.trim().is_empty() {
-        return bad_request("query 'q' cannot be empty").into_response();
+    let query = q.q.trim().to_string();
+    if query.len() < 2 {
+        return bad_request("query 'q' must be at least 2 characters").into_response();
     }
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
     let limit = q.limit.unwrap_or(10).clamp(1, 50);
-    match state.store.search_text(&q.q, &uid, limit).await {
+    match state.store.search_text(&query, &uid, limit).await {
         Ok(hits) => {
             let results: Vec<SearchHitResponse> = hits
                 .into_iter()
                 .map(|h| SearchHitResponse { node: h.node, score: h.score, highlights: h.highlights })
                 .collect();
             let count = results.len();
-            let query = q.q.clone();
             (StatusCode::OK, Json(serde_json::json!({ "results": results, "count": count, "query": query }))).into_response()
         }
         Err(e) => internal_error(e).into_response(),

@@ -142,6 +142,7 @@ pub async fn canvas_ws_handler(
 }
 
 async fn handle_socket(mut socket: WebSocket, state: AppState) {
+    tracing::info!("canvas WebSocket connected");
     let mut rx = state.canvas_channel.subscribe();
 
     // On connect: load persisted settings from DB and send as set_layout.
@@ -208,6 +209,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                         if let Ok(val) = serde_json::from_str::<Value>(&text) {
                             if val.get("type").and_then(|t| t.as_str()) == Some("state") {
                                 if let Some(canvas) = val.get("canvas") {
+                                    tracing::debug!("canvas state snapshot received from frontend");
                                     *state.canvas_state.lock().await = Some(canvas.clone());
 
                                     // Extract theme, background, and layout for persistence.
@@ -252,6 +254,8 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
             }
         }
     }
+
+    tracing::info!("canvas WebSocket disconnected");
 
     // Socket closed — abort any pending save (data already sent before close).
     if let Some(h) = save_handle.lock().await.take() {

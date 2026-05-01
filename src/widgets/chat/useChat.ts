@@ -4,7 +4,7 @@ import { notifySessionStarted } from "../_shared/sessionEvents";
 import type { ChatState, Message, SseEvent, ToolCall } from "./types";
 
 function msgId(): string {
-  return `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return `m-${crypto.randomUUID()}`;
 }
 
 function parseSseLine(line: string): SseEvent | null {
@@ -155,6 +155,19 @@ export function useChat(sessionId: string, userId?: string) {
           }
         }
       }
+
+      // Safety net: if the server closed the connection without sending a done/error
+      // event (e.g. restart, network drop), salvage whatever is in the buffer.
+      setState(s => {
+        if (!s.streaming) return s;
+        const content = s.streamBuffer.trim();
+        if (content) {
+          const msg: Message = { id: msgId(), role: "assistant", content, createdAt: new Date() };
+          return { ...s, messages: [...s.messages, msg], streaming: false, streamBuffer: "", activeTool: null };
+        }
+        return { ...s, streaming: false, streamBuffer: "", activeTool: null };
+      });
+
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
       setState(s => ({
