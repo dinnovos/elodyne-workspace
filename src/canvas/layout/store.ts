@@ -7,11 +7,11 @@ import { PAN_ENABLED } from "../engine/viewport";
 import { registry } from "../registry/registry";
 
 function uid(): string {
-  return `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  return `w-${crypto.randomUUID()}`;
 }
 
 function cid(): string {
-  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+  return `c-${crypto.randomUUID()}`;
 }
 
 function sanitizeWidgets(widgets: WidgetRecord[]): WidgetRecord[] {

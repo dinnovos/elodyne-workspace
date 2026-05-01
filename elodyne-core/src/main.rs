@@ -21,9 +21,10 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::http::Method;
+use axum::http::{HeaderValue, Method};
 use axum::routing::{delete, get, patch, post, put};
-use tower_http::cors::{Any, CorsLayer};
+use tokio::sync::Semaphore;
+use tower_http::cors::CorsLayer;
 use tracing_subscriber::EnvFilter;
 
 mod agent_config;
@@ -78,16 +79,26 @@ async fn main() -> anyhow::Result<()> {
         learnings,
         users: users_store,
         user_id,
-        mcp_sessions: mcp_sse::new_sessions(),
+        mcp_sessions:   mcp_sse::new_sessions(),
         canvas_channel: canvas::new_canvas_channel(),
-        canvas_state: canvas::new_canvas_state(),
+        canvas_state:   canvas::new_canvas_state(),
         pending_layout: canvas::new_pending_layout(),
+        tool_semaphore: Arc::new(Semaphore::new(8)),
     };
 
     let cors = CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(tower_http::cors::AllowOrigin::predicate(
+            |origin: &HeaderValue, _req| {
+                let s = origin.to_str().unwrap_or("");
+                s.starts_with("http://localhost")
+                    || s.starts_with("http://127.0.0.1")
+                    || s == "tauri://localhost"
+                    || s.starts_with("http://tauri.localhost")
+                    || s.starts_with("https://tauri.localhost")
+            },
+        ))
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::PUT, Method::OPTIONS])
-        .allow_headers(Any);
+        .allow_headers(tower_http::cors::Any);
 
     let app = Router::new()
         // Health + system info
@@ -109,11 +120,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects",                 get(projects::list).post(projects::create))
         .route("/api/v1/projects/resolve",         post(projects::resolve))
         .route("/api/v1/projects/{id}",            get(projects::get).patch(projects::update).delete(projects::delete))
-        // Kanban tasks
+        // Kanban tasks  (static routes MUST precede parameterised {id} routes)
         .route("/api/v1/kanban/tasks",             get(kanban::list_tasks).post(kanban::create_task))
+        .route("/api/v1/kanban/tasks/reorder",     post(kanban::reorder_tasks))
         .route("/api/v1/kanban/tasks/{id}",        patch(kanban::update_task).delete(kanban::delete_task))
         .route("/api/v1/kanban/tasks/{id}/move",   post(kanban::move_task))
-        .route("/api/v1/kanban/tasks/reorder",     post(kanban::reorder_tasks))
         // Canvas control (declarative)
         .route("/api/v1/canvas/ws",                       get(canvas::canvas_ws_handler))
         .route("/api/v1/canvas/state",                    get(canvas::get_state))

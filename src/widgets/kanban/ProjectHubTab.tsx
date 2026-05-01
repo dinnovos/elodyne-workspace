@@ -27,9 +27,10 @@ export function ProjectHubTab({ project }: Props) {
   const [content,  setContent]  = useState("");
   const [tagInput, setTagInput] = useState("");
   const [tags,     setTags]     = useState<string[]>([]);
-  const [dirty,    setDirty]    = useState(false);
-  const [saving,   setSaving]   = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [dirty,     setDirty]     = useState(false);
+  const [saving,    setSaving]    = useState(false);
+  const [creating,  setCreating]  = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -53,6 +54,7 @@ export function ProjectHubTab({ project }: Props) {
   const handleSave = useCallback(async () => {
     if (!projectNode || !dirty || saving) return;
     setSaving(true);
+    setSaveError(null);
     try {
       await updateNode(projectNode.id, {
         title:   title.trim() || projectNode.title,
@@ -60,6 +62,8 @@ export function ProjectHubTab({ project }: Props) {
         tags,
       });
       setDirty(false);
+    } catch (e) {
+      setSaveError(String(e));
     } finally {
       setSaving(false);
     }
@@ -67,6 +71,7 @@ export function ProjectHubTab({ project }: Props) {
 
   const handleCreate = useCallback(async () => {
     setCreating(true);
+    setSaveError(null);
     try {
       await createNode({
         title:      project.name,
@@ -76,6 +81,8 @@ export function ProjectHubTab({ project }: Props) {
         tags:       ["proyecto"],
       });
       refreshGraph();
+    } catch (e) {
+      setSaveError(String(e));
     } finally {
       setCreating(false);
     }
@@ -140,6 +147,7 @@ export function ProjectHubTab({ project }: Props) {
           >
             {creating ? "Creando…" : "+ Crear nodo de conocimiento"}
           </button>
+          <CreateError error={saveError} />
         </div>
       </div>
     );
@@ -254,12 +262,28 @@ export function ProjectHubTab({ project }: Props) {
 
       {/* Footer meta */}
       <div className="info-footer">
-        <span className="info-meta">
-          Actualizado {new Date(projectNode.updated_at).toLocaleDateString("es", {
-            day: "numeric", month: "short", year: "numeric",
-          })}
-        </span>
+        {saveError ? (
+          <span className="info-meta" style={{ color: "var(--danger, #f87171)" }}>
+            Error al guardar: {saveError}
+          </span>
+        ) : (
+          <span className="info-meta">
+            Actualizado {new Date(projectNode.updated_at).toLocaleDateString("es", {
+              day: "numeric", month: "short", year: "numeric",
+            })}
+          </span>
+        )}
       </div>
     </div>
+  );
+}
+
+// Also show error on the empty state
+function CreateError({ error }: { error: string | null }) {
+  if (!error) return null;
+  return (
+    <p style={{ fontSize: 11, color: "var(--danger, #f87171)", margin: "4px 0 0" }}>
+      {error}
+    </p>
   );
 }

@@ -267,7 +267,7 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
     const now = Date.now();
 
     const entry: AgentActivity = {
-      id:        `${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      id:        crypto.randomUUID(),
       agentName,
       action,
       detail,
@@ -447,7 +447,7 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
       let unreadCount = s.unreadCount;
       if (isDone) {
         const entry: AgentActivity = {
-          id:        `${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          id:        crypto.randomUUID(),
           agentName,
           action:    "agent.progress",
           detail:    safeLabel,

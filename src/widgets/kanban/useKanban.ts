@@ -239,7 +239,11 @@ export function useKanban(initialProjectId?: string) {
     }
   }, []);
 
+  const movingTasksRef = useRef(new Set<string>());
+
   const moveTask = useCallback(async (id: string, status: TaskStatus) => {
+    if (movingTasksRef.current.has(id)) return; // already in-flight for this task
+    movingTasksRef.current.add(id);
     dispatch({ type: "UPDATE_TASK", id, patch: { status } });
     try {
       const updated = await apiPost<KanbanTask>(`/api/v1/kanban/tasks/${id}/move`, { status });
@@ -247,6 +251,8 @@ export function useKanban(initialProjectId?: string) {
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
       void fetchTasks();
+    } finally {
+      movingTasksRef.current.delete(id);
     }
   }, [fetchTasks]);
 

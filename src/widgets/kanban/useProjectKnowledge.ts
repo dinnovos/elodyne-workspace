@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { listNodes, createNode, getLocalGraph } from "../knowledge/api";
 import type { KnowledgeNode, GraphData } from "../knowledge/types";
 
@@ -16,31 +16,36 @@ export function useProjectKnowledge(projectId: string | null) {
     loading:     false,
     error:       null,
   });
+  const genRef = useRef(0);
 
   // Find the knowledge node of type "project" linked to this kanban project,
-  // then fetch its local ego-graph (parent + all descendants up to depth 3).
+  // then fetch its local ego-graph (parent + all descendants up to depth 1).
   const fetchGraph = useCallback(async (pid: string) => {
+    const gen = ++genRef.current;
     setState(s => ({ ...s, loading: true, error: null }));
     try {
-      // 1. Find the project knowledge node
       const nodes = await listNodes({ project_id: pid, node_type: "project", limit: 1 });
-      const projectNode = nodes[0] ?? null;
+      if (gen !== genRef.current) return; // stale — a newer request is in-flight
 
+      const projectNode = nodes[0] ?? null;
       if (!projectNode) {
         setState({ projectNode: null, graph: null, loading: false, error: null });
         return;
       }
 
-      // 2. Fetch local ego-graph: project node + direct parent + direct children (depth 1)
       const graph = await getLocalGraph(projectNode.id, 1);
+      if (gen !== genRef.current) return;
+
       setState({ projectNode, graph, loading: false, error: null });
     } catch (e) {
+      if (gen !== genRef.current) return;
       setState(s => ({ ...s, loading: false, error: String(e) }));
     }
   }, []);
 
   useEffect(() => {
     if (!projectId) {
+      genRef.current++; // invalidate any in-flight fetch for the previous project
       setState({ projectNode: null, graph: null, loading: false, error: null });
       return;
     }

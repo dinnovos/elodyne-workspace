@@ -30,6 +30,9 @@ use crate::state::AppState;
 // Helpers
 // ---------------------------------------------------------------------------
 
+const MAX_TITLE_LEN:   usize = 500;
+const MAX_CONTENT_LEN: usize = 200_000;
+
 fn internal_error(msg: impl ToString) -> (StatusCode, Json<serde_json::Value>) {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -161,6 +164,12 @@ pub async fn create_node(
     State(state): State<AppState>,
     Json(body): Json<CreateNodeRequest>,
 ) -> impl IntoResponse {
+    if body.title.len() > MAX_TITLE_LEN {
+        return bad_request(format!("title exceeds {MAX_TITLE_LEN} characters")).into_response();
+    }
+    if body.content.as_deref().unwrap_or("").len() > MAX_CONTENT_LEN {
+        return bad_request(format!("content exceeds {MAX_CONTENT_LEN} characters")).into_response();
+    }
     let node_type = match NodeType::try_from(body.node_type.as_deref().unwrap_or("atomic")) {
         Ok(t) => t,
         Err(e) => return bad_request(e).into_response(),
@@ -210,6 +219,12 @@ pub async fn update_node(
     Path(id): Path<String>,
     Json(body): Json<UpdateNodeRequest>,
 ) -> impl IntoResponse {
+    if body.title.as_deref().unwrap_or("").len() > MAX_TITLE_LEN {
+        return bad_request(format!("title exceeds {MAX_TITLE_LEN} characters")).into_response();
+    }
+    if body.content.as_deref().unwrap_or("").len() > MAX_CONTENT_LEN {
+        return bad_request(format!("content exceeds {MAX_CONTENT_LEN} characters")).into_response();
+    }
     if let Some(nt) = &body.node_type {
         if let Err(e) = NodeType::try_from(nt.as_str()) {
             return (
@@ -345,7 +360,10 @@ pub async fn get_full_graph(
         state.store.get_full_graph(&uid).await
     };
     match result {
-        Ok(graph) => (StatusCode::OK, Json(serde_json::to_value(graph).unwrap())).into_response(),
+        Ok(graph) => match serde_json::to_value(graph) {
+            Ok(v)  => (StatusCode::OK, Json(v)).into_response(),
+            Err(e) => internal_error(e).into_response(),
+        },
         Err(e) => internal_error(e).into_response(),
     }
 }
@@ -358,7 +376,10 @@ pub async fn get_local_graph(
 ) -> impl IntoResponse {
     let depth = q.depth.unwrap_or(2);
     match state.store.get_local_graph(&id, depth).await {
-        Ok(graph) => (StatusCode::OK, Json(serde_json::to_value(graph).unwrap())).into_response(),
+        Ok(graph) => match serde_json::to_value(graph) {
+            Ok(v)  => (StatusCode::OK, Json(v)).into_response(),
+            Err(e) => internal_error(e).into_response(),
+        },
         Err(e) => internal_error(e).into_response(),
     }
 }
@@ -370,7 +391,10 @@ pub async fn get_stats(
 ) -> impl IntoResponse {
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
     match state.store.get_stats(&uid).await {
-        Ok(stats) => (StatusCode::OK, Json(serde_json::to_value(stats).unwrap())).into_response(),
+        Ok(stats) => match serde_json::to_value(stats) {
+            Ok(v)  => (StatusCode::OK, Json(v)).into_response(),
+            Err(e) => internal_error(e).into_response(),
+        },
         Err(e) => internal_error(e).into_response(),
     }
 }
@@ -383,7 +407,10 @@ pub async fn get_or_create_daily(
 ) -> impl IntoResponse {
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
     match state.store.get_or_create_daily_note(&uid, &date).await {
-        Ok(node) => (StatusCode::OK, Json(serde_json::to_value(node).unwrap())).into_response(),
+        Ok(node) => match serde_json::to_value(node) {
+            Ok(v)  => (StatusCode::OK, Json(v)).into_response(),
+            Err(e) => internal_error(e).into_response(),
+        },
         Err(e) => internal_error(e).into_response(),
     }
 }

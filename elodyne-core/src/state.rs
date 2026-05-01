@@ -4,6 +4,7 @@ use elodyne_memory::{
     AgentLearningsStore, CanvasSettingsStore, KanbanStore, KnowledgeStore, ProjectStore,
     UserStore,
 };
+use tokio::sync::Semaphore;
 
 use crate::routes::canvas::{CanvasChannel, CanvasState, PendingLayout};
 use crate::routes::mcp_sse::McpSessions;
@@ -21,4 +22,6 @@ pub struct AppState {
     pub canvas_channel:  CanvasChannel,
     pub canvas_state:    CanvasState,
     pub pending_layout:  PendingLayout,
+    /// Limits concurrent MCP tool calls to avoid overloading the DB.
+    pub tool_semaphore:  Arc<Semaphore>,
 }

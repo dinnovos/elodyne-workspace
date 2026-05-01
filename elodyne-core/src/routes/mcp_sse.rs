@@ -15,7 +15,9 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 const TOOL_CALL_TIMEOUT_SECS: u64 = 30;
@@ -24,7 +26,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -34,6 +36,36 @@ use uuid::Uuid;
 
 use crate::routes::mcp::{execute_tool_call, tools_list_value};
 use crate::state::AppState;
+
+// ---------------------------------------------------------------------------
+// Drop guard — removes a session from the map when the SSE stream closes.
+// ---------------------------------------------------------------------------
+
+type BoxedSseStream = Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>>;
+
+struct CleanupStream {
+    inner:      BoxedSseStream,
+    session_id: String,
+    sessions:   McpSessions,
+}
+
+impl Stream for CleanupStream {
+    type Item = Result<Event, Infallible>;
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
+    }
+}
+
+impl Drop for CleanupStream {
+    fn drop(&mut self) {
+        let sid      = self.session_id.clone();
+        let sessions = self.sessions.clone();
+        tokio::spawn(async move {
+            sessions.lock().await.remove(&sid);
+            tracing::info!(session_id = %sid, "MCP SSE session removed on disconnect");
+        });
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Session map — live SSE connections keyed by session id
@@ -118,8 +150,13 @@ pub async fn mcp_sse_handler(
         Ok::<Event, Infallible>(Event::default().event("message").data(msg))
     });
 
-    Sse::new(endpoint_event.chain(message_stream))
-        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+    let guarded = CleanupStream {
+        inner:      Box::pin(endpoint_event.chain(message_stream)),
+        session_id,
+        sessions:   state.mcp_sessions.clone(),
+    };
+
+    Sse::new(guarded).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
 // ---------------------------------------------------------------------------
@@ -236,6 +273,11 @@ async fn handle_method(state: &AppState, method: &str, id: Value, params: Value)
                 .get("arguments")
                 .cloned()
                 .unwrap_or(Value::Object(Default::default()));
+
+            let _permit = match Arc::clone(&state.tool_semaphore).acquire_owned().await {
+                Ok(p)  => p,
+                Err(_) => return McpResponse::err(id, -32000, "server shutting down"),
+            };
 
             let timeout = Duration::from_secs(TOOL_CALL_TIMEOUT_SECS);
             match tokio::time::timeout(timeout, execute_tool_call(state, &name, args)).await {

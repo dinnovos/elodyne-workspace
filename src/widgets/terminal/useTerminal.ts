@@ -201,8 +201,11 @@ export function useTerminal(
       if (ws?.readyState === WebSocket.OPEN) {
         sendCommands(ws, commands);
       } else {
-        // Join with the unit separator so we can split on flush
-        pendingCmdRef.current = commands.join("\x1f");
+        // Buffer commands; append to existing pending to avoid overwriting on rapid calls.
+        const incoming = commands.join("\x1f");
+        pendingCmdRef.current = pendingCmdRef.current
+          ? `${pendingCmdRef.current}\x1f${incoming}`
+          : incoming;
       }
     }
     window.addEventListener("elodyne:terminal-exec", handleExec);

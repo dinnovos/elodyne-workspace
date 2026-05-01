@@ -117,24 +117,29 @@ export function useKnowledge(userId: string) {
   const isNavigatingHistory = useRef(false);  // C3
   const stateRef            = useRef(state);  // C3
   stateRef.current = state;
+  const loadGenRef          = useRef(0);      // generation counter for concurrent load guard
 
   // ── Loaders ──────────────────────────────────────────────────────────────
 
   const loadGraph = useCallback(async () => {
+    const gen = ++loadGenRef.current;
     setState(s => ({ ...s, isLoading: true, error: null }));
     try {
       const [graphData, stats] = await Promise.all([
         api.getFullGraph(),
         api.getStats(),
       ]);
+      if (gen !== loadGenRef.current) return;
       setState(s => ({ ...s, graphData, stats, isLoading: false }));
     } catch (err) {
+      if (gen !== loadGenRef.current) return;
       setState(s => ({ ...s, isLoading: false, error: (err as Error).message }));
     }
   }, []);
 
   // C2: loadNodes now accepts tagFilter as 3rd param
   const loadNodes = useCallback(async (query?: string, filterType?: NodeType | "all", tagFilter?: string | null) => {
+    const gen = ++loadGenRef.current;
     setState(s => ({ ...s, isLoading: true, error: null }));
     try {
       let nodes: KnowledgeNode[];
@@ -152,8 +157,10 @@ export function useKnowledge(userId: string) {
           node_type: filterType && filterType !== "all" ? filterType : undefined,
         });
       }
+      if (gen !== loadGenRef.current) return;
       setState(s => ({ ...s, nodes, isLoading: false }));
     } catch (err) {
+      if (gen !== loadGenRef.current) return;
       setState(s => ({ ...s, isLoading: false, error: (err as Error).message }));
     }
   }, []);

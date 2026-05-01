@@ -615,7 +615,7 @@ function ProjectEditModal({
           <div className="km-modal-field">
             <label className="km-modal-label">Nombre</label>
             <input
-              className="km-modal-date"
+              className="km-modal-input"
               value={name}
               autoFocus
               onChange={e => setName(e.target.value)}
