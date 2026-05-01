@@ -1557,3 +1557,90 @@
   transition: background var(--dur-fast);
 }
 .km-project-browse-btn:hover { background: var(--accent-dim); }
+
+/* ── Knowledge panel integration ──────────────────────────────────────────── */
+
+.km-knowledge-panel-wrap {
+  width: 260px;
+  min-width: 260px;
+  max-width: 260px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border-subtle);
+  animation: km-panel-slide-in 180ms var(--ease-out, ease-out);
+}
+
+@keyframes km-panel-slide-in {
+  from { width: 0; min-width: 0; opacity: 0; }
+  to   { width: 260px; min-width: 260px; opacity: 1; }
+}
+
+.km-knowledge-toggle {
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast);
+  line-height: 1;
+}
+
+.km-knowledge-toggle:hover {
+  color: var(--accent-bright);
+  border-color: var(--accent-bright);
+  background: var(--accent-dim);
+}
+
+.km-knowledge-toggle--active {
+  color: var(--accent-bright);
+  background: var(--accent-dim);
+  border-color: var(--accent-bright);
+}
+
+/* ── Project-level tabs ────────────────────────────────────────────────────── */
+
+.km-project-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.km-project-tab {
+  padding: 4px 12px;
+  height: 26px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+  white-space: nowrap;
+}
+
+.km-project-tab:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.km-project-tab--active {
+  color: var(--accent-bright);
+  background: var(--accent-dim);
+}
+
+/* Make km-main fill height for new tab views */
+.km-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}

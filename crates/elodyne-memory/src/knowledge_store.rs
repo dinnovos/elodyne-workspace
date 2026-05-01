@@ -38,18 +38,24 @@ pub enum NodeType {
     Moc,
     Person,
     Concept,
+    /// Step-by-step procedure or recipe for a recurring task.
+    Workflow,
+    /// Spark, hypothesis, or creative idea not yet developed.
+    Idea,
 }
 
 impl NodeType {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::Atomic => "atomic",
-            Self::Research => "research",
-            Self::Project => "project",
-            Self::Daily => "daily",
-            Self::Moc => "moc",
-            Self::Person => "person",
-            Self::Concept => "concept",
+            Self::Atomic    => "atomic",
+            Self::Research  => "research",
+            Self::Project   => "project",
+            Self::Daily     => "daily",
+            Self::Moc       => "moc",
+            Self::Person    => "person",
+            Self::Concept   => "concept",
+            Self::Workflow  => "workflow",
+            Self::Idea      => "idea",
         }
     }
 }
@@ -65,15 +71,17 @@ impl TryFrom<&str> for NodeType {
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
         match s {
-            "atomic" => Ok(Self::Atomic),
+            "atomic"   => Ok(Self::Atomic),
             "research" => Ok(Self::Research),
-            "project" => Ok(Self::Project),
-            "daily" => Ok(Self::Daily),
-            "moc" => Ok(Self::Moc),
-            "person" => Ok(Self::Person),
-            "concept" => Ok(Self::Concept),
+            "project"  => Ok(Self::Project),
+            "daily"    => Ok(Self::Daily),
+            "moc"      => Ok(Self::Moc),
+            "person"   => Ok(Self::Person),
+            "concept"  => Ok(Self::Concept),
+            "workflow" => Ok(Self::Workflow),
+            "idea"     => Ok(Self::Idea),
             other => Err(format!(
-                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept"
+                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea"
             )),
         }
     }
@@ -141,6 +149,8 @@ impl TryFrom<&str> for RelationType {
 // Public data types
 // ---------------------------------------------------------------------------
 
+fn default_created_by() -> String { "user".to_string() }
+
 /// A knowledge graph node as returned by the API.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnowledgeNode {
@@ -153,6 +163,8 @@ pub struct KnowledgeNode {
     pub aliases: Vec<String>,
     pub properties: Value,
     pub user_id: String,
+    pub project_id: Option<String>,
+    #[serde(default = "default_created_by")]
     pub created_by: String,
     pub created_by_name: Option<String>,
     pub agent_context: Option<String>,
@@ -188,6 +200,7 @@ pub struct NewKnowledgeNode {
     pub properties: Value,
     pub embedding: Option<Vec<f32>>,
     pub user_id: String,
+    pub project_id: Option<String>,
     pub created_by: Option<String>,
     pub created_by_name: Option<String>,
     pub agent_context: Option<String>,
@@ -204,6 +217,7 @@ pub struct NodePatch {
     pub aliases: Option<Vec<String>>,
     pub properties: Option<Value>,
     pub embedding: Option<Vec<f32>>,
+    pub project_id: Option<String>,
 }
 
 /// Filter for listing nodes.
@@ -214,6 +228,7 @@ pub struct NodeFilter {
     pub status: Option<String>,
     pub tag: Option<String>,
     pub title_contains: Option<String>,
+    pub project_id: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
 }
@@ -252,6 +267,8 @@ struct NodeRecord {
     properties: Value,
     user_id: String,
     #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
     created_by: Option<String>,
     #[serde(default)]
     created_by_name: Option<String>,
@@ -273,6 +290,7 @@ impl NodeRecord {
             aliases: self.aliases,
             properties: self.properties,
             user_id: self.user_id,
+            project_id: self.project_id,
             created_by: self.created_by.unwrap_or_else(|| "user".to_string()),
             created_by_name: self.created_by_name,
             agent_context: self.agent_context,
@@ -363,6 +381,11 @@ impl KnowledgeStore {
 
         let created_by = node.created_by.unwrap_or_else(|| "user".to_string());
 
+        let project_id_val: serde_json::Value = node
+            .project_id
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null);
+
         let mut res = self
             .db
             .query(
@@ -376,6 +399,7 @@ impl KnowledgeStore {
                     properties:    $properties,
                     embedding:     $embedding,
                     user_id:       $user_id,
+                    project_id:    $project_id,
                     created_by:      $created_by,
                     created_by_name: $created_by_name,
                     agent_context:   $agent_context,
@@ -392,6 +416,7 @@ impl KnowledgeStore {
             .bind(("properties", node.properties))
             .bind(("embedding", embedding))
             .bind(("user_id", node.user_id))
+            .bind(("project_id", project_id_val))
             .bind(("created_by", created_by))
             .bind(("created_by_name", node.created_by_name))
             .bind(("agent_context", node.agent_context))
@@ -463,7 +488,11 @@ impl KnowledgeStore {
 
         // Build a SET clause only for fields that are present in the patch.
         // Use time::now() directly in SurrealQL — binding chrono strings to TYPE datetime fails.
-        let mut sets: Vec<String> = vec!["updated_at = time::now()".into()];
+        let mut sets: Vec<String> = vec![
+            "updated_at = time::now()".into(),
+            // Heal legacy nodes that have NONE for created_by (schema requires string)
+            "created_by = IF created_by IS NONE THEN 'user' ELSE created_by END".into(),
+        ];
         if patch.title.is_some() {
             sets.push("title = $title".into());
         }
@@ -487,6 +516,9 @@ impl KnowledgeStore {
         }
         if patch.embedding.is_some() {
             sets.push("embedding = $embedding".into());
+        }
+        if patch.project_id.is_some() {
+            sets.push("project_id = $project_id".into());
         }
 
         if let Some(ref emb) = patch.embedding {
@@ -534,6 +566,10 @@ impl KnowledgeStore {
             .embedding
             .map(|v| serde_json::to_value(v).unwrap_or(serde_json::Value::Null))
             .unwrap_or(serde_json::Value::Null);
+        let project_id_val: serde_json::Value = patch
+            .project_id
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null);
 
         let clean = clean.to_owned();
         let mut res = self
@@ -548,6 +584,7 @@ impl KnowledgeStore {
             .bind(("aliases", aliases_val))
             .bind(("properties", props_val))
             .bind(("embedding", emb_val))
+            .bind(("project_id", project_id_val))
             .await
             .map_err(|e| MemoryError::Storage(format!("update_node failed: {e}")))?;
 
@@ -762,6 +799,7 @@ impl KnowledgeStore {
                     aliases: r.aliases,
                     properties: r.properties,
                     user_id: r.user_id,
+                    project_id: None,
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
                     created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
@@ -850,6 +888,7 @@ impl KnowledgeStore {
                     aliases: r.aliases,
                     properties: r.properties,
                     user_id: r.user_id,
+                    project_id: None,
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
                     created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
@@ -928,8 +967,9 @@ impl KnowledgeStore {
         // SurrealQL injection. Server-controlled fields (user_id, node_type, status)
         // use the safe '' escaping as a defence-in-depth measure.
         let mut clauses: Vec<String> = Vec::new();
-        let mut bind_tag: Option<String>   = None;
-        let mut bind_title: Option<String> = None;
+        let mut bind_tag: Option<String>      = None;
+        let mut bind_title: Option<String>    = None;
+        let mut bind_project: Option<String>  = None;
 
         if let Some(ref uid) = filter.user_id {
             clauses.push(format!("user_id = '{}'", uid.replace('\'', "''")));
@@ -938,9 +978,9 @@ impl KnowledgeStore {
             clauses.push(format!("node_type = '{}'", t.replace('\'', "''")));
         }
         match filter.status.as_deref() {
-            None       => clauses.push("status != 'archived'".to_string()),
+            None        => clauses.push("status != 'archived'".to_string()),
             Some("all") => {}
-            Some(s)    => clauses.push(format!("status = '{}'", s.replace('\'', "''"))),
+            Some(s)     => clauses.push(format!("status = '{}'", s.replace('\'', "''"))),
         }
         if filter.tag.is_some() {
             clauses.push("tags CONTAINS $tag".to_string());
@@ -952,6 +992,10 @@ impl KnowledgeStore {
                     .to_string(),
             );
             bind_title = filter.title_contains.clone();
+        }
+        if filter.project_id.is_some() {
+            clauses.push("project_id = $project_id".to_string());
+            bind_project = filter.project_id.clone();
         }
 
         let where_clause = if clauses.is_empty() {
@@ -966,8 +1010,9 @@ impl KnowledgeStore {
         );
 
         let mut q = self.db.query(sql);
-        if let Some(v) = bind_tag   { q = q.bind(("tag",     v)); }
-        if let Some(v) = bind_title { q = q.bind(("title_q", v)); }
+        if let Some(v) = bind_tag     { q = q.bind(("tag",        v)); }
+        if let Some(v) = bind_title   { q = q.bind(("title_q",    v)); }
+        if let Some(v) = bind_project { q = q.bind(("project_id", v)); }
 
         let mut res = q
             .await
@@ -988,6 +1033,130 @@ impl KnowledgeStore {
             status: Some("active".into()),
             ..Default::default()
         }).await?;
+        let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        let edges = self.get_links_between(&node_ids).await?;
+        Ok(GraphData { nodes, edges })
+    }
+
+    /// Return the graph scoped to a single project (active nodes with project_id + their links).
+    pub async fn get_project_graph(
+        &self,
+        user_id: &str,
+        project_id: &str,
+    ) -> Result<GraphData, MemoryError> {
+        let nodes = self.list_nodes(NodeFilter {
+            user_id: Some(user_id.to_owned()),
+            project_id: Some(project_id.to_owned()),
+            status: Some("active".into()),
+            ..Default::default()
+        }).await?;
+        let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        let edges = self.get_links_between(&node_ids).await?;
+        Ok(GraphData { nodes, edges })
+    }
+
+    /// Return the full project graph: seed nodes (tagged project_id) + ALL transitive descendants.
+    /// BFS from all seeds simultaneously, no depth cap, limited to 500 total nodes.
+    pub async fn get_project_full_graph(
+        &self,
+        user_id: &str,
+        project_id: &str,
+    ) -> Result<GraphData, MemoryError> {
+        use std::collections::HashSet;
+
+        #[derive(serde::Deserialize)]
+        struct EdgeEnds {
+            #[serde(rename = "in")]
+            from: Thing,
+            #[serde(rename = "out")]
+            to: Thing,
+        }
+
+        // Step 1: gather seed nodes directly tagged with this project
+        let seeds = self.list_nodes(NodeFilter {
+            user_id: Some(user_id.to_owned()),
+            project_id: Some(project_id.to_owned()),
+            status: Some("active".into()),
+            ..Default::default()
+        }).await?;
+
+        if seeds.is_empty() {
+            return Ok(GraphData { nodes: vec![], edges: vec![] });
+        }
+
+        // Build initial frontier from seed IDs
+        let mut all_ids: HashSet<String> = HashSet::new();
+        let mut frontier: Vec<String> = Vec::new();
+        for n in &seeds {
+            let full = format!("knowledge_node:{}", strip_table_prefix(&n.id));
+            if all_ids.insert(full.clone()) {
+                frontier.push(full);
+            }
+        }
+
+        // Step 2: BFS — expand until no new nodes or limit reached
+        const MAX_NODES: usize = 500;
+        while !frontier.is_empty() && all_ids.len() < MAX_NODES {
+            let id_list = frontier
+                .iter()
+                .map(|id| {
+                    let c = strip_table_prefix(id);
+                    format!("type::thing('knowledge_node', '{c}')")
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+
+            let sql = format!(
+                "SELECT in, out FROM links WHERE in IN [{ids}] OR out IN [{ids}] LIMIT 1000",
+                ids = id_list
+            );
+
+            let mut res = self
+                .db
+                .query(sql)
+                .await
+                .map_err(|e| MemoryError::Storage(format!("get_project_full_graph hop: {e}")))?;
+
+            let rows: Vec<EdgeEnds> = res
+                .take(0)
+                .map_err(|e| MemoryError::Storage(format!("get_project_full_graph deser: {e}")))?;
+
+            let mut new_frontier: Vec<String> = Vec::new();
+            for row in rows {
+                for id in [thing_to_string(row.from), thing_to_string(row.to)] {
+                    if all_ids.len() < MAX_NODES && all_ids.insert(id.clone()) {
+                        new_frontier.push(id);
+                    }
+                }
+            }
+            frontier = new_frontier;
+        }
+
+        // Step 3: fetch all discovered nodes
+        let id_list = all_ids
+            .iter()
+            .map(|id| {
+                let c = strip_table_prefix(id);
+                format!("type::thing('knowledge_node', '{c}')")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let sql = format!(
+            "SELECT * FROM knowledge_node WHERE id IN [{id_list}] AND status != 'archived' LIMIT {MAX_NODES}"
+        );
+
+        let mut res = self
+            .db
+            .query(sql)
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_project_full_graph nodes: {e}")))?;
+
+        let records: Vec<NodeRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_project_full_graph deser nodes: {e}")))?;
+
+        let nodes: Vec<KnowledgeNode> = records.into_iter().map(NodeRecord::into_node).collect();
         let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
         let edges = self.get_links_between(&node_ids).await?;
         Ok(GraphData { nodes, edges })
@@ -1152,6 +1321,7 @@ impl KnowledgeStore {
             properties: serde_json::json!({ "date": date }),
             embedding: None,
             user_id: user_id.into(),
+            project_id: None,
             created_by: None,
             created_by_name: None,
             agent_context: None,

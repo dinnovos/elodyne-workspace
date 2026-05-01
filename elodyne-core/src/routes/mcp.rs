@@ -991,6 +991,7 @@ async fn dispatch(
                 properties: serde_json::Value::Object(Default::default()),
                 embedding: None,
                 user_id: user_id.to_string(),
+                project_id: None,
                 created_by: Some("agent".to_string()),
                 created_by_name,
                 agent_context,
@@ -1024,6 +1025,7 @@ async fn dispatch(
                 aliases: None,
                 properties: None,
                 embedding: None,
+                project_id: None,
             };
             let node = store.update_node(&id, patch).await.map_err(|e| e.to_string())?;
             Ok(format!("Updated: '{}' (id: {})", node.title, node.id))
@@ -1055,6 +1057,7 @@ async fn dispatch(
                 tag: get(&args, "tag"),
                 status: get(&args, "status").or(Some("active".to_string())),
                 title_contains: get(&args, "title_contains"),
+                project_id: None,
                 limit: get::<u32>(&args, "limit").map(|v| v as usize).or(Some(20)),
                 offset: get::<u32>(&args, "offset").map(|v| v as usize),
             };

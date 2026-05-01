@@ -7,6 +7,10 @@ import { GraphView } from "./views/GraphView";
 import { ListView } from "./views/ListView";
 import { NodeView } from "./views/NodeView";
 import { CommandPalette } from "./components/CommandPalette";
+import { apiGet } from "../../lib/api/client";
+import { updateNode } from "./api";
+import type { Project } from "../../lib/types/project";
+import { useDesktopStore } from "../../canvas/layout/store";
 import "./KnowledgeWidget.css";
 
 // ── Draft helpers (localStorage) ─────────────────────────────────────────────
@@ -99,6 +103,34 @@ export function KnowledgeWidget({ id, config }: WidgetProps) {
     state.nodes.forEach(n => n.tags.forEach(t => set.add(t)));
     return Array.from(set).sort();
   }, [state.nodes]);
+
+  // Projects — fetched once for the node project-link UI
+  const [projects, setProjects] = useState<Project[]>([]);
+  useEffect(() => {
+    apiGet<Project[]>("/api/v1/projects")
+      .then(p => { setProjects(p); })
+      .catch(err => { console.warn("[KnowledgeWidget] projects fetch failed:", err); });
+  }, []);
+
+  const handleUpdateProjectId = useCallback(async (projectId: string | null) => {
+    if (!state.selectedNode) return;
+    const id = state.selectedNode.id;
+    await updateNode(id, { project_id: projectId ?? undefined });
+    selectNode(id); // re-fetch the node to reflect updated project_id
+  }, [state.selectedNode, selectNode]);
+
+  const handleOpenKanban = useCallback((projectId: string) => {
+    const store = useDesktopStore.getState();
+    const existing = store.widgets.find(w => w.type === "kanban");
+    if (existing) {
+      store.bringToFront(existing.id);
+      window.dispatchEvent(
+        new CustomEvent("kanban:select-project", { detail: { projectId } }),
+      );
+    } else {
+      store.addWidget("kanban", [200, 80], [700, 580], { initialProjectId: projectId });
+    }
+  }, []);
 
   // Ctrl+K / Cmd+K — toggle command palette; Escape — close it
   useEffect(() => {
@@ -347,6 +379,9 @@ export function KnowledgeWidget({ id, config }: WidgetProps) {
             onLoadDraft={loadDraft}
             onClearDraft={clearDraft}
             onSetEditTags={kg.setEditTags}
+            projects={projects}
+            onUpdateProjectId={(id) => void handleUpdateProjectId(id)}
+            onOpenKanban={handleOpenKanban}
           />
         )}
 
@@ -402,6 +437,9 @@ export function KnowledgeWidget({ id, config }: WidgetProps) {
                 onLoadDraft={loadDraft}
                 onClearDraft={clearDraft}
                 onSetEditTags={kg.setEditTags}
+                projects={projects}
+                onUpdateProjectId={(id) => void handleUpdateProjectId(id)}
+                onOpenKanban={handleOpenKanban}
               />
             </div>
           </div>

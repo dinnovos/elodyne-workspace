@@ -10,7 +10,8 @@ import {
   ALL_NODE_TYPES, ALL_RELATION_TYPES, NODE_TYPE_LABELS,
   RELATION_TYPE_LABELS, NODE_TYPE_COLORS,
 } from "../types";
-import { NodeTypeIcon } from "../components/NodeTypeIcon";
+import { NodeTypeIcon } from "../NodeTypeIcon";
+import type { Project } from "../../../lib/types/project";
 import "./NodeView.css";
 
 interface Props {
@@ -58,6 +59,10 @@ interface Props {
   onLoadDraft: (nodeId: string) => { nodeId: string; title: string; content: string; tags: string[]; timestamp: number } | null;
   onClearDraft: (nodeId: string) => void;
   onSetEditTags: (tags: string[]) => void;
+  // Project linking
+  projects: Project[];
+  onUpdateProjectId: (projectId: string | null) => void;
+  onOpenKanban?: (projectId: string) => void;
 }
 
 // ── YouTube helpers ───────────────────────────────────────────────────────────
@@ -245,9 +250,15 @@ export function NodeView({
   onSetLinkRelation, onSubmitLink, onDeleteLink, onSelectNode,
   allGraphTags,
   onSaveDraft, onLoadDraft, onClearDraft, onSetEditTags,
+  projects, onUpdateProjectId, onOpenKanban,
 }: Props) {
   const [tagInput, setTagInput]             = useState("");
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [localProjectId, setLocalProjectId] = useState(node?.project_id ?? "");
+
+  useEffect(() => {
+    setLocalProjectId(node?.project_id ?? "");
+  }, [node?.id, node?.project_id]);
   // B1: three-mode view toggle
   const [viewMode, setViewMode]             = useState<"editor" | "preview" | "split">("preview");
   const [linksOpen, setLinksOpen]           = useState(false);
@@ -552,6 +563,28 @@ export function NodeView({
                 <option value="draft">Draft</option>
                 <option value="archived">Archived</option>
               </select>
+              {projects.length > 0 && (
+                <select
+                  className="nv-select nv-select--project"
+                  value={localProjectId}
+                  onChange={e => { setLocalProjectId(e.target.value); onUpdateProjectId(e.target.value || null); }}
+                  title="Vincular a proyecto"
+                >
+                  <option value="">+ Proyecto</option>
+                  {projects.map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              )}
+              {node.node_type === "project" && node.project_id && onOpenKanban && (
+                <button
+                  className="nv-btn nv-btn--kanban"
+                  title="Abrir proyecto en Kanban"
+                  onClick={() => onOpenKanban(node.project_id!)}
+                >
+                  ⊞ Kanban
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -563,9 +596,33 @@ export function NodeView({
                 {NODE_TYPE_LABELS[node.node_type]}
               </span>
               <span className={`nv-status nv-status--${node.status}`}>{node.status}</span>
+              {projects.length > 0 && (
+                <select
+                  className="nv-select nv-select--project"
+                  value={localProjectId}
+                  onChange={e => { setLocalProjectId(e.target.value); onUpdateProjectId(e.target.value || null); }}
+                  title="Vincular a proyecto"
+                >
+                  <option value="">+ Proyecto</option>
+                  {projects.map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              )}
+              {node.node_type === "project" && node.project_id && onOpenKanban && (
+                <button
+                  className="nv-btn nv-btn--kanban"
+                  title="Abrir proyecto en Kanban"
+                  onClick={() => onOpenKanban(node.project_id!)}
+                >
+                  ⊞ Kanban
+                </button>
+              )}
             </>
           )}
         </div>
+
+
 
         {/* ── Tags ────────────────────────────────────────────────────────── */}
         {(isEditMode || node.tags.length > 0) && (

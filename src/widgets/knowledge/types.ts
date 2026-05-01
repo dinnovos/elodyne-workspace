@@ -5,7 +5,9 @@ export type NodeType =
   | "daily"
   | "moc"
   | "person"
-  | "concept";
+  | "concept"
+  | "workflow"
+  | "idea";
 
 export type RelationType =
   | "wikilink"
@@ -30,6 +32,7 @@ export interface KnowledgeNode {
   tags: string[];
   aliases: string[];
   properties: Record<string, string>;
+  project_id?:      string;
   created_by:       "user" | "agent";
   created_by_name?: string;
   agent_context?:   string;
@@ -56,45 +59,29 @@ export interface KnowledgeStats {
 
 export interface GraphData {
   nodes: KnowledgeNode[];
-  edges: KnowledgeLink[];   // backend field name is "edges", not "links"
+  edges: KnowledgeLink[];
 }
 
-export const NODE_TYPE_LABELS: Record<NodeType, string> = {
-  atomic:   "Atomic",
-  research: "Research",
-  project:  "Project",
-  daily:    "Daily",
-  moc:      "Map of Content",
-  person:   "Person",
-  concept:  "Concept",
-};
+// Derived from nodeTypeConfig — do not edit here, edit nodeTypeConfig.ts instead.
+export { NODE_TYPE_LABELS } from "./nodeTypeConfig";
 
 export const RELATION_TYPE_LABELS: Record<RelationType, string> = {
-  wikilink:   "Wiki Link",
-  parent:     "Parent",
-  child:      "Child",
-  related:    "Related",
-  cites:      "Cites",
+  wikilink:    "Wiki Link",
+  parent:      "Parent",
+  child:       "Child",
+  related:     "Related",
+  cites:       "Cites",
   tagged_with: "Tagged With",
-  supports:   "Supports",
+  supports:    "Supports",
   contradicts: "Contradicts",
 };
 
 export const ALL_NODE_TYPES: NodeType[] = [
-  "atomic", "research", "project", "daily", "moc", "person", "concept",
+  "atomic", "research", "project", "daily", "moc", "person", "concept", "workflow", "idea",
 ];
 
 export const ALL_RELATION_TYPES: RelationType[] = [
   "wikilink", "parent", "child", "related", "cites", "tagged_with", "supports", "contradicts",
 ];
 
-// Colors used in CSS and canvas node rendering
-export const NODE_TYPE_COLORS: Record<NodeType, string> = {
-  atomic:   "#00e5ff",
-  research: "#ce93d8",
-  project:  "#ffb74d",
-  daily:    "#81c784",
-  moc:      "#fff176",
-  person:   "#ef9a9a",
-  concept:  "#64b5f6",
-};
+export { NODE_TYPE_COLORS, NODE_TYPE_SYMBOLS } from "./nodeTypeConfig";

@@ -3,6 +3,7 @@ import ForceGraph2D from "react-force-graph-2d";
 import type { NodeObject, LinkObject } from "react-force-graph-2d";
 import type { GraphData, NodeType, KnowledgeNode } from "../types";
 import { NODE_TYPE_COLORS, NODE_TYPE_LABELS } from "../types";
+import { drawNodeTile } from "../canvasIcons";
 import * as api from "../api";
 import "./GraphView.css";
 
@@ -72,7 +73,6 @@ const POPUP_H_EST  = 200;
 const LABEL_HIDE_BELOW   = 0.5;
 const LABEL_DETAIL_ABOVE = 2.2;
 const MS_DAY   =          86_400_000;
-const MS_WEEK  = 7  * MS_DAY;
 const MS_MONTH = 30 * MS_DAY;
 
 function getNodeAge(createdAt: string): number {
@@ -106,76 +106,6 @@ function stripMarkdown(md: string): string {
     .trim();
 }
 
-// Draws the shape path for a node — call ctx.fill()/stroke() after.
-function pathNodeShape(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, r: number,
-  nodeType: NodeType,
-) {
-  ctx.beginPath();
-  switch (nodeType) {
-    case "atomic": {
-      // Diamond (square rotated 45°)
-      const d = r * 1.1;
-      ctx.moveTo(x,     y - d);
-      ctx.lineTo(x + d, y    );
-      ctx.lineTo(x,     y + d);
-      ctx.lineTo(x - d, y    );
-      ctx.closePath();
-      break;
-    }
-    case "research": {
-      // Equilateral triangle, point up
-      ctx.moveTo(x,            y - r);
-      ctx.lineTo(x + r * 0.866, y + r * 0.5);
-      ctx.lineTo(x - r * 0.866, y + r * 0.5);
-      ctx.closePath();
-      break;
-    }
-    case "project": {
-      // Rounded square
-      const s  = r * 0.82;
-      const cr = r * 0.22;
-      ctx.moveTo(x - s + cr, y - s);
-      ctx.lineTo(x + s - cr, y - s);
-      ctx.arcTo(x + s, y - s, x + s, y - s + cr, cr);
-      ctx.lineTo(x + s, y + s - cr);
-      ctx.arcTo(x + s, y + s, x + s - cr, y + s, cr);
-      ctx.lineTo(x - s + cr, y + s);
-      ctx.arcTo(x - s, y + s, x - s, y + s - cr, cr);
-      ctx.lineTo(x - s, y - s + cr);
-      ctx.arcTo(x - s, y - s, x - s + cr, y - s, cr);
-      ctx.closePath();
-      break;
-    }
-    case "moc": {
-      // Hexagon (flat-top)
-      for (let i = 0; i < 6; i++) {
-        const a = (Math.PI / 3) * i;
-        const px = x + r * Math.cos(a);
-        const py = y + r * Math.sin(a);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      break;
-    }
-    case "person": {
-      // Pentagon, point up
-      for (let i = 0; i < 5; i++) {
-        const a  = (2 * Math.PI / 5) * i - Math.PI / 2;
-        const px = x + r * Math.cos(a);
-        const py = y + r * Math.sin(a);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      break;
-    }
-    case "daily":
-    case "concept":
-    default:
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-  }
-}
 
 export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }: Props) {
   const containerRef  = useRef<HTMLDivElement>(null);
@@ -535,10 +465,9 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
       const isNeighbor  = hoveredId ? neighborSet.current.has(n.id) : false;
       const isDimmed    = hoveredId !== null && !isNeighbor;
 
-      // Temporal state (uses precomputed fields in FGNode)
+      // Temporal state
       const ageMs   = getNodeAge(n.createdAt ?? new Date().toISOString());
       const staleMs = getTimeSinceUpdate(n.updatedAt ?? new Date().toISOString());
-      const isNew   = ageMs < MS_WEEK;
       const isStale = staleMs > MS_MONTH;
       const isEdited = isUpdatedToday(n.updatedAt ?? "") && ageMs >= MS_DAY;
 
@@ -570,93 +499,14 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
         ctx.fill();
       }
 
-      // === Main shape ===
-      pathNodeShape(ctx, x, y, radius, n.nodeType);
-      ctx.fillStyle = color;
-      ctx.fill();
+      // === Tile icon (no circle — tile IS the node) ===
+      drawNodeTile(
+        ctx, n.nodeType, x, y, radius,
+        () => { /* icon loaded — graph repaints on next interaction */ },
+        isPopupNode || isHovered,
+        isDimmed,
+      );
 
-      // Inner ring for "concept" nodes (double-circle effect)
-      if (n.nodeType === "concept" && !isDimmed) {
-        ctx.beginPath();
-        ctx.arc(x, y, radius * 0.48, 0, Math.PI * 2);
-        ctx.strokeStyle = isLightThemeRef.current ? "rgba(0,0,0,0.22)" : "rgba(255,255,255,0.30)";
-        ctx.lineWidth   = 1.2;
-        ctx.stroke();
-      }
-
-      // === Ring for popup/hover node ===
-      if (isPopupNode) {
-        pathNodeShape(ctx, x, y, radius + 3, n.nodeType);
-        ctx.strokeStyle = color + "dd";
-        ctx.lineWidth   = 2;
-        ctx.stroke();
-      } else if (isHovered) {
-        pathNodeShape(ctx, x, y, radius + 2.5, n.nodeType);
-        ctx.strokeStyle = isLightThemeRef.current ? "rgba(0,0,0,0.70)" : "rgba(255,255,255,0.85)";
-        ctx.lineWidth   = 1.5;
-        ctx.stroke();
-      }
-
-      // === Connection count badge (top-right corner) ===
-      const connCount = n.connectionCount ?? 0;
-      if (connCount > 0 && !isDimmed) {
-        const badgeR     = 4.5 / globalScale;
-        const badgeX     = x + radius * 0.72;
-        const badgeY     = y - radius * 0.72;
-        const badgeColor = connCount >= 10 ? "#ff6b35"
-                         : connCount >= 5  ? "#ffd60a"
-                         : isLightThemeRef.current    ? "rgba(0,0,0,0.72)"
-                                           : "rgba(255,255,255,0.9)";
-        ctx.beginPath();
-        ctx.arc(badgeX, badgeY, badgeR, 0, Math.PI * 2);
-        ctx.fillStyle = badgeColor;
-        ctx.fill();
-
-        const badgeFontSize = Math.max(3, 3.5 / globalScale);
-        ctx.font          = `700 ${badgeFontSize}px sans-serif`;
-        ctx.textAlign     = "center";
-        ctx.textBaseline  = "middle";
-        ctx.fillStyle     = connCount >= 5 ? "#000" : "#0a0a0f";
-        ctx.fillText(connCount > 99 ? "99+" : String(connCount), badgeX, badgeY);
-      }
-
-      // === Agent badge (top-left corner, accent ✦) ===
-      if (n.createdBy === "agent" && !isDimmed) {
-        const abx = x - radius * 0.72;
-        const aby = y - radius * 0.72;
-        const abR = 4.5 / globalScale;
-        ctx.beginPath();
-        ctx.arc(abx, aby, abR, 0, Math.PI * 2);
-        ctx.fillStyle = "#6366f1";
-        ctx.fill();
-        const abFontSize = Math.max(2.5, 3 / globalScale);
-        ctx.font         = `700 ${abFontSize}px sans-serif`;
-        ctx.textAlign    = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle    = "#ffffff";
-        ctx.fillText("✦", abx, aby);
-      }
-
-      // === Age badge (bottom-right corner, green for new nodes) ===
-      if (isNew && !isDimmed) {
-        const ageInDays = Math.floor(ageMs / MS_DAY);
-        const badgeText = ageInDays === 0 ? "hoy" : `${ageInDays}d`;
-        const bx        = x + radius * 0.72;
-        const by        = y + radius * 0.72;
-        const bR        = 5 / globalScale;
-
-        ctx.beginPath();
-        ctx.arc(bx, by, bR, 0, Math.PI * 2);
-        ctx.fillStyle = "#4ade80";
-        ctx.fill();
-
-        const bFontSize = Math.max(3, 3.5 / globalScale);
-        ctx.font         = `700 ${bFontSize}px sans-serif`;
-        ctx.textAlign    = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillStyle    = "#052e16";
-        ctx.fillText(badgeText, bx, by);
-      }
 
       // === Label (dynamic visibility by zoom) ===
       if (globalScale < LABEL_HIDE_BELOW) {
@@ -676,32 +526,28 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
         ? rawLabel.slice(0, maxChars - 1) + "…"
         : rawLabel;
 
-      const screenFontSize = (isHovered || isPopupNode) ? 10 : 9;
+      const screenFontSize = (isHovered || isPopupNode) ? 11 : 10;
       const fontSize       = screenFontSize / globalScale;
-      const labelY         = y + (radius + 4) / globalScale + fontSize / 2;
+      const labelY         = y + (radius + 5) / globalScale + fontSize / 2;
 
-      // Background pill (keep existing style)
-      ctx.font          = `${(isHovered || isPopupNode) ? "500" : "400"} ${fontSize}px "Inter", system-ui, sans-serif`;
+      ctx.font          = `${(isHovered || isPopupNode) ? "600" : "500"} ${fontSize}px "Inter", system-ui, sans-serif`;
       ctx.textAlign     = "center";
       ctx.textBaseline  = "middle";
       const tw = ctx.measureText(label).width;
 
       if (!isDimmed) {
-        const padX  = 5 / globalScale;
-        const padY  = 2 / globalScale;
+        const padX  = 6 / globalScale;
+        const padY  = 3 / globalScale;
         const pillW = tw + padX * 2;
         const pillH = fontSize + padY * 2;
         const pillR = pillH / 2;
         const px    = x - pillW / 2;
         const py    = labelY - pillH / 2;
 
+        // Pill background — darker and more opaque for legibility
         ctx.fillStyle = isLightThemeRef.current
-          ? (isHovered || isPopupNode)
-            ? `rgba(248,244,240,${0.90 * labelAlpha})`
-            : `rgba(248,244,240,${0.66 * labelAlpha})`
-          : (isHovered || isPopupNode)
-            ? `rgba(6,6,14,${0.78 * labelAlpha})`
-            : `rgba(6,6,14,${0.42 * labelAlpha})`;
+          ? `rgba(240,238,235,${(isHovered || isPopupNode) ? 0.96 : 0.82} * ${labelAlpha})`
+          : `rgba(10,10,18,${(isHovered || isPopupNode) ? 0.88 : 0.72 * labelAlpha})`;
         ctx.beginPath();
         ctx.moveTo(px + pillR, py);
         ctx.arcTo(px + pillW, py,         px + pillW, py + pillH, pillR);
@@ -712,12 +558,12 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
         ctx.fill();
 
         if (isHovered || isPopupNode) {
-          ctx.strokeStyle = color + "99";
+          ctx.strokeStyle = color + "bb";
           ctx.lineWidth   = 1 / globalScale;
           ctx.lineCap     = "round";
           ctx.beginPath();
-          ctx.moveTo(x - pillW * 0.3, py + pillH + 1.5 / globalScale);
-          ctx.lineTo(x + pillW * 0.3, py + pillH + 1.5 / globalScale);
+          ctx.moveTo(x - pillW * 0.35, py + pillH + 1.5 / globalScale);
+          ctx.lineTo(x + pillW * 0.35, py + pillH + 1.5 / globalScale);
           ctx.stroke();
         }
       }
@@ -727,11 +573,11 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
         : (isHovered || isPopupNode)
           ? 1.0 * labelAlpha
           : isNeighbor
-            ? 0.85 * labelAlpha
-            : 0.55 * labelAlpha;
+            ? 0.95 * labelAlpha
+            : 0.88 * labelAlpha;
       ctx.fillStyle = isLightThemeRef.current
-        ? `rgba(0,0,0,${textOpacity})`
-        : `rgba(255,255,255,${textOpacity})`;
+        ? `rgba(15,15,20,${textOpacity})`
+        : `rgba(235,235,245,${textOpacity})`;
       ctx.fillText(label, x, labelY);
 
       // Node type subtitle at high zoom

@@ -183,7 +183,10 @@ pub async fn create_node(
     match state.store.create_node(new_node).await {
         Ok(node) => {
             broadcast_knowledge_changed(&state.canvas_channel);
-            (StatusCode::CREATED, Json(serde_json::to_value(node).unwrap())).into_response()
+            match serde_json::to_value(node) {
+                Ok(v) => (StatusCode::CREATED, Json(v)).into_response(),
+                Err(e) => internal_error(e).into_response(),
+            }
         }
         Err(e) => internal_error(e).into_response(),
     }
@@ -192,7 +195,10 @@ pub async fn create_node(
 /// GET /api/v1/knowledge/nodes/:id
 pub async fn get_node(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
     match state.store.get_node(&id).await {
-        Ok(Some(node)) => (StatusCode::OK, Json(serde_json::to_value(node).unwrap())).into_response(),
+        Ok(Some(node)) => match serde_json::to_value(node) {
+            Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+            Err(e) => internal_error(e).into_response(),
+        },
         Ok(None) => not_found(format!("node {id} not found")).into_response(),
         Err(e) => internal_error(e).into_response(),
     }
@@ -226,7 +232,10 @@ pub async fn update_node(
     match state.store.update_node(&id, patch).await {
         Ok(node) => {
             broadcast_knowledge_changed(&state.canvas_channel);
-            (StatusCode::OK, Json(serde_json::to_value(node).unwrap())).into_response()
+            match serde_json::to_value(node) {
+                Ok(v) => (StatusCode::OK, Json(v)).into_response(),
+                Err(e) => internal_error(e).into_response(),
+            }
         }
         Err(e) => internal_error(e).into_response(),
     }
@@ -278,7 +287,10 @@ pub async fn create_link(
     match state.store.create_link(&body.from_id, &body.to_id, relation, None).await {
         Ok(link) => {
             broadcast_knowledge_changed(&state.canvas_channel);
-            (StatusCode::CREATED, Json(serde_json::to_value(link).unwrap())).into_response()
+            match serde_json::to_value(link) {
+                Ok(v) => (StatusCode::CREATED, Json(v)).into_response(),
+                Err(e) => internal_error(e).into_response(),
+            }
         }
         Err(e) => internal_error(e).into_response(),
     }
@@ -328,7 +340,7 @@ pub async fn get_full_graph(
 ) -> impl IntoResponse {
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
     let result = if let Some(pid) = q.project_id {
-        state.store.get_project_graph(&uid, &pid).await
+        state.store.get_project_full_graph(&uid, &pid).await
     } else {
         state.store.get_full_graph(&uid).await
     };

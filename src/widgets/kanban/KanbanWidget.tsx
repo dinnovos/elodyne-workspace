@@ -24,7 +24,8 @@ import {
   COLUMNS, PROJECT_COLORS, PRIORITY_META,
   type KanbanTask, type KanbanProject, type TaskStatus, type TaskPriority,
 } from "./types";
-import { KnowledgePanel } from "./KnowledgePanel";
+import { ProjectGraphTab } from "./ProjectGraphTab";
+import { ProjectHubTab }   from "./ProjectHubTab";
 import "./KanbanWidget.css";
 
 const NARROW_BREAKPOINT = 520;
@@ -905,18 +906,22 @@ function buildAgentCommands(project: KanbanProject, platform: string): string[] 
 // Main widget
 // ---------------------------------------------------------------------------
 
-export function KanbanWidget({ id }: WidgetProps) {
-  const kanban = useKanban();
+export function KanbanWidget({ id, config }: WidgetProps) {
+  const initialProjectId = config.initialProjectId as string | undefined;
+  const kanban = useKanban(initialProjectId);
+  const { bringToFront } = useDesktopStore();
   const allAgentSlots = useAgentPresence(s => s.agentSlots);
 
   const rootRef   = useRef<HTMLDivElement>(null);
   const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [isNarrow,            setIsNarrow]            = useState(false);
-  const [sidebarCollapsed,    setSidebarCollapsed]    = useState(false);
-  const [knowledgePanelOpen,  setKnowledgePanelOpen]  = useState(false);
-  const [agentActive,         setAgentActive]         = useState(false);
-  const [showCreateModal,     setShowCreateModal]      = useState(false);
-  const [activeTab,   setActiveTab]   = useState<TaskStatus>("todo");
+  type ProjectTab = "tareas" | "grafo" | "info";
+
+  const [isNarrow,         setIsNarrow]         = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [projectTab,       setProjectTab]       = useState<ProjectTab>("tareas");
+  const [agentActive,      setAgentActive]      = useState(false);
+  const [showCreateModal,  setShowCreateModal]  = useState(false);
+  const [activeTab,        setActiveTab]        = useState<TaskStatus>("todo");
   const [modalTask,   setModalTask]   = useState<KanbanTask | null>(null);
   const [activeTask,  setActiveTask]  = useState<KanbanTask | null>(null);
   const [addingCol,   setAddingCol]   = useState<TaskStatus | null>(null);
@@ -956,6 +961,18 @@ export function KanbanWidget({ id }: WidgetProps) {
       if (agentTimerRef.current) clearTimeout(agentTimerRef.current);
     };
   }, []);
+
+  // Listen for external project-selection requests (e.g. from Knowledge node button).
+  useEffect(() => {
+    function handler(e: Event) {
+      const projectId = (e as CustomEvent<{ projectId: string }>).detail?.projectId;
+      if (!projectId) return;
+      kanban.selectProject(projectId);
+      bringToFront(id);
+    }
+    window.addEventListener("kanban:select-project", handler);
+    return () => window.removeEventListener("kanban:select-project", handler);
+  }, [id, kanban.selectProject, bringToFront]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync localTasks when server state changes (but not during drag)
   useEffect(() => {
@@ -1118,7 +1135,7 @@ export function KanbanWidget({ id }: WidgetProps) {
 
       <div className="km-main">
         <div className="km-header">
-          {/* Show selected project chip when sidebar is collapsed */}
+          {/* Project chip when sidebar is collapsed */}
           {sidebarCollapsed && selectedProject && (
             <button
               className="km-header-project-chip"
@@ -1130,7 +1147,26 @@ export function KanbanWidget({ id }: WidgetProps) {
               <span className="km-header-project-name">{selectedProject.name}</span>
             </button>
           )}
-          <span className="km-header-title">Tareas</span>
+
+          {/* Project-level tabs — only when a project is selected */}
+          {selectedProject ? (
+            <div className="km-project-tabs">
+              {(["tareas", "grafo", "info"] as const).map(tab => (
+                <button
+                  key={tab}
+                  className={`km-project-tab${projectTab === tab ? " km-project-tab--active" : ""}`}
+                  onClick={() => setProjectTab(tab)}
+                >
+                  {tab === "tareas" ? "Tareas" :
+                   tab === "grafo"  ? "Grafo"  :
+                   "Info"}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className="km-header-title">Tareas</span>
+          )}
+
           {agentActive && projectAgentSlots.length === 0 && (
             <span className="km-agent-active" aria-label="Agente operando en el tablero">
               <span className="km-agent-active-dot" aria-hidden="true" />
@@ -1157,22 +1193,14 @@ export function KanbanWidget({ id }: WidgetProps) {
               })}
             </div>
           )}
+
           <div className="km-header-right">
-            {totalCards > 0 && (
+            {projectTab === "tareas" && totalCards > 0 && (
               <span className="km-global-stat">
                 <span className="km-global-done">{doneCards}</span>
                 <span className="km-global-sep">/</span>
                 {totalCards}
               </span>
-            )}
-            {selectedProject && (
-              <button
-                className={`km-knowledge-toggle${knowledgePanelOpen ? " km-knowledge-toggle--active" : ""}`}
-                title={knowledgePanelOpen ? "Ocultar conocimiento" : "Ver conocimiento del proyecto"}
-                onClick={() => setKnowledgePanelOpen(v => !v)}
-              >
-                ◈
-              </button>
             )}
             {selectedProject && (
               <button
@@ -1183,102 +1211,119 @@ export function KanbanWidget({ id }: WidgetProps) {
                 ▶
               </button>
             )}
-            <button
-              className="km-header-add"
-              title="Nueva tarea"
-              onClick={() => setAddingCol(isNarrow ? activeTab : "todo")}
-            >
-              ＋
-            </button>
+            {projectTab === "tareas" && (
+              <button
+                className="km-header-add"
+                title="Nueva tarea"
+                onClick={() => setAddingCol(isNarrow ? activeTab : "todo")}
+              >
+                ＋
+              </button>
+            )}
           </div>
         </div>
 
-        {projectAgentSlots.length > 0 && (() => {
-          const allOps = projectAgentSlots.flatMap(s => Object.values(s.progress));
-          if (allOps.length === 0) return null;
-          const total   = allOps.reduce((acc, op) => acc + op.total,   0);
-          const current = allOps.reduce((acc, op) => acc + op.current, 0);
-          const pct = Math.round((current / total) * 100);
-          return (
-            <div className="km-agent-progress-track">
-              <div className="km-agent-progress-fill" style={{ width: `${pct}%` }} />
-            </div>
-          );
-        })()}
-
-        {totalCards > 0 && (
-          <div className="km-progress-track">
-            <div className="km-progress-fill" style={{ width: `${pctDone}%` }} />
-          </div>
+        {/* Tab: Grafo */}
+        {projectTab === "grafo" && selectedProject && (
+          <ProjectGraphTab projectId={selectedProject.id} />
         )}
 
-        {isNarrow && (
-          <div className="km-tabs">
-            {COLUMNS.map(col => {
-              const count = displayTasks.filter(t => t.status === col.id).length;
-              return (
-                <button
-                  key={col.id}
-                  className={`km-tab km-tab--${col.id}${activeTab === col.id ? " km-tab--active" : ""}`}
-                  onClick={() => setActiveTab(col.id)}
-                >
-                  <span>{col.icon}</span>
-                  <span>{col.label}</span>
-                  {count > 0 && <span className="km-tab-count">{count}</span>}
-                </button>
-              );
-            })}
-          </div>
+        {/* Tab: Info */}
+        {projectTab === "info" && selectedProject && (
+          <ProjectHubTab project={selectedProject} />
         )}
 
-        {kanban.loading && <div className="km-loading">Cargando…</div>}
-        {kanban.error   && <div className="km-error" role="alert">{kanban.error}</div>}
-
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={handleDragStart}
-          onDragOver={handleDragOver}
-          onDragEnd={handleDragEnd}
-        >
-          <div className="km-board">
-            {visibleColumns.map(col => {
-              const colTasks = displayTasks
-                .filter(t => t.status === col.id)
-                .sort((a, b) => a.position - b.position);
+        {/* Tab: Tareas (default board view) */}
+        {projectTab === "tareas" && (
+          <>
+            {projectAgentSlots.length > 0 && (() => {
+              const allOps = projectAgentSlots.flatMap(s => Object.values(s.progress));
+              if (allOps.length === 0) return null;
+              const total   = allOps.reduce((acc, op) => acc + op.total,   0);
+              const current = allOps.reduce((acc, op) => acc + op.current, 0);
+              const pct = Math.round((current / total) * 100);
               return (
-                <KanbanColumn
-                  key={col.id}
-                  col={col}
-                  tasks={colTasks}
-                  totalTasks={totalCards}
-                  projects={kanban.projects}
-                  addingHere={addingCol === col.id}
-                  onAddToggle={() => setAddingCol(v => v === col.id ? null : col.id)}
-                  onAddConfirm={title => handleAddConfirm(col.id, title)}
-                  onOpenModal={setModalTask}
-                  newTitle={newTitle}
-                  setNewTitle={setNewTitle}
-                  agentSlots={projectAgentSlots}
-                />
+                <div className="km-agent-progress-track">
+                  <div className="km-agent-progress-fill" style={{ width: `${pct}%` }} />
+                </div>
               );
-            })}
-          </div>
+            })()}
 
-          {createPortal(
-            <DragOverlay dropAnimation={{ duration: 180, easing: "ease" }}>
-              {activeTask && (
-                <TaskCard
-                  task={activeTask}
-                  projects={kanban.projects}
-                  onOpenModal={() => {}}
-                  isOverlay
-                />
+            {totalCards > 0 && (
+              <div className="km-progress-track">
+                <div className="km-progress-fill" style={{ width: `${pctDone}%` }} />
+              </div>
+            )}
+
+            {isNarrow && (
+              <div className="km-tabs">
+                {COLUMNS.map(col => {
+                  const count = displayTasks.filter(t => t.status === col.id).length;
+                  return (
+                    <button
+                      key={col.id}
+                      className={`km-tab km-tab--${col.id}${activeTab === col.id ? " km-tab--active" : ""}`}
+                      onClick={() => setActiveTab(col.id)}
+                    >
+                      <span>{col.icon}</span>
+                      <span>{col.label}</span>
+                      {count > 0 && <span className="km-tab-count">{count}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {kanban.loading && <div className="km-loading">Cargando…</div>}
+            {kanban.error   && <div className="km-error" role="alert">{kanban.error}</div>}
+
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={handleDragStart}
+              onDragOver={handleDragOver}
+              onDragEnd={handleDragEnd}
+            >
+              <div className="km-board">
+                {visibleColumns.map(col => {
+                  const colTasks = displayTasks
+                    .filter(t => t.status === col.id)
+                    .sort((a, b) => a.position - b.position);
+                  return (
+                    <KanbanColumn
+                      key={col.id}
+                      col={col}
+                      tasks={colTasks}
+                      totalTasks={totalCards}
+                      projects={kanban.projects}
+                      addingHere={addingCol === col.id}
+                      onAddToggle={() => setAddingCol(v => v === col.id ? null : col.id)}
+                      onAddConfirm={title => handleAddConfirm(col.id, title)}
+                      onOpenModal={setModalTask}
+                      newTitle={newTitle}
+                      setNewTitle={setNewTitle}
+                      agentSlots={projectAgentSlots}
+                    />
+                  );
+                })}
+              </div>
+
+              {createPortal(
+                <DragOverlay dropAnimation={{ duration: 180, easing: "ease" }}>
+                  {activeTask && (
+                    <TaskCard
+                      task={activeTask}
+                      projects={kanban.projects}
+                      onOpenModal={() => {}}
+                      isOverlay
+                    />
+                  )}
+                </DragOverlay>,
+                document.body,
               )}
-            </DragOverlay>,
-            document.body,
-          )}
-        </DndContext>
+            </DndContext>
+          </>
+        )}
       </div>
 
       {modalTask && (

@@ -91,6 +91,34 @@ const ANSI: Record<Theme, AnsiPalette> = {
     brightBlack: "#3d1500", brightRed: "#ff6644", brightGreen: "#ccee44", brightYellow: "#ffcc22",
     brightBlue: "#66aaff", brightMagenta: "#ee66ff", brightCyan: "#ffaa66", brightWhite: "#fff4e2",
   },
+  // Warm rose — pairs with light #fdf0f2 bg
+  blossom: {
+    black: "#2d1a20", red: "#c04060", green: "#5a9e6f", yellow: "#c08840",
+    blue: "#7060b8", magenta: "#c96080", cyan: "#4a8870", white: "#9a6878",
+    brightBlack: "#5a3040", brightRed: "#e05070", brightGreen: "#72b882", brightYellow: "#d8a060",
+    brightBlue: "#9080d0", brightMagenta: "#e0849a", brightCyan: "#6aaa90", brightWhite: "#2d1a20",
+  },
+  // Natural green — pairs with light #eef4ef bg
+  sage: {
+    black: "#1a2d22", red: "#b04040", green: "#3a7a52", yellow: "#a07820",
+    blue: "#4e8c68", magenta: "#7060b8", cyan: "#2a8e6c", white: "#6a8c72",
+    brightBlack: "#3a5442", brightRed: "#cc5555", brightGreen: "#50a06a", brightYellow: "#c09030",
+    brightBlue: "#72aa88", brightMagenta: "#9080d0", brightCyan: "#44aa88", brightWhite: "#1a2d22",
+  },
+  // Dusty violet — pairs with light #f2f0f9 bg
+  lavender: {
+    black: "#1e1a2e", red: "#b04060", green: "#4a8870", yellow: "#9878b0",
+    blue: "#7060b8", magenta: "#c96080", cyan: "#4a8870", white: "#7868a0",
+    brightBlack: "#3e3460", brightRed: "#cc5578", brightGreen: "#6aaa90", brightYellow: "#b090cc",
+    brightBlue: "#9080d0", brightMagenta: "#e0849a", brightCyan: "#6aaa90", brightWhite: "#1e1a2e",
+  },
+  // Sky blue — pairs with light #eef4fb bg
+  sky: {
+    black: "#162030", red: "#b84060", green: "#2a8e6c", yellow: "#9878a0",
+    blue: "#4080c0", magenta: "#7060b8", cyan: "#2a8e6c", white: "#5878a0",
+    brightBlack: "#2a4060", brightRed: "#d05878", brightGreen: "#44aa88", brightYellow: "#b090b8",
+    brightBlue: "#60a0d8", brightMagenta: "#9080d0", brightCyan: "#44aa88", brightWhite: "#162030",
+  },
 };
 
 function cssVar(name: string): string {

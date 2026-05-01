@@ -15,6 +15,7 @@ export interface ListNodesParams {
   status?: string;
   tag?: string;
   title_contains?: string;
+  project_id?: string;
   sort_by?: "updated_at" | "created_at" | "title";
   sort_dir?: "asc" | "desc";
 }
@@ -25,6 +26,7 @@ export interface CreateNodeBody {
   content?: string;
   status?: NodeStatus;
   tags?: string[];
+  project_id?: string;
 }
 
 export interface UpdateNodeBody {
@@ -35,6 +37,7 @@ export interface UpdateNodeBody {
   tags?: string[];
   aliases?: string[];
   properties?: Record<string, string>;
+  project_id?: string;
 }
 
 export interface CreateLinkBody {
@@ -91,8 +94,8 @@ export const searchNodes = async (q: string, limit = 20): Promise<KnowledgeNode[
   return res.results.map(r => r.node);
 };
 
-export const getFullGraph = () =>
-  apiGet<GraphData>(`${BASE}/graph`);
+export const getFullGraph = (projectId?: string) =>
+  apiGet<GraphData>(`${BASE}/graph`, projectId ? { project_id: projectId } : undefined);
 
 export const getLocalGraph = (id: string, depth = 2) =>
   apiGet<GraphData>(`${BASE}/graph/${id}/local`, { depth });
