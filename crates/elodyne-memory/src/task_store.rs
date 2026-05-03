@@ -583,18 +583,20 @@ impl TaskStore {
 
         let Some(proj) = rows.into_iter().next() else { return Ok(()); };
 
-        let task_clean = strip_prefix(task_id);
-        let proj_clean = proj.id.id.to_string();
-
+        // Use task_id (already a clean UUID from KanbanTask::from) to build the Thing.
+        let task_clean = strip_prefix(task_id).trim_matches('`');
         let task_thing = surrealdb::sql::thing(&format!("knowledge_node:`{task_clean}`"))
             .map_err(|e| MemoryError::Storage(format!("invalid task id: {e}")))?;
-        let proj_thing = surrealdb::sql::thing(&format!("knowledge_node:`{proj_clean}`"))
-            .map_err(|e| MemoryError::Storage(format!("invalid project node id: {e}")))?;
+
+        // Use proj.id directly — it is already a properly-typed Thing deserialized
+        // from SurrealDB, so no string reconstruction or backtick issues.
+        let proj_thing = proj.id;
 
         self.db
-            .query("RELATE $from->links->$to CONTENT { relation_type: 'child', created_at: time::now(), metadata: {} }")
+            .query("RELATE $from->links->$to CONTENT { relation_type: $rel, created_at: time::now(), metadata: {} }")
             .bind(("from", task_thing))
             .bind(("to",   proj_thing))
+            .bind(("rel",  "child".to_owned()))
             .await
             .map_err(|e| MemoryError::Storage(format!("task-project link: {e}")))?;
 
