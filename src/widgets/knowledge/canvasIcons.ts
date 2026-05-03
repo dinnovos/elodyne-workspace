@@ -120,14 +120,3 @@ export function drawNodeTile(
   ctx.restore();
 }
 
-/** Compatibility wrapper — same as drawNodeTile without selection/dimmed args. */
-export function drawNodeIcon(
-  ctx: CanvasRenderingContext2D,
-  nodeType: NodeType,
-  cx: number,
-  cy: number,
-  nodeRadius: number,
-  onRedraw: () => void,
-) {
-  drawNodeTile(ctx, nodeType, cx, cy, nodeRadius, onRedraw);
-}

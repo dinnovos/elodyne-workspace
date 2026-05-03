@@ -130,6 +130,3 @@ export const NODE_TYPE_SYMBOLS: Record<NodeType, string> = Object.fromEntries(
   (Object.entries(NODE_TYPE_CONFIG) as [NodeType, NodeTypeConfig][]).map(([k, v]) => [k, v.symbol])
 ) as Record<NodeType, string>;
 
-export const NODE_TYPE_LUCIDE: Record<NodeType, LucideIcon> = Object.fromEntries(
-  (Object.entries(NODE_TYPE_CONFIG) as [NodeType, NodeTypeConfig][]).map(([k, v]) => [k, v.icon])
-) as Record<NodeType, LucideIcon>;

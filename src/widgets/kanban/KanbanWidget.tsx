@@ -50,9 +50,21 @@ function TaskModal({
   const [priority,    setPriority]    = useState<TaskPriority | "">(task.priority ?? "");
   const [dueDate,     setDueDate]     = useState(task.due_date ?? "");
   const [projectId,   setProjectId]   = useState<string>(task.project_id ?? "");
+  const [tags,        setTags]        = useState<string[]>(task.tags ?? []);
+  const [tagInput,    setTagInput]    = useState("");
   const [dirty,       setDirty]       = useState(false);
 
   function mark() { setDirty(true); }
+
+  function addTag() {
+    const t = tagInput.trim().replace(/^#/, "");
+    if (!t || tags.includes(t)) return;
+    setTags(prev => [...prev, t]);
+    setTagInput("");
+    mark();
+  }
+
+  function removeTag(t: string) { setTags(prev => prev.filter(x => x !== t)); mark(); }
 
   function handleSave() {
     onUpdate(task.id, {
@@ -61,6 +73,7 @@ function TaskModal({
       priority:    priority || null,
       due_date:    dueDate || null,
       project_id:  projectId || null,
+      tags,
     });
     onClose();
   }
@@ -169,6 +182,28 @@ function TaskModal({
               </select>
             </div>
           )}
+
+          <div className="km-modal-field">
+            <label className="km-modal-label">Etiquetas</label>
+            <div className="km-modal-tags">
+              {tags.map(t => (
+                <span key={t} className="km-modal-tag">
+                  #{t}
+                  <button className="km-modal-tag-remove" onClick={() => removeTag(t)}>×</button>
+                </span>
+              ))}
+              <input
+                className="km-modal-tag-input"
+                placeholder="+ etiqueta"
+                value={tagInput}
+                onChange={e => setTagInput(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addTag(); }
+                }}
+                onBlur={addTag}
+              />
+            </div>
+          </div>
         </div>
 
         <div className="km-modal-footer">
@@ -275,6 +310,14 @@ function TaskCard({
             </span>
           )}
         </div>
+
+        {task.tags.length > 0 && (
+          <div className="km-card-tags">
+            {task.tags.map(t => (
+              <span key={t} className="km-card-tag">#{t}</span>
+            ))}
+          </div>
+        )}
 
         {agentSlot && (
           <div className="km-card-agent-row">

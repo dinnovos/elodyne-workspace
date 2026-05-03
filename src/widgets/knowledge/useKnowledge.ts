@@ -290,12 +290,6 @@ export function useKnowledge(userId: string) {
     void loadNodes("", state.filterType, cleanTag);
   }, [loadNodes, state.filterType]);
 
-  // C2: clearTagFilter
-  const clearTagFilter = useCallback(() => {
-    setState(s => ({ ...s, tagFilter: null }));
-    void loadNodes(state.searchQuery, state.filterType, null);
-  }, [loadNodes, state.searchQuery, state.filterType]);
-
   // C1: saveListScrollPos
   const saveListScrollPos = useCallback((pos: number) => {
     setState(s => ({ ...s, listScrollPos: pos }));
@@ -567,8 +561,8 @@ export function useKnowledge(userId: string) {
     loadGraph,
     // list
     loadNodes, setSearchQuery, setFilterType,
-    // C2: tag filter
-    selectTag, clearTagFilter,
+    // tag filter
+    selectTag,
     tagFilter: state.tagFilter,
     // C1: scroll persistence
     saveListScrollPos,
