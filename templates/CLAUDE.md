@@ -10,7 +10,7 @@ You have access to Elodyne tools via MCP for task management and visual feedback
 1. Call `project_list` and find the entry whose `name` or `path` matches this project.
 2. Store that `project_id` — use it in every canvas_send_event for this session.
 3. Pick a unique `agent_id` for this session (e.g. `cc-PROJECT_NAME-XXXX`).
-4. Call `kanban_list_tasks` with `project_id` and `status: "todo"` to see what's pending.
+4. Call `kanban_list_tasks` with `project_id` and `task_status: "todo"` to see what's pending.
 
 ---
 
@@ -18,9 +18,9 @@ You have access to Elodyne tools via MCP for task management and visual feedback
 
 | Step | Action |
 |------|--------|
-| Pick up a task | `kanban_move_task(task_id, "doing")` |
-| Finish a task  | `kanban_update_task(task_id, { status: "done" })` |
-| Create a task  | `kanban_create_task(title, project_id)` |
+| Pick up a task | `kanban_move_task(task_id, task_status: "doing")` |
+| Finish a task  | `kanban_move_task(task_id, task_status: "done")` |
+| Create a task  | `kanban_create_task(title, project_id, created_by_name: "Claude")` |
 
 ---
 

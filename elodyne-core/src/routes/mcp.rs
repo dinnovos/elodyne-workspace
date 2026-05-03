@@ -1719,6 +1719,26 @@ async fn dispatch(
                 None
             };
 
+            // Resolve project: honour project_path / project_name aliases in addition to project_id.
+            let resolved_project_id: Option<Option<String>> = if args.get("project_id").is_some()
+                || args.get("project_path").is_some()
+                || args.get("project_name").is_some()
+            {
+                match args.get("project_id") {
+                    // Explicit null → clear the project assignment.
+                    Some(Value::Null) => Some(None),
+                    // String project_id → use directly without resolution.
+                    Some(Value::String(s)) => Some(Some(s.clone())),
+                    // No direct id — try path / name resolution.
+                    _ => match resolve_project_arg(&args, state).await? {
+                        Some(pid) => Some(Some(pid)),
+                        None      => None,
+                    },
+                }
+            } else {
+                None
+            };
+
             let patch = elodyne_memory::PatchKanbanTask {
                 title:       get(&args, "title"),
                 description: if args.get("description").is_some() { Some(get(&args, "description")) } else { None },
@@ -1726,7 +1746,7 @@ async fn dispatch(
                 task_status: get(&args, "task_status"),
                 priority:    if args.get("priority").is_some() { Some(get(&args, "priority")) } else { None },
                 due_date:    if args.get("due_date").is_some() { Some(get(&args, "due_date")) } else { None },
-                project_id:  if args.get("project_id").is_some() { Some(get(&args, "project_id")) } else { None },
+                project_id:  resolved_project_id,
             };
             match state.tasks.update_task(&id, user_id, patch)
                 .await.map_err(|e| e.to_string())?

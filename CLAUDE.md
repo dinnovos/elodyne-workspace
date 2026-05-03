@@ -38,9 +38,9 @@ Tools are available via MCP. The session-start hook injects project context auto
 
 | Step | Action |
 |------|--------|
-| Pick up | `kanban_move_task(id, "doing")` |
-| Finish   | `kanban_move_task(id, "done")` |
-| Create   | `kanban_create_task(title, project_id)` |
+| Pick up | `kanban_move_task(id, task_status: "doing")` |
+| Finish   | `kanban_move_task(id, task_status: "done")` |
+| Create   | `kanban_create_task(title, project_id, created_by_name: "Claude")` |
 | Search knowledge | `knowledge_search(query)` |
 | Save workflow | `knowledge_save(title, content, node_type: "workflow")` |
 
