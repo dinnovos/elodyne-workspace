@@ -101,7 +101,7 @@ fn unprocessable(msg: impl ToString) -> impl IntoResponse {
 fn store_err(e: elodyne_memory::MemoryError) -> impl IntoResponse {
     let msg = e.to_string();
     // Validation errors (from store) bubble up as 422.
-    if msg.contains("invalid") || msg.contains("too long") || msg.contains("must not") {
+    if msg.contains("invalid") || msg.contains("too ") || msg.contains("must not") {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(serde_json::json!({ "error": msg })),

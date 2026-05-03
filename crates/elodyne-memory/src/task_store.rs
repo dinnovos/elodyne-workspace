@@ -329,7 +329,11 @@ impl TaskStore {
         parse_uuid(id)?;
         validate_task_status(task_status)?;
 
-        let position = self.next_position(user_id, None, task_status).await?;
+        // Fetch the task first to get its project_id (needed for scoped position calc).
+        let existing = self.get_task(id, user_id).await?;
+        let Some(existing) = existing else { return Ok(None); };
+
+        let position = self.next_position(user_id, existing.project_id.as_deref(), task_status).await?;
 
         let mut res = self.db
             .query("UPDATE type::thing('knowledge_node', $id) SET properties.task_status = $ts, properties.position = $pos, updated_at = time::now() WHERE user_id = $uid AND node_type = 'task' RETURN *")

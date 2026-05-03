@@ -166,16 +166,13 @@ export function OnboardingWizard({ onComplete }: Props) {
       });
       createdProjectId.current = project.id;
 
-      // Create default task group and example tasks for this project
-      const group = await apiPost<{ id: string }>("/api/v1/task-groups", {
-        title:      "Tareas",
-        project_id: project.id,
-      });
+      // Create example tasks for this project
       for (const task of EXAMPLE_TASKS) {
-        await apiPost("/api/v1/task-groups/" + group.id + "/tasks", {
-          title:    task.title,
-          priority: task.priority,
-          status:   "todo",
+        await apiPost("/api/v1/tasks", {
+          title:      task.title,
+          priority:   task.priority,
+          task_status: "todo",
+          project_id: project.id,
         });
       }
 

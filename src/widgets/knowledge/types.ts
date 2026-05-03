@@ -78,7 +78,7 @@ export const RELATION_TYPE_LABELS: Record<RelationType, string> = {
 };
 
 export const ALL_NODE_TYPES: NodeType[] = [
-  "atomic", "research", "project", "daily", "moc", "person", "concept", "workflow", "idea",
+  "atomic", "research", "project", "daily", "moc", "person", "concept", "workflow", "idea", "task",
 ];
 
 export const ALL_RELATION_TYPES: RelationType[] = [
