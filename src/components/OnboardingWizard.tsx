@@ -77,7 +77,6 @@ export function OnboardingWizard({ onComplete }: Props) {
 
   // ── Created node IDs carried across steps ──
   const rootNodeId      = useRef<string | null>(null);
-  const proyectosId     = useRef<string | null>(null);
   const createdAreas    = useRef<{ label: string; id: string }[]>([]);
   const createdProjectId = useRef<string | null>(null);
 
@@ -142,7 +141,6 @@ export function OnboardingWizard({ onComplete }: Props) {
           relation_type: "child",
         });
         created.push({ label: area.label, id: node.id });
-        if (area.label === "Proyectos") proyectosId.current = node.id;
       }
 
       createdAreas.current = created;
@@ -166,32 +164,16 @@ export function OnboardingWizard({ onComplete }: Props) {
       });
       createdProjectId.current = project.id;
 
-      // Create example tasks for this project
+      // Create example tasks for this project.
+      // POST /api/v1/projects already created the knowledge_node for the project
+      // server-side (create_project_graph_node) and linked it to the "Proyectos"
+      // hub — no need to create it again here.
       for (const task of EXAMPLE_TASKS) {
         await apiPost("/api/v1/tasks", {
-          title:      task.title,
-          priority:   task.priority,
+          title:       task.title,
+          priority:    task.priority,
           task_status: "todo",
-          project_id: project.id,
-        });
-      }
-
-      // Create project knowledge node — linked to kanban project via project_id
-      const node = await apiPost<KnowledgeNode>("/api/v1/knowledge/nodes", {
-        title:      projectName.trim(),
-        content:    `Proyecto: ${projectName.trim()}`,
-        node_type:  "project",
-        tags:       ["proyecto"],
-        user_id:    "local-user",
-        project_id: project.id,
-      });
-
-      // Link: Proyectos → Elodyne (child edge, visible as outgoing from Proyectos)
-      if (proyectosId.current) {
-        await apiPost("/api/v1/knowledge/links", {
-          from_id:       proyectosId.current,
-          to_id:         node.id,
-          relation_type: "child",
+          project_id:  project.id,
         });
       }
 
