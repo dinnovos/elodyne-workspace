@@ -18,8 +18,15 @@ use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
     KnowledgeNode, LearningFilter, NewWorkSession, NewWorkSessionLog,
-    NodeFilter, NodeType, Project, ProjectRef, SessionFilter, TaskStatusCounts, WorkSession,
+    NodeFilter, NodeType, Project, ProjectRef, SessionFilter, WorkSession,
 };
+
+#[derive(Default)]
+struct TaskCounts {
+    todo:  usize,
+    doing: usize,
+    done:  usize,
+}
 
 use crate::state::AppState;
 
@@ -118,10 +125,9 @@ pub async fn session_start(
 
     let scope = project_id.as_ref().map(|_| "project".to_string());
 
-    // Fetch project details, kanban counts, learnings, knowledge node and recent sessions in parallel.
-    let (project_result, counts_result, learnings_result, knowledge_node_result, sessions_result) = tokio::join!(
+    // Fetch project details, task counts, learnings, knowledge node and recent sessions in parallel.
+    let (project_result, learnings_result, knowledge_node_result, sessions_result) = tokio::join!(
         fetch_project(&state, project_id.as_deref()),
-        state.kanban.count_by_status(&state.user_id, project_id.as_deref()),
         state.learnings.list(LearningFilter {
             user_id:    state.user_id.clone(),
             scope,
@@ -143,7 +149,7 @@ pub async fn session_start(
     })?;
 
     let project         = project_result;
-    let counts          = counts_result.unwrap_or_default();
+    let counts          = count_tasks(&state, project_id.as_deref()).await;
     let knowledge_node  = knowledge_node_result;
     let recent_sessions = sessions_result.unwrap_or_default();
 
@@ -458,6 +464,24 @@ pub async fn session_end(
 // Helpers (shared with session_start)
 // ---------------------------------------------------------------------------
 
+async fn count_tasks(state: &AppState, project_id: Option<&str>) -> TaskCounts {
+    match state.task_groups.list_tasks_flat(&state.user_id, project_id, None, None, 200).await {
+        Ok(tasks) => {
+            let mut counts = TaskCounts::default();
+            for t in &tasks {
+                match t.status.as_str() {
+                    "todo"  => counts.todo  += 1,
+                    "doing" => counts.doing += 1,
+                    "done"  => counts.done  += 1,
+                    _       => {}
+                }
+            }
+            counts
+        }
+        Err(_) => TaskCounts::default(),
+    }
+}
+
 async fn fetch_project(state: &AppState, project_id: Option<&str>) -> Option<Project> {
     let id = project_id?;
     state.projects.get(id).await.ok().flatten()
@@ -478,22 +502,27 @@ async fn fetch_project_node(state: &AppState, project_id: Option<&str>) -> Optio
 fn build_briefing(
     agent:           &str,
     project:         &Option<Project>,
-    counts:          &TaskStatusCounts,
+    counts:          &TaskCounts,
     learnings:       &[elodyne_memory::AgentLearning],
     knowledge_node:  Option<&KnowledgeNode>,
     recent_sessions: &[WorkSession],
 ) -> String {
     let mut sections: Vec<String> = Vec::new();
 
+    // Pull rich metadata from the knowledge node properties (stack, description moved there).
+    let stack       = knowledge_node.and_then(|n| n.properties.get("stack").and_then(|v| v.as_str()));
+    let description = knowledge_node.and_then(|n| n.properties.get("description").and_then(|v| v.as_str()));
+    let conventions = knowledge_node.and_then(|n| n.properties.get("conventions").and_then(|v| v.as_str()));
+
     match project {
         Some(p) => {
             let mut header = format!("[PROJECT] {}", p.name);
-            if let Some(stack) = &p.stack {
-                header.push_str(&format!(" | {stack}"));
+            if let Some(s) = stack {
+                header.push_str(&format!(" | {s}"));
             }
             sections.push(header);
-            if let Some(desc) = &p.description {
-                sections.push(format!("[DESCRIPTION] {desc}"));
+            if let Some(d) = description {
+                sections.push(format!("[DESCRIPTION] {d}"));
             }
         }
         None => {
@@ -511,10 +540,8 @@ fn build_briefing(
         ));
     }
 
-    if let Some(p) = project {
-        if let Some(conv) = &p.conventions {
-            sections.push(format!("[CONVENTIONS]\n{conv}"));
-        }
+    if let Some(conv) = conventions {
+        sections.push(format!("[CONVENTIONS]\n{conv}"));
     }
 
     let categories = [
@@ -525,10 +552,7 @@ fn build_briefing(
         ("gotcha",     "[GOTCHAS]"),
     ];
 
-    let has_project_conventions = project
-        .as_ref()
-        .and_then(|p| p.conventions.as_ref())
-        .is_some();
+    let has_project_conventions = conventions.is_some();
 
     for (cat, header) in &categories {
         if *cat == "convention" && has_project_conventions {
@@ -606,3 +630,4 @@ fn build_briefing(
     let _ = agent;
     sections.join("\n\n")
 }
+

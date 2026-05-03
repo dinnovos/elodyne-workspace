@@ -18,10 +18,6 @@ import { useAgentPresence, type AgentSlot } from "../../canvas/sync/agentPresenc
 import { useDesktopStore } from "../../canvas/layout/store";
 import { getSystemInfo } from "../../lib/api/systemInfo";
 import {
-  PROJECT_KIND_ICONS, PROJECT_KIND_LABELS,
-  type ProjectKind, type ProjectStatus,
-} from "../../lib/types/project";
-import {
   COLUMNS, PROJECT_COLORS, PRIORITY_META,
   type KanbanTask, type KanbanProject, type TaskStatus, type TaskPriority,
 } from "./types";
@@ -96,7 +92,7 @@ function TaskModal({
         </div>
 
         <div className="km-modal-body">
-          {task.created_by === "agent" && (
+          {task.created_by_name && (
             <div className="km-modal-attribution">
               <div className="km-modal-attribution-header">
                 <span className="km-modal-attribution-badge">✦</span>
@@ -248,7 +244,7 @@ function TaskCard({
       <div className="km-card-body">
         <div className="km-card-title-row">
           <span className="km-card-title">{task.title}</span>
-          {task.created_by === "agent" && (
+          {task.created_by_name && (
             <span
               className="km-agent-badge"
               title={task.created_by_name ?? "Agente IA"}
@@ -395,13 +391,12 @@ function ProjectCreateModal({
 }: {
   onClose:  () => void;
   onCreate: (
-    name: string, color: string, kind: ProjectKind,
+    name: string, color: string,
     path?: string, stack?: string, conventions?: string,
     parentNodeId?: string,
   ) => Promise<void>;
 }) {
   const [name,           setName]           = useState("");
-  const [kind,           setKind]           = useState<ProjectKind>("code");
   const [path,           setPath]           = useState("");
   const [stack,          setStack]          = useState("");
   const [conventions,    setConventions]    = useState("");
@@ -445,7 +440,7 @@ function ProjectCreateModal({
     setStatus(null);
     try {
       await onCreate(
-        name.trim(), color, kind,
+        name.trim(), color,
         path.trim() || undefined,
         stack.trim() || undefined,
         conventions.trim() || undefined,
@@ -492,49 +487,30 @@ function ProjectCreateModal({
             />
           </div>
 
-          {/* Tipo */}
+          {/* Carpeta del proyecto */}
           <div className="km-modal-field">
-            <label className="km-modal-label">Tipo</label>
-            <div className="km-project-kind-row">
-              {KIND_OPTIONS.map(k => (
-                <button
-                  key={k}
-                  className={`km-kind-chip${kind === k ? " km-kind-chip--active" : ""}`}
-                  onClick={() => setKind(k)}
-                  title={PROJECT_KIND_LABELS[k]}
-                >
-                  {PROJECT_KIND_ICONS[k]} {PROJECT_KIND_LABELS[k]}
-                </button>
-              ))}
+            <label className="km-modal-label">Carpeta del proyecto <span className="km-modal-optional">(opcional)</span></label>
+            <div className="km-modal-path-row">
+              <input
+                className="km-modal-input km-modal-input--path"
+                value={path}
+                placeholder="Selecciona o escribe la ruta…"
+                onChange={e => setPath(e.target.value)}
+              />
+              <button
+                className="km-modal-browse-btn"
+                title="Seleccionar carpeta"
+                onClick={() => void handlePickPath()}
+              >
+                📁
+              </button>
             </div>
+            {path && (
+              <p className="km-modal-hint">
+                Se generarán <code>.claude/settings.json</code>, <code>CLAUDE.md</code> y configs para Gemini y Codex automáticamente.
+              </p>
+            )}
           </div>
-
-          {/* Carpeta (solo para proyectos de código) */}
-          {kind === "code" && (
-            <div className="km-modal-field">
-              <label className="km-modal-label">Carpeta del proyecto</label>
-              <div className="km-modal-path-row">
-                <input
-                  className="km-modal-input km-modal-input--path"
-                  value={path}
-                  placeholder="Selecciona o escribe la ruta…"
-                  onChange={e => setPath(e.target.value)}
-                />
-                <button
-                  className="km-modal-browse-btn"
-                  title="Seleccionar carpeta"
-                  onClick={() => void handlePickPath()}
-                >
-                  📁
-                </button>
-              </div>
-              {path && (
-                <p className="km-modal-hint">
-                  Se generarán <code>.claude/settings.json</code>, <code>CLAUDE.md</code> y configs para Gemini y Codex automáticamente.
-                </p>
-              )}
-            </div>
-          )}
 
           {/* Stack */}
           <div className="km-modal-field">
@@ -655,23 +631,16 @@ function ProjectEditModal({
 }: {
   project: KanbanProject;
   onClose: () => void;
-  onSave:  (patch: { name: string; description: string | null; color: string }) => void;
+  onSave:  (patch: { name: string; color: string }) => void;
 }) {
-  const [name,        setName]        = useState(project.name);
-  const [description, setDescription] = useState(project.description ?? "");
-  const [color,       setColor]       = useState(project.color);
+  const [name,  setName]  = useState(project.name);
+  const [color, setColor] = useState(project.color);
 
-  const dirty = name.trim() !== project.name
-    || (description.trim() || null) !== (project.description ?? null)
-    || color !== project.color;
+  const dirty = name.trim() !== project.name || color !== project.color;
 
   function handleSave() {
     if (!name.trim()) return;
-    onSave({
-      name:        name.trim(),
-      description: description.trim() || null,
-      color,
-    });
+    onSave({ name: name.trim(), color });
     onClose();
   }
 
@@ -698,17 +667,6 @@ function ProjectEditModal({
               onChange={e => setName(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter") handleSave(); if (e.key === "Escape") onClose(); }}
               placeholder="Nombre del proyecto"
-            />
-          </div>
-
-          <div className="km-modal-field">
-            <label className="km-modal-label">Descripción</label>
-            <textarea
-              className="km-modal-textarea"
-              value={description}
-              rows={3}
-              onChange={e => setDescription(e.target.value)}
-              placeholder="Descripción opcional…"
             />
           </div>
 
@@ -760,11 +718,9 @@ async function pickFolder(): Promise<string | null> {
   }
 }
 
-const KIND_OPTIONS: ProjectKind[] = ["code", "personal", "other"];
-
 function ProjectSidebar({
   projects, tasks, selectedId, collapsed,
-  onSelect, onOpenCreate, onEdit, onDelete, onSetPath, onArchive,
+  onSelect, onOpenCreate, onEdit, onDelete, onSetPath,
 }: {
   projects:      KanbanProject[];
   tasks:         KanbanTask[];
@@ -772,12 +728,10 @@ function ProjectSidebar({
   collapsed:     boolean;
   onSelect:      (id: string | null) => void;
   onOpenCreate:  () => void;
-  onEdit:        (id: string, patch: { name: string; description: string | null; color: string }) => void;
+  onEdit:        (id: string, patch: { name: string; color: string }) => void;
   onDelete:      (id: string) => void;
   onSetPath:     (id: string, path: string | null) => void;
-  onArchive:     (id: string, status: ProjectStatus) => void;
 }) {
-  const [showArchived,   setShowArchived]   = useState(false);
   const [editingProject, setEditingProject] = useState<KanbanProject | null>(null);
   const [menuAnchor,     setMenuAnchor]     = useState<{ id: string; x: number; y: number } | null>(null);
 
@@ -808,26 +762,12 @@ function ProjectSidebar({
     return tasks.filter(t => t.project_id === id).length;
   }
 
-  const visibleProjects = projects.filter(p =>
-    showArchived ? true : p.status !== "archived",
-  );
-  const archivedCount = projects.filter(p => p.status === "archived").length;
-
   if (collapsed) return null;
 
   return (
     <div className="km-sidebar">
       <div className="km-sidebar-header">
         <span className="km-sidebar-title">Proyectos</span>
-        {archivedCount > 0 && (
-          <button
-            className={`km-sidebar-archived-toggle${showArchived ? " active" : ""}`}
-            title={showArchived ? "Ocultar archivados" : "Mostrar archivados"}
-            onClick={() => setShowArchived(v => !v)}
-          >
-            {archivedCount}
-          </button>
-        )}
         <button className="km-sidebar-add" title="Nuevo proyecto" onClick={onOpenCreate}>+</button>
       </div>
 
@@ -850,19 +790,15 @@ function ProjectSidebar({
           <span className="km-nav-count">{countFor("unassigned")}</span>
         </button>
 
-        {visibleProjects.map(p => (
+        {projects.map(p => (
           <div key={p.id} className={[
             "km-nav-item km-nav-item--project",
-            selectedId === p.id   ? "km-nav-item--active"   : "",
-            p.status === "archived" ? "km-nav-item--archived" : "",
+            selectedId === p.id ? "km-nav-item--active" : "",
           ].filter(Boolean).join(" ")}>
             <button className="km-nav-project-btn" onClick={() => onSelect(p.id)}>
               <span className="km-nav-dot" style={{ background: p.color }} />
-              <span className="km-nav-label" title={p.path ?? p.description ?? undefined}>
+              <span className="km-nav-label" title={p.path ?? undefined}>
                 {p.name}
-              </span>
-              <span className="km-nav-kind-icon" title={PROJECT_KIND_LABELS[p.kind]}>
-                {PROJECT_KIND_ICONS[p.kind]}
               </span>
               <span className="km-nav-count">{countFor(p.id)}</span>
             </button>
@@ -902,16 +838,6 @@ function ProjectSidebar({
                   ✕ Quitar ruta
                 </button>
               )}
-              <div className="km-nav-menu-sep" />
-              <button
-                className="km-nav-menu-item"
-                onClick={() => {
-                  onArchive(p.id, p.status === "archived" ? "active" : "archived");
-                  setMenuAnchor(null);
-                }}
-              >
-                {p.status === "archived" ? "↑ Restaurar" : "◻ Archivar"}
-              </button>
               <div className="km-nav-menu-sep" />
               <button
                 className="km-nav-menu-item km-nav-menu-item--danger"
@@ -1220,7 +1146,6 @@ export function KanbanWidget({ id, config }: WidgetProps) {
                 await kanban.updateProject(pid, { path });
                 if (path) void kanban.setupAgents(pid);
               }}
-              onArchive={(pid, status) => void kanban.updateProject(pid, { status })}
             />
           </div>
         </>
@@ -1453,8 +1378,8 @@ export function KanbanWidget({ id, config }: WidgetProps) {
       {showCreateModal && (
         <ProjectCreateModal
           onClose={() => setShowCreateModal(false)}
-          onCreate={async (name, color, kind, path, stack, conventions, parentNodeId) => {
-            const project = await kanban.createProject(name, color, kind, path, stack, conventions);
+          onCreate={async (name, color, path, stack, conventions, parentNodeId) => {
+            const project = await kanban.createProject(name, color, path, stack, conventions);
             if (project) {
               if (path) await kanban.setupAgents(project.id);
               if (parentNodeId) {
@@ -1485,3 +1410,4 @@ function formatDate(iso: string): string {
   const d = new Date(iso);
   return d.toLocaleDateString("es", { day: "numeric", month: "short" });
 }
+

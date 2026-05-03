@@ -174,22 +174,11 @@ pub fn build_context_file(
     ));
 
     // Project metadata
-    let mut meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", project.name, project.id);
-    if let Some(stack) = &project.stack {
-        meta.push_str(&format!("\n- **Stack**: {stack}"));
-    }
-    if let Some(desc) = &project.description {
-        meta.push_str(&format!("\n- **Description**: {desc}"));
-    }
+    let meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", project.name, project.id);
     sections.push(meta);
 
-    // Conventions from project field (authoritative)
-    if let Some(conv) = &project.conventions {
-        sections.push(format!("## Conventions\n\n{conv}"));
-    }
-
     // Learnings from agent sessions
-    let learning_sections = format_learnings(learnings, project.conventions.is_some());
+    let learning_sections = format_learnings(learnings, false);
     if !learning_sections.is_empty() {
         sections.push(learning_sections);
     }
@@ -472,20 +461,10 @@ fn build_agents_md(project: &Project, learnings: &[AgentLearning], server_url: &
         server_url = server_url,
     ));
 
-    let mut meta = format!("## Project\n- **project_id**: `{}`", project.id);
-    if let Some(stack) = &project.stack {
-        meta.push_str(&format!("\n- **Stack**: {stack}"));
-    }
-    if let Some(desc) = &project.description {
-        meta.push_str(&format!("\n- **Description**: {desc}"));
-    }
+    let meta = format!("## Project\n- **project_id**: `{}`", project.id);
     sections.push(meta);
 
-    if let Some(conv) = &project.conventions {
-        sections.push(format!("## Conventions\n\n{conv}"));
-    }
-
-    let learning_sections = format_learnings(learnings, project.conventions.is_some());
+    let learning_sections = format_learnings(learnings, false);
     if !learning_sections.is_empty() {
         sections.push(learning_sections);
     }

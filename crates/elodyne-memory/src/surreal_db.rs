@@ -9,8 +9,9 @@
 //
 // Tables:
 //   span_buffer     — episodic conversation spans
-//   knowledge_node  — knowledge graph nodes
+//   knowledge_node  — knowledge graph nodes (includes task_group nodes)
 //   links           — typed edges between knowledge_node records
+//   projects        — slim path-resolution index (id, name, path, color)
 //   users           — single-user profile + onboarding state
 
 use std::path::Path;
@@ -79,12 +80,13 @@ DEFINE FIELD agent_context   ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD created_at    ON TABLE knowledge_node TYPE datetime;
 DEFINE FIELD updated_at    ON TABLE knowledge_node TYPE datetime;
 
-DEFINE INDEX kn_user_idx      ON TABLE knowledge_node FIELDS user_id;
-DEFINE INDEX kn_status_idx    ON TABLE knowledge_node FIELDS status;
-DEFINE INDEX kn_type_idx      ON TABLE knowledge_node FIELDS node_type;
-DEFINE INDEX kn_user_type_idx ON TABLE knowledge_node FIELDS user_id, node_type;
-DEFINE INDEX kn_user_stat_idx ON TABLE knowledge_node FIELDS user_id, status;
-DEFINE INDEX kn_tags_idx      ON TABLE knowledge_node FIELDS tags;
+DEFINE INDEX kn_user_idx           ON TABLE knowledge_node FIELDS user_id;
+DEFINE INDEX kn_status_idx         ON TABLE knowledge_node FIELDS status;
+DEFINE INDEX kn_type_idx           ON TABLE knowledge_node FIELDS node_type;
+DEFINE INDEX kn_user_type_idx      ON TABLE knowledge_node FIELDS user_id, node_type;
+DEFINE INDEX kn_user_stat_idx      ON TABLE knowledge_node FIELDS user_id, status;
+DEFINE INDEX kn_tags_idx           ON TABLE knowledge_node FIELDS tags;
+DEFINE INDEX kn_task_group_proj_idx ON TABLE knowledge_node FIELDS node_type, project_id;
 
 DEFINE ANALYZER kn_analyzer TOKENIZERS class FILTERS lowercase, ascii;
 DEFINE INDEX kn_title_fts   ON TABLE knowledge_node
@@ -130,52 +132,21 @@ DEFINE FIELD applied_at ON TABLE _schema_meta TYPE datetime;
 // Schema SQL — projects (master)
 // ---------------------------------------------------------------------------
 
+// Slim path-resolution index: only the fields needed for hook → project_id lookup.
+// Rich metadata (color, description, stack, conventions, kind, status) lives in
+// the knowledge_node with node_type="project".
 const PROJECTS_SCHEMA: &str = "
 DEFINE TABLE projects SCHEMAFULL;
-DEFINE FIELD user_id     ON TABLE projects TYPE string;
-DEFINE FIELD name        ON TABLE projects TYPE string;
-DEFINE FIELD kind        ON TABLE projects TYPE string DEFAULT 'code';
-DEFINE FIELD color       ON TABLE projects TYPE string DEFAULT '#6366f1';
-DEFINE FIELD description ON TABLE projects TYPE option<string>;
-DEFINE FIELD path        ON TABLE projects TYPE option<string>;
-DEFINE FIELD stack       ON TABLE projects TYPE option<string>;
-DEFINE FIELD conventions ON TABLE projects TYPE option<string>;
-DEFINE FIELD status      ON TABLE projects TYPE string DEFAULT 'active';
-DEFINE FIELD created_at  ON TABLE projects TYPE datetime;
-DEFINE FIELD updated_at  ON TABLE projects TYPE datetime;
+DEFINE FIELD user_id    ON TABLE projects TYPE string;
+DEFINE FIELD name       ON TABLE projects TYPE string;
+DEFINE FIELD color      ON TABLE projects TYPE string DEFAULT '#6366f1';
+DEFINE FIELD path       ON TABLE projects TYPE option<string>;
+DEFINE FIELD created_at ON TABLE projects TYPE datetime;
+DEFINE FIELD updated_at ON TABLE projects TYPE datetime;
 
-DEFINE INDEX pr_user_idx        ON TABLE projects FIELDS user_id;
-DEFINE INDEX pr_user_kind_idx   ON TABLE projects FIELDS user_id, kind;
-DEFINE INDEX pr_user_status_idx ON TABLE projects FIELDS user_id, status;
-DEFINE INDEX pr_user_name_idx   ON TABLE projects FIELDS user_id, name;
-DEFINE INDEX pr_path_idx        ON TABLE projects FIELDS path;
-";
-
-// ---------------------------------------------------------------------------
-// Schema SQL — kanban tasks (projects table holds the project entity)
-// ---------------------------------------------------------------------------
-
-const KANBAN_SCHEMA: &str = "
-DEFINE TABLE kanban_tasks SCHEMAFULL;
-DEFINE FIELD user_id       ON TABLE kanban_tasks TYPE string;
-DEFINE FIELD project_id    ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD title         ON TABLE kanban_tasks TYPE string;
-DEFINE FIELD description   ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD priority      ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD status        ON TABLE kanban_tasks TYPE string DEFAULT 'todo';
-DEFINE FIELD due_date      ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD position      ON TABLE kanban_tasks TYPE int DEFAULT 0;
-DEFINE FIELD created_by      ON TABLE kanban_tasks TYPE string DEFAULT 'user';
-DEFINE FIELD created_by_name ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD agent_context   ON TABLE kanban_tasks TYPE option<string>;
-DEFINE FIELD created_at    ON TABLE kanban_tasks TYPE datetime;
-DEFINE FIELD updated_at    ON TABLE kanban_tasks TYPE datetime;
-
-DEFINE INDEX kt_user_idx        ON TABLE kanban_tasks FIELDS user_id;
-DEFINE INDEX kt_status_idx      ON TABLE kanban_tasks FIELDS status;
-DEFINE INDEX kt_project_idx     ON TABLE kanban_tasks FIELDS project_id;
-DEFINE INDEX kt_user_status_idx ON TABLE kanban_tasks FIELDS user_id, status;
-DEFINE INDEX kt_user_pos_idx    ON TABLE kanban_tasks FIELDS user_id, position;
+DEFINE INDEX pr_user_idx      ON TABLE projects FIELDS user_id;
+DEFINE INDEX pr_user_name_idx ON TABLE projects FIELDS user_id, name;
+DEFINE INDEX pr_path_idx      ON TABLE projects FIELDS path;
 ";
 
 // ---------------------------------------------------------------------------
@@ -334,8 +305,7 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         })?;
 
     // Migration 001 — drop legacy kanban_projects + recreate kanban_tasks /
-    // agent_learnings under the new `projects` model. Idempotent: tracked in
-    // _schema_meta and skipped on subsequent boots.
+    // agent_learnings under the new `projects` model.
     run_migration_001_promote_projects(&db).await?;
 
     db.query(PROJECTS_SCHEMA)
@@ -346,13 +316,9 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
             MemoryError::Storage(msg)
         })?;
 
-    db.query(KANBAN_SCHEMA)
-        .await
-        .map_err(|e| {
-            let msg = format!("kanban schema init failed: {e}");
-            tracing::error!("{msg}");
-            MemoryError::Storage(msg)
-        })?;
+    // Migration 002 — graph-first: drop kanban_tasks, slim projects schema.
+    // Task groups now live as knowledge_node records with node_type='task_group'.
+    run_migration_002_graph_first(&db).await?;
 
     db.query(AGENT_LEARNINGS_SCHEMA)
         .await
@@ -436,6 +402,41 @@ async fn run_migration_001_promote_projects(db: &Surreal<Db>) -> Result<(), Memo
         .map_err(|e| MemoryError::Storage(format!("migration 001 mark failed: {e}")))?;
 
     tracing::info!("migration 001_promote_projects done");
+    Ok(())
+}
+
+/// Graph-first migration: drop kanban_tasks (tasks now live as knowledge_node
+/// records with node_type='task_group'). Also removes legacy extra columns from
+/// projects — SurrealDB SCHEMAFULL redefines them on boot, so existing extra data
+/// becomes inaccessible without explicit REMOVE FIELD; we DROP and rely on fresh start.
+async fn run_migration_002_graph_first(db: &Surreal<Db>) -> Result<(), MemoryError> {
+    #[derive(serde::Deserialize)]
+    struct AppliedRow {
+        #[allow(dead_code)]
+        applied_at: surrealdb::sql::Datetime,
+    }
+
+    let mut check = db
+        .query("SELECT applied_at FROM _schema_meta:`002_graph_first`")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 002 check failed: {e}")))?;
+
+    let applied: Vec<AppliedRow> = check.take(0).unwrap_or_default();
+    if !applied.is_empty() {
+        return Ok(());
+    }
+
+    tracing::info!("running migration 002_graph_first");
+
+    db.query("REMOVE TABLE IF EXISTS kanban_tasks;")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 002 — remove kanban_tasks failed: {e}")))?;
+
+    db.query("CREATE _schema_meta:`002_graph_first` SET applied_at = time::now()")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 002 mark failed: {e}")))?;
+
+    tracing::info!("migration 002_graph_first done");
     Ok(())
 }
 

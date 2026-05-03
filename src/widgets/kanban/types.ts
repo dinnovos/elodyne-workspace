@@ -5,20 +5,46 @@ export type TaskStatus   = "todo" | "doing" | "done";
 export type TaskPriority = "low" | "medium" | "high";
 
 export interface KanbanTask {
-  id:             string;
-  user_id:        string;
-  project_id?:    string;
-  title:          string;
-  description?:   string;
-  priority?:      TaskPriority;
-  status:         TaskStatus;
-  due_date?:      string;
-  position:       number;
-  created_by:       "user" | "agent";
+  id:              string;
+  group_id:        string;
+  project_id?:     string;
+  title:           string;
+  description?:    string;
+  priority?:       TaskPriority;
+  status:          TaskStatus;
+  due_date?:       string;
+  position:        number;
   created_by_name?: string;
   agent_context?:   string;
-  created_at:     string;
-  updated_at:     string;
+  created_at:      string;
+  updated_at:      string;
+}
+
+// Shape returned by GET /api/v1/task-groups
+export interface TaskGroupResponse {
+  id:         string;
+  user_id:    string;
+  project_id: string | null;
+  title:      string;
+  position:   number;
+  tasks:      Omit<KanbanTask, "group_id" | "project_id">[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ListGroupsResponse {
+  groups: TaskGroupResponse[];
+  count:  number;
+}
+
+export function flattenGroups(groups: TaskGroupResponse[]): KanbanTask[] {
+  return groups.flatMap(g =>
+    g.tasks.map(t => ({
+      ...t,
+      group_id:   g.id,
+      project_id: g.project_id ?? undefined,
+    })),
+  );
 }
 
 export const COLUMNS: {

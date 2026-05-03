@@ -14,8 +14,8 @@ pub mod user_store;
 pub mod agent_learnings_store;
 pub mod work_session_store;
 pub mod canvas_settings;
-pub mod kanban_store;
 pub mod project_store;
+pub mod task_group_store;
 pub mod knowledge_store;
 pub mod span_buffer;
 
@@ -27,12 +27,12 @@ pub mod test_utils;
 
 // ── Re-exports ──────────────────────────────────────────────────────────────
 pub use canvas_settings::{CanvasSettings, CanvasSettingsStore, NewCanvasSettings};
-pub use kanban_store::{
-    KanbanStore, KanbanTask, NewKanbanTask, PatchKanbanTask, TaskStatusCounts,
-};
 pub use project_store::{
-    NewProject, PatchProject, Project, ProjectCandidate, ProjectKind, ProjectRef,
-    ProjectStatus, ProjectStore, ResolveError,
+    NewProject, PatchProject, Project, ProjectCandidate, ProjectRef,
+    ProjectStore, ResolveError,
+};
+pub use task_group_store::{
+    FlatTask, NewTask, NewTaskGroup, PatchTask, PatchTaskGroup, Task, TaskGroup, TaskGroupStore,
 };
 pub use knowledge_store::{
     GraphData, GraphStats, KnowledgeLink, KnowledgeNode, KnowledgeSearchHit, KnowledgeStore,

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { apiPost } from "../../lib/api/client";
+import { apiGet, apiPost } from "../../lib/api/client";
 import { useDesktopStore } from "../../canvas/layout/store";
 import type { SelectionAnchor } from "./useTerminal";
 
@@ -168,7 +168,12 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
   // ── Kanban action ──────────────────────────────────────────────────────────
   const saveTask = async (title: string) => {
     try {
-      await apiPost("/api/v1/kanban/tasks", { title, description: text });
+      // Resolve or create a default task group (no project scope).
+      const { groups } = await apiGet<{ groups: Array<{ id: string }> }>("/api/v1/task-groups");
+      const groupId = groups.length > 0
+        ? groups[0].id
+        : (await apiPost<{ id: string }>("/api/v1/task-groups", { title: "Tareas" })).id;
+      await apiPost(`/api/v1/task-groups/${groupId}/tasks`, { title, description: text });
       showToast("Tarea creada en Kanban ✓");
     } catch (e) {
       console.error("task create failed", e);

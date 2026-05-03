@@ -126,38 +126,26 @@ struct UnlinkArgs {
 
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
-struct ProjectListArgs {
-    /// Filter by kind: "code", "personal", or "other". Omit for all kinds.
-    #[schemars(default)]
-    kind: Option<String>,
-    /// Filter by status: "active" or "archived". Omit for all.
-    #[schemars(default)]
-    status: Option<String>,
-}
+struct ProjectListArgs {}
 
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct ProjectCreateArgs {
     name: String,
-    /// Project type. Valid: "code" (filesystem-backed), "personal", "other".
-    /// Defaults to "code".
-    #[schemars(default)]
-    kind: Option<String>,
     /// Hex color, e.g. "#6366f1". Defaults to indigo.
     #[schemars(default)]
     color: Option<String>,
-    #[schemars(default)]
-    description: Option<String>,
-    /// Absolute filesystem path. Required for kind="code" if you want
-    /// path-based resolution (e.g. kanban_next_task or learning_save by path).
+    /// Absolute filesystem path. Required if you want path-based resolution
+    /// (e.g. kanban_next_task or learning_save by path).
     #[schemars(default)]
     path: Option<String>,
-    /// Technology stack summary, e.g. "Rust+Axum / React+Tauri / SurrealDB".
-    /// Injected into agent context at every session start.
+    /// Project description (stored in the knowledge node).
+    #[schemars(default)]
+    description: Option<String>,
+    /// Technology stack summary (stored in knowledge node, injected at session start).
     #[schemars(default)]
     stack: Option<String>,
-    /// Authoritative project conventions (plain text or markdown list, max 4096 chars).
-    /// Injected at session start so agents don't need to re-learn them each session.
+    /// Authoritative project conventions (stored in knowledge node, injected at session start).
     #[schemars(default)]
     conventions: Option<String>,
 }
@@ -171,23 +159,9 @@ struct ProjectUpdateArgs {
     name: Option<String>,
     #[schemars(default)]
     color: Option<String>,
-    #[schemars(default)]
-    description: Option<String>,
     /// Set or clear the filesystem path. Pass null to clear.
     #[schemars(default)]
     path: Option<String>,
-    /// Change kind: "code" | "personal" | "other".
-    #[schemars(default)]
-    kind: Option<String>,
-    /// Change status: "active" | "archived".
-    #[schemars(default)]
-    status: Option<String>,
-    /// Update technology stack summary. Pass null to clear.
-    #[schemars(default)]
-    stack: Option<String>,
-    /// Update authoritative conventions. Pass null to clear.
-    #[schemars(default)]
-    conventions: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -682,20 +656,20 @@ const TOOL_DEFS: &[ToolDef] = &[
     // ── Projects ──────────────────────────────────────────────────────────────
     ToolDef {
         name: "project_list",
-        description: "List projects (id, name, kind, color, description, path, status, stack). \
-                      Filter by kind (code|personal|other) or status (active|archived).",
+        description: "List projects (id, name, color, path). \
+                      Rich metadata (stack, conventions, description) is in the knowledge node with node_type='project'.",
         schema_fn: || schema::<ProjectListArgs>(),
     },
     ToolDef {
         name: "project_create",
-        description: "Create a project. kind: code (default, filesystem-backed)|personal|other. \
-                      Set stack (tech summary) and conventions (rules) for session-start context injection.",
+        description: "Create a project. Optionally set color and path for path-based resolution. \
+                      description/stack/conventions are stored in the project knowledge node.",
         schema_fn: || schema::<ProjectCreateArgs>(),
     },
     ToolDef {
         name: "project_update",
-        description: "Update project fields: name, color, description, path, kind, status, stack, conventions. \
-                      Pass null to clear optional fields. status=archived hides from listings.",
+        description: "Update project fields: name, color, path. \
+                      To update stack/conventions/description, use knowledge_update on the project node.",
         schema_fn: || schema::<ProjectUpdateArgs>(),
     },
     ToolDef {
@@ -1068,7 +1042,7 @@ fn format_resolve_error(e: elodyne_memory::ResolveError) -> String {
         Ambiguous { value, candidates } => {
             let lines: Vec<String> = candidates.iter().map(|c| {
                 let path_str = c.path.as_deref().map(|p| format!(", path: {p}")).unwrap_or_default();
-                format!("  - id: {} (name: '{}', kind: {}{})", c.id, c.name, c.kind, path_str)
+                format!("  - id: {} (name: '{}'{})", c.id, c.name, path_str)
             }).collect();
             format!(
                 "AMBIGUOUS_PROJECT_NAME: '{value}' matches {} projects:\n{}\n\
@@ -1421,42 +1395,41 @@ async fn dispatch(
         // ── Projects (master) ──────────────────────────────────────────────────
 
         "project_list" => {
-            let kind: Option<String>   = get(&args, "kind");
-            let status: Option<String> = get(&args, "status");
-            let items = state.projects
-                .list(user_id, kind.as_deref(), status.as_deref())
-                .await.map_err(|e| e.to_string())?;
+            let items = state.projects.list(user_id).await.map_err(|e| e.to_string())?;
             if items.is_empty() {
                 return Ok("No projects found.".to_string());
             }
             let lines: Vec<String> = items.iter().map(|p| {
                 let path_str = p.path.as_deref().map(|p| format!(" [path: {p}]")).unwrap_or_default();
-                let desc_str = p.description.as_deref().map(|d| format!(" — {d}")).unwrap_or_default();
-                format!("- [{}] {} ({}/{}){}{}", p.id, p.name, p.kind, p.status, desc_str, path_str)
+                format!("- [{}] {}{}", p.id, p.name, path_str)
             }).collect();
             Ok(format!("{} project(s):\n{}", items.len(), lines.join("\n")))
         }
 
         "project_create" => {
             let name: String = get(&args, "name").ok_or("missing 'name'")?;
-            let kind_str: String = get(&args, "kind").unwrap_or_else(|| "code".to_string());
-            let kind = elodyne_memory::ProjectKind::try_from(kind_str.as_str())
-                .map_err(|e| e)?;
+            let color: Option<String>      = get(&args, "color");
+            let description: Option<String> = get(&args, "description");
+            let stack: Option<String>       = get(&args, "stack");
+            let conventions: Option<String> = get(&args, "conventions");
             let input = elodyne_memory::NewProject {
-                user_id:     user_id.to_string(),
-                name:        name.clone(),
-                kind,
-                color:       get(&args, "color"),
-                description: get(&args, "description"),
-                path:        get(&args, "path"),
-                stack:       get(&args, "stack"),
-                conventions: get(&args, "conventions"),
+                user_id: user_id.to_string(),
+                name:    name.clone(),
+                color:   color.clone(),
+                path:    get(&args, "path"),
             };
             let project = state.projects.create(input).await.map_err(|e| e.to_string())?;
-            Ok(format!(
-                "Created project '{}' (id: {}, kind: {})",
-                project.name, project.id, project.kind
-            ))
+            // Create the knowledge node with rich metadata.
+            crate::routes::projects::create_project_graph_node(
+                state.clone(),
+                project.id.clone(),
+                project.name.clone(),
+                project.color.clone(),
+                description,
+                stack,
+                conventions,
+            ).await;
+            Ok(format!("Created project '{}' (id: {})", project.name, project.id))
         }
 
         "project_update" => {
@@ -1471,31 +1444,12 @@ async fn dispatch(
                 }
             };
 
-            let path_val  = nullable_string("path")?;
-            let desc_val  = nullable_string("description")?;
-            let stack_val = nullable_string("stack")?;
-            let conv_val  = nullable_string("conventions")?;
-
-            let kind = match get::<String>(&args, "kind") {
-                None    => None,
-                Some(s) => Some(elodyne_memory::ProjectKind::try_from(s.as_str())
-                    .map_err(|e| e)?),
-            };
-            let status = match get::<String>(&args, "status") {
-                None    => None,
-                Some(s) => Some(elodyne_memory::ProjectStatus::try_from(s.as_str())
-                    .map_err(|e| e)?),
-            };
+            let path_val = nullable_string("path")?;
 
             let patch = elodyne_memory::PatchProject {
-                name:        get(&args, "name"),
-                color:       get(&args, "color"),
-                description: desc_val,
-                path:        path_val,
-                kind,
-                status,
-                stack:       stack_val,
-                conventions: conv_val,
+                name:  get(&args, "name"),
+                color: get(&args, "color"),
+                path:  path_val,
             };
 
             match state.projects.update(&id, patch).await.map_err(|e| e.to_string())? {
@@ -1523,8 +1477,6 @@ async fn dispatch(
                     Ok(serde_json::to_string_pretty(&serde_json::json!({
                         "project_id": proj.id,
                         "name": proj.name,
-                        "kind": format!("{:?}", proj.kind).to_lowercase(),
-                        "status": format!("{:?}", proj.status).to_lowercase(),
                         "path": proj.path,
                         "color": proj.color,
                     })).unwrap_or_default())
@@ -1655,63 +1607,59 @@ async fn dispatch(
             }
         }
 
-        // ── Kanban tasks ──────────────────────────────────────────────────────
+        // ── Kanban tasks (backed by task_group knowledge nodes) ──────────────
 
         "kanban_list_tasks" => {
-            let limit = get::<u32>(&args, "limit").unwrap_or(50) as usize;
+            let limit      = get::<u32>(&args, "limit").unwrap_or(50) as usize;
             let project_id = resolve_project_arg(&args, state).await?;
-            let tasks = state.kanban.list_tasks_filtered(
+            let status:   Option<String> = get(&args, "status");
+            let priority: Option<String> = get(&args, "priority");
+
+            let tasks = state.task_groups.list_tasks_flat(
                 user_id,
                 project_id.as_deref(),
-                get::<String>(&args, "status").as_deref(),
-                get::<String>(&args, "priority").as_deref(),
-                Some(limit),
+                status.as_deref(),
+                priority.as_deref(),
+                limit,
             ).await.map_err(|e| e.to_string())?;
 
             if tasks.is_empty() {
                 return Ok("No tasks found.".to_string());
             }
             let lines: Vec<String> = tasks.iter().map(|t| {
-                let prio  = t.priority.as_deref().map(|p| format!(" [{p}]")).unwrap_or_default();
-                let due   = t.due_date.as_deref().map(|d| format!(" due:{d}")).unwrap_or_default();
-                let proj  = t.project_id.as_deref().map(|p| format!(" proj:{p}")).unwrap_or_default();
-                format!("- [{}] ({}) {}{}{}{}", t.id, t.status, t.title, prio, due, proj)
+                let prio = t.priority.as_deref().map(|p| format!(" [{p}]")).unwrap_or_default();
+                let due  = t.due_date.as_deref().map(|d| format!(" due:{d}")).unwrap_or_default();
+                let grp  = format!(" group:{}", t.group_title);
+                format!("- [{}] ({}) {}{}{}{}", t.id, t.status, t.title, prio, due, grp)
             }).collect();
             Ok(format!("{} task(s):\n{}", tasks.len(), lines.join("\n")))
         }
 
         "kanban_get_task" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            let task = state.kanban.get_task(&id, user_id).await.map_err(|e| e.to_string())?;
-            let prio    = task.priority.as_deref().unwrap_or("none");
-            let desc    = task.description.as_deref()
-                .map(|d| format!("\n  Description: {d}"))
-                .unwrap_or_default();
-            let due     = task.due_date.as_deref()
-                .map(|d| format!("\n  Due: {d}"))
-                .unwrap_or_default();
-            let proj    = task.project_id.as_deref()
-                .map(|p| format!("\n  Project: {p}"))
-                .unwrap_or_default();
-            let creator = if task.created_by == "agent" {
-                let name = task.created_by_name.as_deref().unwrap_or("agent");
-                let ctx  = task.agent_context.as_deref()
-                    .map(|c| format!(" — {c}"))
-                    .unwrap_or_default();
-                format!("\n  Created by: {name}{ctx}")
-            } else {
-                "\n  Created by: user".to_string()
-            };
-            Ok(format!(
-                "Task: '{}'\n  id: {}\n  status: {}\n  priority: {}{}{}{}{}",
-                task.title, task.id, task.status, prio, desc, due, proj, creator
-            ))
+            match state.task_groups.find_task_by_id(&id, user_id).await.map_err(|e| e.to_string())? {
+                None => Err(format!("task '{id}' not found")),
+                Some(t) => {
+                    let prio = t.priority.as_deref().unwrap_or("none");
+                    let desc = t.description.as_deref()
+                        .map(|d| format!("\n  Description: {d}"))
+                        .unwrap_or_default();
+                    let due = t.due_date.as_deref()
+                        .map(|d| format!("\n  Due: {d}"))
+                        .unwrap_or_default();
+                    let proj = t.project_id.as_deref()
+                        .map(|p| format!("\n  Project: {p}"))
+                        .unwrap_or_default();
+                    Ok(format!(
+                        "Task: '{}'\n  id: {}\n  status: {}\n  priority: {}\n  group: {}{}{}{}",
+                        t.title, t.id, t.status, prio, t.group_title, desc, due, proj
+                    ))
+                }
+            }
         }
 
         "kanban_create_task" => {
             let title: String = get(&args, "title").ok_or("missing 'title'")?;
-            // Tasks accept any of {id, path, name}. Auto-create from path if missing
-            // — same behavior as learning_save (an agent in a fresh repo can create a task).
             let (project_id, project_created) = match resolve_project_arg_or_auto_create(&args, state).await? {
                 Some((id, created)) => (Some(id), created),
                 None                => (None, false),
@@ -1719,115 +1667,79 @@ async fn dispatch(
             if project_created {
                 crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "projects");
             }
-            let input = elodyne_memory::NewKanbanTask {
-                user_id:         user_id.to_string(),
-                project_id,
+
+            // Resolve or create the default group for this project.
+            let group = if let Some(ref pid) = project_id {
+                state.task_groups.ensure_default_group(user_id, pid)
+                    .await.map_err(|e| e.to_string())?
+            } else {
+                return Err("kanban_create_task requires a project_id, project_path, or project_name".into());
+            };
+
+            let input = elodyne_memory::NewTask {
                 title:           title.clone(),
                 description:     get(&args, "description"),
-                priority:        get(&args, "priority"),
                 status:          get(&args, "status"),
+                priority:        get(&args, "priority"),
                 due_date:        get(&args, "due_date"),
-                created_by:      Some("agent".to_string()),
                 created_by_name: get(&args, "created_by_name"),
                 agent_context:   get(&args, "agent_context"),
             };
-            let task = state.kanban.create_task(input).await.map_err(|e| e.to_string())?;
+
+            let task = state.task_groups.create_task(&group.id, user_id, input)
+                .await.map_err(|e| e.to_string())?;
             Ok(format!("Created task '{}' (id: {}, status: {})", task.title, task.id, task.status))
         }
 
         "kanban_update_task" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
 
-            // For project_id we resolve the new id from {id, path, name} too.
-            // Tri-state: explicit null clears, all-three-missing leaves unchanged.
-            let project_id_patch: Option<Option<String>> = match (
-                args.get("project_id"),
-                args.get("project_path"),
-                args.get("project_name"),
-            ) {
-                (None, None, None) => None,
-                (Some(Value::Null), _, _) => Some(None),
-                _ => {
-                    match resolve_project_arg(&args, state).await? {
-                        Some(id) => Some(Some(id)),
-                        None     => None,
-                    }
-                }
-            };
-
-            let patch = elodyne_memory::PatchKanbanTask {
+            let patch = elodyne_memory::PatchTask {
                 title:       get(&args, "title"),
                 description: if args.get("description").is_some() { Some(get(&args, "description")) } else { None },
-                priority:    if args.get("priority").is_some()    { Some(get(&args, "priority"))    } else { None },
                 status:      get(&args, "status"),
-                due_date:    if args.get("due_date").is_some()    { Some(get(&args, "due_date"))    } else { None },
-                project_id:  project_id_patch,
+                priority:    if args.get("priority").is_some() { Some(get(&args, "priority")) } else { None },
+                due_date:    if args.get("due_date").is_some() { Some(get(&args, "due_date")) } else { None },
             };
-            let task = state.kanban.update_task(&id, patch).await.map_err(|e| e.to_string())?;
-            Ok(format!("Updated task '{}' (id: {})", task.title, task.id))
+            match state.task_groups.update_task_by_id(&id, user_id, patch)
+                .await.map_err(|e| e.to_string())?
+            {
+                Some(t) => Ok(format!("Updated task '{}' (id: {})", t.title, t.id)),
+                None    => Err(format!("task '{id}' not found")),
+            }
         }
 
         "kanban_move_task" => {
             let id: String     = get(&args, "id").ok_or("missing 'id'")?;
             let status: String = get(&args, "status").ok_or("missing 'status'")?;
-            let valid = ["todo", "doing", "done"];
-            if !valid.contains(&status.as_str()) {
-                return Err("status must be 'todo', 'doing', or 'done'".to_string());
+            match state.task_groups.move_task_by_id(&id, &status, user_id)
+                .await.map_err(|e| e.to_string())?
+            {
+                Some(t) => Ok(format!("Moved task '{}' to '{}'", t.title, t.status)),
+                None    => Err(format!("task '{id}' not found")),
             }
-            let task = state.kanban.move_task(&id, &status).await.map_err(|e| e.to_string())?;
-            Ok(format!("Moved task '{}' to '{}'", task.title, task.status))
         }
 
         "kanban_delete_task" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            state.kanban.delete_task(&id).await.map_err(|e| e.to_string())?;
-            Ok(format!("Deleted task '{id}'"))
+            match state.task_groups.delete_task_by_id(&id, user_id)
+                .await.map_err(|e| e.to_string())?
+            {
+                true  => Ok(format!("Deleted task '{id}'")),
+                false => Err(format!("task '{id}' not found")),
+            }
         }
 
         "kanban_next_task" => {
-            // Resolve project ref via the shared resolver. Returns None when
-            // neither project_id, project_path, nor project_name are provided.
-            let resolved = resolve_project_arg(&args, state).await?;
+            let project_id = resolve_project_arg(&args, state).await?;
 
-            let resolved_project_id = if let Some(pid) = resolved {
-                pid
-            } else {
-                // No filter — first todo task across all projects
-                let tasks = state.kanban.list_tasks_filtered(
-                    user_id, None, Some("todo"), None, Some(1),
-                ).await.map_err(|e| e.to_string())?;
-
-                return match tasks.into_iter().next() {
-                    None => Ok("No pending tasks found across all projects.".to_string()),
-                    Some(t) => {
-                        let prio = t.priority.as_deref().unwrap_or("none");
-                        let desc = t.description.as_deref()
-                            .map(|d| format!("\n  Description: {d}"))
-                            .unwrap_or_default();
-                        let due  = t.due_date.as_deref()
-                            .map(|d| format!("\n  Due: {d}"))
-                            .unwrap_or_default();
-                        let proj = t.project_id.as_deref()
-                            .map(|p| format!("\n  Project: {p}"))
-                            .unwrap_or_default();
-                        Ok(format!(
-                            "Next task: '{}'\n  id: {}\n  priority: {}{}{}{}\n\nMark as 'doing' when you start: kanban_move_task(id, 'doing')",
-                            t.title, t.id, prio, desc, due, proj
-                        ))
-                    }
-                };
-            };
-
-            let tasks = state.kanban.list_tasks_filtered(
-                user_id,
-                Some(&resolved_project_id),
-                Some("todo"),
-                None,
-                Some(1),
-            ).await.map_err(|e| e.to_string())?;
-
-            match tasks.into_iter().next() {
-                None => Ok(format!("No pending tasks in project '{resolved_project_id}'.")),
+            match state.task_groups.find_next_task(user_id, project_id.as_deref())
+                .await.map_err(|e| e.to_string())?
+            {
+                None => Ok(match project_id {
+                    Some(pid) => format!("No pending tasks in project '{pid}'."),
+                    None      => "No pending tasks found across all projects.".to_string(),
+                }),
                 Some(t) => {
                     let prio = t.priority.as_deref().unwrap_or("none");
                     let desc = t.description.as_deref()
@@ -1836,9 +1748,12 @@ async fn dispatch(
                     let due  = t.due_date.as_deref()
                         .map(|d| format!("\n  Due: {d}"))
                         .unwrap_or_default();
+                    let proj = t.project_id.as_deref()
+                        .map(|p| format!("\n  Project: {p}"))
+                        .unwrap_or_default();
                     Ok(format!(
-                        "Next task: '{}'\n  id: {}\n  priority: {}{}{}\n\nMark as 'doing' when you start: kanban_move_task(id, 'doing')",
-                        t.title, t.id, prio, desc, due
+                        "Next task: '{}'\n  id: {}\n  priority: {}\n  group: {}{}{}{}",
+                        t.title, t.id, prio, t.group_title, desc, due, proj
                     ))
                 }
             }

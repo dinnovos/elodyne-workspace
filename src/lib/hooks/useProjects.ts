@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { apiDelete, apiGet, apiPatch, apiPost } from "../api/client";
-import type { Project, ProjectKind, ProjectStatus } from "../types/project";
+import type { Project } from "../types/project";
 
 interface State {
   items:   Project[];
@@ -29,20 +29,17 @@ function reducer(s: State, a: Action): State {
 }
 
 export interface CreateProjectInput {
-  name:        string;
-  kind?:       ProjectKind;
-  color?:      string;
-  description?: string;
-  path?:       string;
+  name:         string;
+  color?:       string;
+  path?:        string;
+  stack?:       string;
+  conventions?: string;
 }
 
 export interface UpdateProjectInput {
-  name?:        string;
-  color?:       string;
-  description?: string | null;
-  path?:        string | null;
-  kind?:        ProjectKind;
-  status?:      ProjectStatus;
+  name?:  string;
+  color?: string;
+  path?:  string | null;
 }
 
 export function useProjects() {

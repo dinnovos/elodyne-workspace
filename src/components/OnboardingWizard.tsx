@@ -35,23 +35,11 @@ const PRESET_AREAS = [
   { label: "Finanzas",        icon: "💰",  locked: false },
 ];
 
-const EXAMPLE_TASKS: Record<"code" | "personal" | "other", { title: string; priority: string }[]> = {
-  code: [
-    { title: "Configurar entorno de desarrollo",  priority: "high"   },
-    { title: "Definir arquitectura e integración", priority: "medium" },
-    { title: "Crear primer prototipo funcional",   priority: "medium" },
-  ],
-  personal: [
-    { title: "Definir objetivos y métricas de éxito", priority: "high"   },
-    { title: "Crear plan de acción inicial",           priority: "medium" },
-    { title: "Programar primera revisión de avance",   priority: "low"    },
-  ],
-  other: [
-    { title: "Definir alcance y entregables",      priority: "high"   },
-    { title: "Identificar recursos necesarios",    priority: "medium" },
-    { title: "Establecer primera fecha de revisión", priority: "low"  },
-  ],
-};
+const EXAMPLE_TASKS: { title: string; priority: string }[] = [
+  { title: "Definir objetivos y métricas de éxito", priority: "high"   },
+  { title: "Crear plan de acción inicial",           priority: "medium" },
+  { title: "Programar primera revisión de avance",   priority: "low"    },
+];
 
 const PROJECT_COLORS = [
   "#6366f1", "#007acc", "#10b981", "#f59e0b",
@@ -76,8 +64,7 @@ export function OnboardingWizard({ onComplete }: Props) {
   const [customAreas, setCustomAreas] = useState<{ label: string; icon: string }[]>([]);
 
   // ── Step 3 state ──
-  const [projectName, setProjectName] = useState("");
-  const [projectKind, setProjectKind] = useState<"code" | "personal" | "other">("personal");
+  const [projectName,  setProjectName]  = useState("");
   const [projectColor, setProjectColor] = useState(PROJECT_COLORS[0]);
 
   // ── Navigation ──
@@ -175,19 +162,20 @@ export function OnboardingWizard({ onComplete }: Props) {
       // Create project entity
       const project = await apiPost<Project>("/api/v1/projects", {
         name:  projectName.trim(),
-        kind:  projectKind,
         color: projectColor,
       });
       createdProjectId.current = project.id;
 
-      // Create example tasks for this project
-      const tasks = EXAMPLE_TASKS[projectKind];
-      for (const task of tasks) {
-        await apiPost("/api/v1/kanban/tasks", {
-          title:      task.title,
-          priority:   task.priority,
-          project_id: project.id,
-          status:     "todo",
+      // Create default task group and example tasks for this project
+      const group = await apiPost<{ id: string }>("/api/v1/task-groups", {
+        title:      "Tareas",
+        project_id: project.id,
+      });
+      for (const task of EXAMPLE_TASKS) {
+        await apiPost("/api/v1/task-groups/" + group.id + "/tasks", {
+          title:    task.title,
+          priority: task.priority,
+          status:   "todo",
         });
       }
 
@@ -376,17 +364,6 @@ export function OnboardingWizard({ onComplete }: Props) {
             autoFocus
             maxLength={80}
           />
-          <div className="onboarding-kind-group">
-            {(["personal", "code", "other"] as const).map(k => (
-              <button
-                key={k}
-                className={`onboarding-kind-btn${projectKind === k ? " selected" : ""}`}
-                onClick={() => setProjectKind(k)}
-              >
-                {k === "personal" ? "Personal" : k === "code" ? "Código" : "Otro"}
-              </button>
-            ))}
-          </div>
           <div className="onboarding-colors">
             {PROJECT_COLORS.map(c => (
               <button

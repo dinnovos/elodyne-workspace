@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { apiDelete, apiGet, apiPatch, apiPatchVoid, apiPost, apiPostVoid } from "../../lib/api/client";
+import { apiDelete, apiGet, apiPatch, apiPatchVoid, apiPost } from "../../lib/api/client";
 import type {
-  KanbanProject, KanbanTask, TaskPriority, TaskStatus,
+  KanbanProject, KanbanTask, ListGroupsResponse, TaskPriority, TaskStatus,
 } from "./types";
-import type { ProjectKind, ProjectStatus } from "../../lib/types/project";
+import { flattenGroups } from "./types";
 
 // ---------------------------------------------------------------------------
 // State
@@ -63,16 +63,55 @@ const INITIAL: KanbanState = {
 };
 
 // ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+async function fetchGroupsFlat(projectId?: string | null): Promise<KanbanTask[]> {
+  const url = projectId && projectId !== "unassigned"
+    ? `/api/v1/task-groups?project_id=${encodeURIComponent(projectId)}`
+    : "/api/v1/task-groups";
+  const data = await apiGet<ListGroupsResponse>(url);
+  return flattenGroups(data.groups);
+}
+
+// Find the first available group_id for a project (or create a default one).
+async function resolveGroupId(
+  currentTasks: KanbanTask[],
+  projectId: string | undefined,
+): Promise<string> {
+  const existing = currentTasks.find(t =>
+    projectId ? t.project_id === projectId : !t.project_id,
+  );
+  if (existing) return existing.group_id;
+
+  // No group yet — fetch or create.
+  const url = projectId
+    ? `/api/v1/task-groups?project_id=${encodeURIComponent(projectId)}`
+    : "/api/v1/task-groups";
+  const { groups } = await apiGet<ListGroupsResponse>(url);
+  if (groups.length > 0) return groups[0].id;
+
+  // Create a default group.
+  const group = await apiPost<{ id: string }>("/api/v1/task-groups", {
+    title:      "Tareas",
+    project_id: projectId ?? undefined,
+  });
+  return group.id;
+}
+
+// ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
 
 export function useKanban(initialProjectId?: string) {
   const [state, dispatch] = useReducer(reducer, INITIAL);
   const initialApplied = useRef(false);
+  const tasksRef = useRef<KanbanTask[]>([]);
+  tasksRef.current = state.tasks;
 
-  const fetchTasks = useCallback(async () => {
+  const fetchTasks = useCallback(async (projectId?: string | null) => {
     try {
-      const tasks = await apiGet<KanbanTask[]>("/api/v1/kanban/tasks");
+      const tasks = await fetchGroupsFlat(projectId);
       dispatch({ type: "SET_TASKS", tasks });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
@@ -81,12 +120,12 @@ export function useKanban(initialProjectId?: string) {
 
   const fetchAll = useCallback(async () => {
     try {
-      const [projects, tasks] = await Promise.all([
+      const [projects, groupsData] = await Promise.all([
         apiGet<KanbanProject[]>("/api/v1/projects"),
-        apiGet<KanbanTask[]>("/api/v1/kanban/tasks"),
+        apiGet<ListGroupsResponse>("/api/v1/task-groups"),
       ]);
       dispatch({ type: "SET_PROJECTS", projects });
-      dispatch({ type: "SET_TASKS",    tasks });
+      dispatch({ type: "SET_TASKS",    tasks: flattenGroups(groupsData.groups) });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
     }
@@ -96,12 +135,12 @@ export function useKanban(initialProjectId?: string) {
     void (async () => {
       dispatch({ type: "SET_LOADING", loading: true });
       try {
-        const [projects, tasks] = await Promise.all([
+        const [projects, groupsData] = await Promise.all([
           apiGet<KanbanProject[]>("/api/v1/projects"),
-          apiGet<KanbanTask[]>("/api/v1/kanban/tasks"),
+          apiGet<ListGroupsResponse>("/api/v1/task-groups"),
         ]);
         dispatch({ type: "SET_PROJECTS", projects });
-        dispatch({ type: "SET_TASKS",    tasks });
+        dispatch({ type: "SET_TASKS",    tasks: flattenGroups(groupsData.groups) });
       } catch (e) {
         dispatch({ type: "SET_ERROR", error: String(e) });
       } finally {
@@ -140,7 +179,6 @@ export function useKanban(initialProjectId?: string) {
   const createProject = useCallback(async (
     name:         string,
     color:        string,
-    kind?:        ProjectKind,
     path?:        string,
     stack?:       string,
     conventions?: string,
@@ -148,7 +186,6 @@ export function useKanban(initialProjectId?: string) {
     try {
       const project = await apiPost<KanbanProject>("/api/v1/projects", {
         name, color,
-        kind: kind ?? "code",
         ...(path        ? { path }        : {}),
         ...(stack       ? { stack }       : {}),
         ...(conventions ? { conventions } : {}),
@@ -170,12 +207,9 @@ export function useKanban(initialProjectId?: string) {
   }, []);
 
   const updateProject = useCallback(async (id: string, patch: {
-    name?:        string;
-    color?:       string;
-    description?: string | null;
-    path?:        string | null;
-    kind?:        ProjectKind;
-    status?:      ProjectStatus;
+    name?:  string;
+    color?: string;
+    path?:  string | null;
   }) => {
     try {
       await apiPatchVoid(`/api/v1/projects/${id}`, patch);
@@ -207,12 +241,17 @@ export function useKanban(initialProjectId?: string) {
     projectId?: string,
   ) => {
     if (!title.trim()) return;
+    const targetProjectId = projectId ?? state.selectedProjectId ?? undefined;
+    const pid = targetProjectId && targetProjectId !== "unassigned"
+      ? targetProjectId
+      : undefined;
     try {
-      const task = await apiPost<KanbanTask>("/api/v1/kanban/tasks", {
-        title: title.trim(),
-        status,
-        project_id: projectId ?? state.selectedProjectId ?? undefined,
-      });
+      const groupId = await resolveGroupId(tasksRef.current, pid);
+      const rawTask = await apiPost<Omit<KanbanTask, "group_id" | "project_id">>(
+        `/api/v1/task-groups/${groupId}/tasks`,
+        { title: title.trim(), status },
+      );
+      const task: KanbanTask = { ...rawTask, group_id: groupId, project_id: pid };
       dispatch({ type: "ADD_TASK", task });
       return task;
     } catch (e) {
@@ -228,12 +267,15 @@ export function useKanban(initialProjectId?: string) {
       priority?:    TaskPriority | null;
       status?:      TaskStatus;
       due_date?:    string | null;
-      project_id?:  string | null;
     },
   ) => {
+    const task = tasksRef.current.find(t => t.id === id);
+    if (!task) return;
     try {
-      const updated = await apiPatch<KanbanTask>(`/api/v1/kanban/tasks/${id}`, patch);
-      dispatch({ type: "UPDATE_TASK", id, patch: updated });
+      const updated = await apiPatch<KanbanTask>(
+        `/api/v1/task-groups/${task.group_id}/tasks/${id}`, patch,
+      );
+      dispatch({ type: "UPDATE_TASK", id, patch: { ...updated, group_id: task.group_id, project_id: task.project_id } });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
     }
@@ -242,12 +284,16 @@ export function useKanban(initialProjectId?: string) {
   const movingTasksRef = useRef(new Set<string>());
 
   const moveTask = useCallback(async (id: string, status: TaskStatus) => {
-    if (movingTasksRef.current.has(id)) return; // already in-flight for this task
+    if (movingTasksRef.current.has(id)) return;
+    const task = tasksRef.current.find(t => t.id === id);
+    if (!task) return;
     movingTasksRef.current.add(id);
     dispatch({ type: "UPDATE_TASK", id, patch: { status } });
     try {
-      const updated = await apiPost<KanbanTask>(`/api/v1/kanban/tasks/${id}/move`, { status });
-      dispatch({ type: "UPDATE_TASK", id, patch: updated });
+      const updated = await apiPost<Omit<KanbanTask, "group_id" | "project_id">>(
+        `/api/v1/task-groups/${task.group_id}/tasks/${id}/move`, { status },
+      );
+      dispatch({ type: "UPDATE_TASK", id, patch: { ...updated, group_id: task.group_id, project_id: task.project_id } });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
       void fetchTasks();
@@ -259,21 +305,32 @@ export function useKanban(initialProjectId?: string) {
   const reorderTasks = useCallback(async (
     items: { id: string; position: number; status: TaskStatus }[],
   ) => {
+    // Optimistic update — positions are not persisted server-side in this version.
     items.forEach(({ id, position, status }) =>
       dispatch({ type: "UPDATE_TASK", id, patch: { position, status } }),
     );
-    try {
-      await apiPostVoid("/api/v1/kanban/tasks/reorder", { items });
-    } catch (e) {
-      dispatch({ type: "SET_ERROR", error: String(e) });
-      void fetchTasks();
-    }
-  }, [fetchTasks]);
+    // Persist status changes via move endpoint.
+    const statusChanges = items.filter(item => {
+      const task = tasksRef.current.find(t => t.id === item.id);
+      return task && task.status !== item.status;
+    });
+    await Promise.allSettled(
+      statusChanges.map(({ id, status }) => {
+        const task = tasksRef.current.find(t => t.id === id);
+        if (!task) return Promise.resolve();
+        return apiPost<void>(
+          `/api/v1/task-groups/${task.group_id}/tasks/${id}/move`, { status },
+        );
+      }),
+    );
+  }, []);
 
   const deleteTask = useCallback(async (id: string) => {
+    const task = tasksRef.current.find(t => t.id === id);
+    if (!task) return;
     dispatch({ type: "REMOVE_TASK", id });
     try {
-      await apiDelete(`/api/v1/kanban/tasks/${id}`);
+      await apiDelete(`/api/v1/task-groups/${task.group_id}/tasks/${id}`);
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
       void fetchTasks();

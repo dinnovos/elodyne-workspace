@@ -13,8 +13,8 @@ use axum::response::{IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
-    NewKnowledgeNode, NewProject, NodeFilter, NodeType, PatchProject, ProjectKind, ProjectRef,
-    ProjectStatus, RelationType, ResolveError,
+    NewKnowledgeNode, NewProject, NodeFilter, NodeType, PatchProject, ProjectRef,
+    RelationType, ResolveError,
 };
 
 use crate::routes::canvas::broadcast_data_changed;
@@ -26,35 +26,28 @@ use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
 pub struct ListQuery {
+    // kept for backward-compat but ignored — projects no longer have kind/status in the table
     pub kind:   Option<String>,
     pub status: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct CreateBody {
-    pub name:        String,
-    pub kind:        Option<String>,
-    pub color:       Option<String>,
+    pub name:  String,
+    pub color: Option<String>,
+    pub path:  Option<String>,
+    // These fields go to the knowledge_node properties (not stored in projects table).
     pub description: Option<String>,
-    pub path:        Option<String>,
     pub stack:       Option<String>,
     pub conventions: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateBody {
-    pub name:        Option<String>,
-    pub color:       Option<String>,
+    pub name:  Option<String>,
+    pub color: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional_optional_string")]
-    pub description: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_optional_optional_string")]
-    pub path:        Option<Option<String>>,
-    pub kind:        Option<String>,
-    pub status:      Option<String>,
-    #[serde(default, deserialize_with = "deserialize_optional_optional_string")]
-    pub stack:       Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_optional_optional_string")]
-    pub conventions: Option<Option<String>>,
+    pub path:  Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -177,9 +170,9 @@ pub async fn resolve(
 
 pub async fn list(
     State(state): State<AppState>,
-    Query(q):     Query<ListQuery>,
+    Query(_q):    Query<ListQuery>,
 ) -> impl IntoResponse {
-    match state.projects.list(&state.user_id, q.kind.as_deref(), q.status.as_deref()).await {
+    match state.projects.list(&state.user_id).await {
         Ok(items) => (StatusCode::OK, Json(serde_json::json!(items))).into_response(),
         Err(e)    => store_err(e).into_response(),
     }
@@ -203,30 +196,26 @@ pub async fn create(
     State(state): State<AppState>,
     Json(body):   Json<CreateBody>,
 ) -> impl IntoResponse {
-    let kind = match body.kind.as_deref() {
-        None    => ProjectKind::Code,
-        Some(s) => match ProjectKind::try_from(s) {
-            Ok(k)  => k,
-            Err(e) => return unprocessable(e).into_response(),
-        },
-    };
-
     let input = NewProject {
-        user_id:     state.user_id.clone(),
-        name:        body.name,
-        kind,
-        color:       body.color,
-        description: body.description,
-        path:        body.path,
-        stack:       body.stack,
-        conventions: body.conventions,
+        user_id: state.user_id.clone(),
+        name:    body.name,
+        color:   body.color,
+        path:    body.path,
     };
 
     match state.projects.create(input).await {
         Ok(p) => {
-            // Create the knowledge node synchronously before responding so the
-            // frontend never sees a "no node" state and creates a duplicate.
-            create_project_graph_node(state.clone(), p.id.clone(), p.name.clone()).await;
+            // Create the knowledge node synchronously so the frontend never sees
+            // a "no node" state and creates a duplicate.
+            create_project_graph_node(
+                state.clone(),
+                p.id.clone(),
+                p.name.clone(),
+                p.color.clone(),
+                body.description,
+                body.stack,
+                body.conventions,
+            ).await;
             broadcast_data_changed(&state.canvas_channel, "projects");
             (StatusCode::CREATED, Json(serde_json::json!(p))).into_response()
         }
@@ -234,9 +223,23 @@ pub async fn create(
     }
 }
 
-/// Fire-and-forget: ensure a `project` knowledge node exists and is linked to the
-/// "Proyectos" hub. Reuses the node created by the wizard if one already exists.
-async fn create_project_graph_node(state: AppState, project_id: String, project_name: String) {
+/// Ensure a `project` knowledge node exists and is linked to the "Proyectos" hub.
+/// Reuses the node created by the wizard if one already exists.
+/// Rich metadata (color, description, stack, conventions) is stored in node properties.
+pub async fn create_project_graph_node(
+    state:       AppState,
+    project_id:  String,
+    project_name: String,
+    color:       String,
+    description: Option<String>,
+    stack:       Option<String>,
+    conventions: Option<String>,
+) {
+    let mut props = serde_json::json!({ "color": color });
+    if let Some(d) = description  { props["description"] = serde_json::json!(d); }
+    if let Some(s) = stack        { props["stack"]       = serde_json::json!(s); }
+    if let Some(c) = conventions  { props["conventions"] = serde_json::json!(c); }
+
     // 1. Find an existing node for this project, or create one if absent.
     //    The wizard (ProjectHubTab) may have already created it — don't duplicate.
     let existing = state.store.list_nodes(NodeFilter {
@@ -258,7 +261,7 @@ async fn create_project_graph_node(state: AppState, project_id: String, project_
                 node_type:       NodeType::Project,
                 tags:            vec!["proyecto".to_string()],
                 aliases:         vec![],
-                properties:      serde_json::Value::Object(Default::default()),
+                properties:      props,
                 embedding:       None,
                 created_by:      Some("system".to_string()),
                 created_by_name: None,
@@ -326,31 +329,10 @@ pub async fn update(
     Path(id):     Path<String>,
     Json(body):   Json<UpdateBody>,
 ) -> impl IntoResponse {
-    let kind = match body.kind.as_deref() {
-        None    => None,
-        Some(s) => match ProjectKind::try_from(s) {
-            Ok(k)  => Some(k),
-            Err(e) => return unprocessable(e).into_response(),
-        },
-    };
-
-    let status = match body.status.as_deref() {
-        None    => None,
-        Some(s) => match ProjectStatus::try_from(s) {
-            Ok(s)  => Some(s),
-            Err(e) => return unprocessable(e).into_response(),
-        },
-    };
-
     let patch = PatchProject {
-        name:        body.name,
-        color:       body.color,
-        description: body.description,
-        path:        body.path,
-        kind,
-        status,
-        stack:       body.stack,
-        conventions: body.conventions,
+        name:  body.name,
+        color: body.color,
+        path:  body.path,
     };
 
     match state.projects.update(&id, patch).await {
@@ -372,7 +354,6 @@ pub async fn delete(
 ) -> impl IntoResponse {
     match state.projects.delete(&id).await {
         Ok(true) => {
-            // Also notify learnings/kanban widgets — their orphan rows surface differently.
             broadcast_data_changed(&state.canvas_channel, "projects");
             broadcast_data_changed(&state.canvas_channel, "learnings");
             broadcast_data_changed(&state.canvas_channel, "kanban");
