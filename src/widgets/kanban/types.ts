@@ -37,12 +37,6 @@ export const PRIORITY_META: Record<TaskPriority, { label: string; color: string;
   high:   { label: "Alta",  color: "var(--danger)",   bg: "color-mix(in srgb, var(--danger)  15%, transparent)" },
 };
 
-export const PROJECT_COLORS = [
-  "#6366f1", "#8b5cf6", "#ec4899", "#ef4444",
-  "#f97316", "#f59e0b", "#10b981", "#06b6d4",
-  "#3b82f6", "#64748b",
-];
-
 export const NEXT_STATUS: Record<TaskStatus, TaskStatus | null> = {
   todo: "doing", doing: "done", done: null,
 };

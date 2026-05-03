@@ -18,10 +18,10 @@ import { useAgentPresence, type AgentSlot } from "../../canvas/sync/agentPresenc
 import { useDesktopStore } from "../../canvas/layout/store";
 import { getSystemInfo } from "../../lib/api/systemInfo";
 import {
-  COLUMNS, PROJECT_COLORS, PRIORITY_META,
+  COLUMNS, PRIORITY_META,
   type KanbanTask, type TaskStatus, type TaskPriority,
 } from "./types";
-import type { KanbanProject } from "../../lib/types/project";
+import { PROJECT_COLORS, type KanbanProject } from "../../lib/types/project";
 import { ProjectGraphTab } from "./ProjectGraphTab";
 import { ProjectHubTab }   from "./ProjectHubTab";
 import { SessionsTab }     from "./SessionsTab";

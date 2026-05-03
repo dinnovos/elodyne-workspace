@@ -8,6 +8,8 @@
 // REST API: /api/v1/tasks
 // MCP tools: kanban_*
 
+use std::fmt::Write as FmtWrite;
+
 use serde::{Deserialize, Serialize};
 use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
 use uuid::Uuid;
@@ -178,7 +180,7 @@ impl TaskStore {
         if project_id.is_some()  { conditions.push("project_id = $pid".to_string()); }
         if task_status.is_some() { conditions.push("properties.task_status = $ts".to_string()); }
         if priority.is_some()    { conditions.push("properties.priority = $pri".to_string()); }
-        if tags.map_or(false, |t| !t.is_empty()) {
+        if tags.is_some_and(|t| !t.is_empty()) {
             conditions.push("tags CONTAINSANY $tags".to_string());
         }
 
@@ -353,7 +355,7 @@ impl TaskStore {
     /// Bulk-set positions and statuses for a list of tasks in a single transaction.
     ///
     /// IDs must be valid UUIDs; statuses must be one of "todo"/"doing"/"done".
-    /// Uses string interpolation inside the transaction (SurrealDB bind variables
+    /// Uses string interpolation inside the transaction (`SurrealDB` bind variables
     /// are not supported inside BEGIN/COMMIT blocks) — safe because both values
     /// are validated against strict allowlists before reaching this code.
     pub async fn reorder_tasks(&self, items: &[(String, i64, String)]) -> Result<(), MemoryError> {
@@ -366,9 +368,10 @@ impl TaskStore {
 
         let mut sql = String::from("BEGIN TRANSACTION;\n");
         for (id, position, status) in items {
-            sql.push_str(&format!(
-                "UPDATE type::thing('knowledge_node', '{id}') SET properties.task_status = '{status}', properties.position = {position}, updated_at = time::now();\n"
-            ));
+            writeln!(
+                sql,
+                "UPDATE type::thing('knowledge_node', '{id}') SET properties.task_status = '{status}', properties.position = {position}, updated_at = time::now();"
+            ).expect("write to String is infallible");
         }
         sql.push_str("COMMIT TRANSACTION;");
 
@@ -427,7 +430,7 @@ impl TaskStore {
                 let mut res = q.await
                     .map_err(|e| MemoryError::Storage(format!("task count failed: {e}")))?;
                 let rows: Vec<Cnt> = res.take(0).unwrap_or_default();
-                Ok::<usize, MemoryError>(rows.first().map(|r| r.cnt as usize).unwrap_or(0))
+                Ok::<usize, MemoryError>(rows.first().map_or(0, |r| usize::try_from(r.cnt).unwrap_or(0)))
             }
         };
 
@@ -516,7 +519,7 @@ impl TaskStore {
             .map_err(|e| MemoryError::Storage(format!("task position query failed: {e}")))?;
 
         let rows: Vec<CountRow> = res.take(0).unwrap_or_default();
-        Ok(rows.first().map(|r| r.cnt).unwrap_or(0))
+        Ok(rows.first().map_or(0, |r| r.cnt))
     }
 }
 
