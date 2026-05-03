@@ -20,10 +20,9 @@ export interface KanbanTask {
   updated_at:      string;
 }
 
-// Shape returned by GET /api/v1/task-groups
+// Shape returned by GET /api/v1/task-groups (user_id is intentionally omitted by the API)
 export interface TaskGroupResponse {
   id:         string;
-  user_id:    string;
   project_id: string | null;
   title:      string;
   position:   number;
@@ -38,13 +37,19 @@ export interface ListGroupsResponse {
 }
 
 export function flattenGroups(groups: TaskGroupResponse[]): KanbanTask[] {
-  return groups.flatMap(g =>
-    g.tasks.map(t => ({
-      ...t,
-      group_id:   g.id,
-      project_id: g.project_id ?? undefined,
-    })),
-  );
+  const seen = new Set<string>();
+  const result: KanbanTask[] = [];
+  for (const g of groups) {
+    for (const t of g.tasks) {
+      if (seen.has(t.id)) {
+        console.warn(`[flattenGroups] duplicate task id: ${t.id} — skipping`);
+        continue;
+      }
+      seen.add(t.id);
+      result.push({ ...t, group_id: g.id, project_id: g.project_id ?? undefined });
+    }
+  }
+  return result;
 }
 
 export const COLUMNS: {

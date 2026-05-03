@@ -189,6 +189,12 @@ fn validate_priority(priority: &str) -> Result<(), MemoryError> {
     }
 }
 
+fn validate_id(id: &str) -> Result<(), MemoryError> {
+    Uuid::parse_str(id)
+        .map(|_| ())
+        .map_err(|_| MemoryError::Storage(format!("invalid id format: '{id}'")))
+}
+
 fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339()
 }
@@ -244,7 +250,7 @@ impl TaskGroupStore {
         Ok(rows.into_iter().next().map(TaskGroup::from))
     }
 
-    async fn save_properties(&self, group_id: &str, props: &GroupProperties) -> Result<Option<TaskGroup>, MemoryError> {
+    async fn save_properties(&self, group_id: &str, user_id: &str, props: &GroupProperties) -> Result<Option<TaskGroup>, MemoryError> {
         let props_val = serde_json::to_value(props)
             .map_err(|e| MemoryError::Storage(format!("serialize props: {e}")))?;
 
@@ -252,9 +258,11 @@ impl TaskGroupStore {
             .query(
                 "UPDATE type::thing('knowledge_node', $id)
                  SET properties = $props, updated_at = time::now()
+                 WHERE user_id = $uid AND node_type = 'task_group'
                  RETURN AFTER"
             )
             .bind(("id",    group_id.to_string()))
+            .bind(("uid",   user_id.to_string()))
             .bind(("props", props_val))
             .await
             .map_err(|e| MemoryError::Storage(format!("task_group save_properties failed: {e}")))?;
@@ -272,15 +280,31 @@ impl TaskGroupStore {
         user_id:    &str,
         project_id: Option<&str>,
     ) -> Result<Vec<TaskGroup>, MemoryError> {
+        self.list_groups_paged(user_id, project_id, None, None).await
+    }
+
+    pub async fn list_groups_paged(
+        &self,
+        user_id:    &str,
+        project_id: Option<&str>,
+        limit:      Option<usize>,
+        offset:     Option<usize>,
+    ) -> Result<Vec<TaskGroup>, MemoryError> {
+        let lim = limit.unwrap_or(200).min(200) as u64;
+        let off = offset.unwrap_or(0) as u64;
+
         let rows: Vec<GroupRow> = if let Some(pid) = project_id {
             let mut res = self.db
                 .query(
                     "SELECT * FROM knowledge_node
                      WHERE user_id = $uid AND node_type = 'task_group' AND project_id = $pid
-                     ORDER BY properties.position ASC"
+                     ORDER BY properties.position ASC
+                     LIMIT $lim START $off"
                 )
                 .bind(("uid", user_id.to_string()))
                 .bind(("pid", pid.to_string()))
+                .bind(("lim", lim))
+                .bind(("off", off))
                 .await
                 .map_err(|e| MemoryError::Storage(format!("task_group list failed: {e}")))?;
             res.take(0).map_err(|e| MemoryError::Storage(format!("task_group list deserialize: {e}")))?
@@ -289,9 +313,12 @@ impl TaskGroupStore {
                 .query(
                     "SELECT * FROM knowledge_node
                      WHERE user_id = $uid AND node_type = 'task_group'
-                     ORDER BY properties.position ASC"
+                     ORDER BY properties.position ASC
+                     LIMIT $lim START $off"
                 )
                 .bind(("uid", user_id.to_string()))
+                .bind(("lim", lim))
+                .bind(("off", off))
                 .await
                 .map_err(|e| MemoryError::Storage(format!("task_group list failed: {e}")))?;
             res.take(0).map_err(|e| MemoryError::Storage(format!("task_group list deserialize: {e}")))?
@@ -301,6 +328,7 @@ impl TaskGroupStore {
     }
 
     pub async fn get_group(&self, group_id: &str, user_id: &str) -> Result<Option<TaskGroup>, MemoryError> {
+        validate_id(group_id)?;
         self.fetch_group(group_id, user_id).await
     }
 
@@ -356,6 +384,7 @@ impl TaskGroupStore {
         user_id:  &str,
         patch:    PatchTaskGroup,
     ) -> Result<Option<TaskGroup>, MemoryError> {
+        validate_id(group_id)?;
         if let Some(t) = &patch.title { validate_group_title(t)?; }
 
         let group = match self.fetch_group(group_id, user_id).await? {
@@ -385,6 +414,7 @@ impl TaskGroupStore {
     }
 
     pub async fn delete_group(&self, group_id: &str, user_id: &str) -> Result<bool, MemoryError> {
+        validate_id(group_id)?;
         let mut res = self.db
             .query(
                 "DELETE type::thing('knowledge_node', $id)
@@ -410,6 +440,7 @@ impl TaskGroupStore {
         user_id:  &str,
         input:    NewTask,
     ) -> Result<Task, MemoryError> {
+        validate_id(group_id)?;
         validate_task_title(&input.title)?;
         let status = input.status.as_deref().unwrap_or("todo");
         validate_status(status)?;
@@ -418,6 +449,20 @@ impl TaskGroupStore {
             if d.len() > MAX_DESCRIPTION_LEN {
                 return Err(MemoryError::Storage(format!("description exceeds {MAX_DESCRIPTION_LEN} characters")));
             }
+        }
+        if let Some(n) = &input.created_by_name {
+            if n.len() > 256 {
+                return Err(MemoryError::Storage("created_by_name exceeds 256 chars".into()));
+            }
+        }
+        if let Some(c) = &input.agent_context {
+            if c.len() > 4096 {
+                return Err(MemoryError::Storage("agent_context exceeds 4096 chars".into()));
+            }
+        }
+        if let Some(d) = &input.due_date {
+            chrono::DateTime::parse_from_rfc3339(d)
+                .map_err(|_| MemoryError::Storage("due_date must be ISO 8601 / RFC 3339".into()))?;
         }
 
         let group = match self.fetch_group(group_id, user_id).await? {
@@ -451,7 +496,7 @@ impl TaskGroupStore {
         tasks.push(task);
 
         let props = GroupProperties { position: group.position, tasks };
-        self.save_properties(group_id, &props).await?;
+        self.save_properties(group_id, user_id, &props).await?;
 
         Ok(task_clone)
     }
@@ -462,6 +507,8 @@ impl TaskGroupStore {
         task_id:  &str,
         user_id:  &str,
     ) -> Result<Option<Task>, MemoryError> {
+        validate_id(group_id)?;
+        validate_id(task_id)?;
         let group = match self.fetch_group(group_id, user_id).await? {
             Some(g) => g,
             None    => return Ok(None),
@@ -476,6 +523,8 @@ impl TaskGroupStore {
         user_id:  &str,
         patch:    PatchTask,
     ) -> Result<Option<Task>, MemoryError> {
+        validate_id(group_id)?;
+        validate_id(task_id)?;
         if let Some(t) = &patch.title  { validate_task_title(t)?; }
         if let Some(s) = &patch.status { validate_status(s)?; }
         if let Some(Some(p)) = &patch.priority { validate_priority(p)?; }
@@ -501,7 +550,7 @@ impl TaskGroupStore {
 
         let updated = tasks[task_pos].clone();
         let props = GroupProperties { position: group.position, tasks };
-        self.save_properties(group_id, &props).await?;
+        self.save_properties(group_id, user_id, &props).await?;
 
         Ok(Some(updated))
     }
@@ -512,6 +561,8 @@ impl TaskGroupStore {
         task_id:  &str,
         user_id:  &str,
     ) -> Result<bool, MemoryError> {
+        validate_id(group_id)?;
+        validate_id(task_id)?;
         let group = match self.fetch_group(group_id, user_id).await? {
             Some(g) => g,
             None    => return Ok(false),
@@ -526,7 +577,7 @@ impl TaskGroupStore {
         }
 
         let props = GroupProperties { position: group.position, tasks };
-        self.save_properties(group_id, &props).await?;
+        self.save_properties(group_id, user_id, &props).await?;
         Ok(true)
     }
 
@@ -541,6 +592,8 @@ impl TaskGroupStore {
         priority:   Option<&str>,
         limit:      usize,
     ) -> Result<Vec<FlatTask>, MemoryError> {
+        const ABSOLUTE_MAX: usize = 2000;
+        let limit = limit.min(ABSOLUTE_MAX);
         let groups = self.list_groups(user_id, project_id).await?;
         let mut out = Vec::new();
 
@@ -578,6 +631,7 @@ impl TaskGroupStore {
         task_id: &str,
         user_id: &str,
     ) -> Result<Option<FlatTask>, MemoryError> {
+        validate_id(task_id)?;
         let groups = self.list_groups(user_id, None).await?;
         for group in &groups {
             if let Some(task) = group.tasks.iter().find(|t| t.id == task_id) {
@@ -594,6 +648,7 @@ impl TaskGroupStore {
         new_status: &str,
         user_id:    &str,
     ) -> Result<Option<FlatTask>, MemoryError> {
+        validate_id(task_id)?;
         validate_status(new_status)?;
 
         let groups = self.list_groups(user_id, None).await?;
@@ -606,7 +661,7 @@ impl TaskGroupStore {
 
                 let updated = tasks[idx].clone();
                 let props   = GroupProperties { position: group.position, tasks };
-                self.save_properties(&group_id, &props).await?;
+                self.save_properties(&group_id, user_id, &props).await?;
 
                 return Ok(Some(task_to_flat(updated, &TaskGroup {
                     id: group_id, ..group
@@ -623,6 +678,7 @@ impl TaskGroupStore {
         user_id: &str,
         patch:   PatchTask,
     ) -> Result<Option<FlatTask>, MemoryError> {
+        validate_id(task_id)?;
         if let Some(t) = &patch.title  { validate_task_title(t)?; }
         if let Some(s) = &patch.status { validate_status(s)?; }
         if let Some(Some(p)) = &patch.priority { validate_priority(p)?; }
@@ -643,7 +699,7 @@ impl TaskGroupStore {
 
                 let updated = tasks[idx].clone();
                 let props   = GroupProperties { position: group.position, tasks };
-                self.save_properties(&group_id, &props).await?;
+                self.save_properties(&group_id, user_id, &props).await?;
 
                 return Ok(Some(task_to_flat(updated, &TaskGroup {
                     id: group_id, ..group
@@ -655,6 +711,7 @@ impl TaskGroupStore {
 
     /// Delete a task by its UUID across all groups. Used by kanban_delete_task.
     pub async fn delete_task_by_id(&self, task_id: &str, user_id: &str) -> Result<bool, MemoryError> {
+        validate_id(task_id)?;
         let groups = self.list_groups(user_id, None).await?;
         for group in groups {
             if group.tasks.iter().any(|t| t.id == task_id) {
@@ -664,13 +721,18 @@ impl TaskGroupStore {
         Ok(false)
     }
 
-    /// Return the first group for the project, or create a "Backlog" group if none exists.
+    /// Return the default group for the project (named "Backlog" or "Tareas"), or create
+    /// "Backlog" if none exists. Tolerates parallel calls — returns the first by position.
     pub async fn ensure_default_group(
         &self,
         user_id:    &str,
         project_id: &str,
     ) -> Result<TaskGroup, MemoryError> {
         let groups = self.list_groups(user_id, Some(project_id)).await?;
+        // Prefer a group named "Backlog" or "Tareas"; fall back to the first by position.
+        if let Some(g) = groups.iter().find(|g| g.title == "Backlog" || g.title == "Tareas").cloned() {
+            return Ok(g);
+        }
         if let Some(g) = groups.into_iter().next() {
             return Ok(g);
         }
@@ -680,5 +742,360 @@ impl TaskGroupStore {
             title:      "Backlog".to_string(),
             position:   Some(0),
         }).await
+    }
+
+    /// Move a task from one group to another. Both groups must belong to user_id.
+    pub async fn transfer_task(
+        &self,
+        from_group_id: &str,
+        task_id:       &str,
+        to_group_id:   &str,
+        user_id:       &str,
+    ) -> Result<Option<Task>, MemoryError> {
+        validate_id(from_group_id)?;
+        validate_id(task_id)?;
+        validate_id(to_group_id)?;
+
+        if from_group_id == to_group_id {
+            return Err(MemoryError::Storage("source and destination groups must differ".into()));
+        }
+
+        let from_group = match self.fetch_group(from_group_id, user_id).await? {
+            Some(g) => g,
+            None    => return Ok(None),
+        };
+        let to_group = match self.fetch_group(to_group_id, user_id).await? {
+            Some(g) => g,
+            None    => return Err(MemoryError::Storage(format!("destination group '{to_group_id}' not found"))),
+        };
+
+        let mut from_tasks = from_group.tasks.clone();
+        let task_idx = match from_tasks.iter().position(|t| t.id == task_id) {
+            Some(i) => i,
+            None    => return Ok(None),
+        };
+
+        if to_group.tasks.len() >= MAX_TASKS_PER_GROUP {
+            return Err(MemoryError::Storage(format!(
+                "destination group reached limit of {MAX_TASKS_PER_GROUP} tasks"
+            )));
+        }
+
+        let mut task = from_tasks.remove(task_idx);
+        let new_pos = to_group.tasks.iter().map(|t| t.position).max().unwrap_or(-1) + 1;
+        task.position   = new_pos;
+        task.updated_at = now_iso();
+
+        let task_clone = task.clone();
+
+        let from_props = GroupProperties { position: from_group.position, tasks: from_tasks };
+        self.save_properties(from_group_id, user_id, &from_props).await?;
+
+        let mut to_tasks = to_group.tasks.clone();
+        to_tasks.push(task);
+        let to_props = GroupProperties { position: to_group.position, tasks: to_tasks };
+        self.save_properties(to_group_id, user_id, &to_props).await?;
+
+        Ok(Some(task_clone))
+    }
+
+    /// Reorder tasks within a group by providing the desired order of task IDs.
+    pub async fn reorder_tasks(
+        &self,
+        group_id: &str,
+        user_id:  &str,
+        order:    Vec<String>,
+    ) -> Result<Option<TaskGroup>, MemoryError> {
+        validate_id(group_id)?;
+
+        let group = match self.fetch_group(group_id, user_id).await? {
+            Some(g) => g,
+            None    => return Ok(None),
+        };
+
+        let mut tasks = group.tasks.clone();
+        for (new_pos, id) in order.iter().enumerate() {
+            if let Some(t) = tasks.iter_mut().find(|t| &t.id == id) {
+                t.position = new_pos as i64;
+            }
+        }
+
+        let props = GroupProperties { position: group.position, tasks };
+        self.save_properties(group_id, user_id, &props).await
+    }
+
+    /// Count tasks by status — lightweight alternative to list_tasks_flat for session briefing.
+    pub async fn count_tasks_by_status(
+        &self,
+        user_id:    &str,
+        project_id: Option<&str>,
+    ) -> Result<(usize, usize, usize), MemoryError> {
+        let groups = self.list_groups(user_id, project_id).await?;
+        let (mut todo, mut doing, mut done) = (0usize, 0usize, 0usize);
+        for group in &groups {
+            for task in &group.tasks {
+                match task.status.as_str() {
+                    "todo"  => todo  += 1,
+                    "doing" => doing += 1,
+                    "done"  => done  += 1,
+                    _ => {}
+                }
+            }
+        }
+        Ok((todo, doing, done))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surreal_db::open_surreal_connection;
+
+    async fn make_store() -> TaskGroupStore {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db  = open_surreal_connection(dir.into_path().as_path()).await
+            .expect("open_surreal_connection");
+        TaskGroupStore::new(db)
+    }
+
+    const USER: &str = "test-user";
+    const OTHER: &str = "other-user";
+
+    // ── Validation ─────────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_invalid_uuid_rejected() {
+        let store = make_store().await;
+        let result = store.get_group("not-a-uuid", USER).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("invalid id"));
+    }
+
+    #[tokio::test]
+    async fn test_create_group_validates_title() {
+        let store = make_store().await;
+        let result = store.create_group(NewTaskGroup {
+            user_id:    USER.into(),
+            project_id: None,
+            title:      "".into(),
+            position:   None,
+        }).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_create_task_validates_due_date() {
+        let store = make_store().await;
+        let group = store.create_group(NewTaskGroup {
+            user_id:    USER.into(),
+            project_id: None,
+            title:      "G".into(),
+            position:   None,
+        }).await.unwrap();
+
+        let result = store.create_task(&group.id, USER, NewTask {
+            title:           "T".into(),
+            due_date:        Some("not-a-date".into()),
+            description:     None,
+            status:          None,
+            priority:        None,
+            created_by_name: None,
+            agent_context:   None,
+        }).await;
+        assert!(result.is_err());
+    }
+
+    // ── CRUD básico ────────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_create_group_and_list() {
+        let store = make_store().await;
+        let g = store.create_group(NewTaskGroup {
+            user_id:    USER.into(),
+            project_id: None,
+            title:      "Sprint 1".into(),
+            position:   None,
+        }).await.unwrap();
+
+        let groups = store.list_groups(USER, None).await.unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].id, g.id);
+        assert_eq!(groups[0].title, "Sprint 1");
+    }
+
+    #[tokio::test]
+    async fn test_create_task_increments_position() {
+        let store = make_store().await;
+        let g = store.create_group(NewTaskGroup {
+            user_id: USER.into(), project_id: None,
+            title: "G".into(), position: None,
+        }).await.unwrap();
+
+        let t1 = store.create_task(&g.id, USER, NewTask {
+            title: "T1".into(), description: None, status: None,
+            priority: None, due_date: None, created_by_name: None, agent_context: None,
+        }).await.unwrap();
+        let t2 = store.create_task(&g.id, USER, NewTask {
+            title: "T2".into(), description: None, status: None,
+            priority: None, due_date: None, created_by_name: None, agent_context: None,
+        }).await.unwrap();
+
+        assert!(t2.position > t1.position);
+    }
+
+    #[tokio::test]
+    async fn test_delete_task_removes_from_group() {
+        let store = make_store().await;
+        let g = store.create_group(NewTaskGroup {
+            user_id: USER.into(), project_id: None,
+            title: "G".into(), position: None,
+        }).await.unwrap();
+
+        let t = store.create_task(&g.id, USER, NewTask {
+            title: "Task".into(), description: None, status: None,
+            priority: None, due_date: None, created_by_name: None, agent_context: None,
+        }).await.unwrap();
+
+        let deleted = store.delete_task(&g.id, &t.id, USER).await.unwrap();
+        assert!(deleted);
+
+        let group = store.get_group(&g.id, USER).await.unwrap().unwrap();
+        assert!(group.tasks.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_move_task_changes_status() {
+        let store = make_store().await;
+        let g = store.create_group(NewTaskGroup {
+            user_id: USER.into(), project_id: None,
+            title: "G".into(), position: None,
+        }).await.unwrap();
+
+        let t = store.create_task(&g.id, USER, NewTask {
+            title: "Task".into(), description: None, status: None,
+            priority: None, due_date: None, created_by_name: None, agent_context: None,
+        }).await.unwrap();
+        assert_eq!(t.status, "todo");
+
+        let moved = store.move_task_by_id(&t.id, "doing", USER).await.unwrap();
+        assert!(moved.is_some());
+        assert_eq!(moved.unwrap().status, "doing");
+    }
+
+    // ── Aislamiento de usuario ─────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_user_isolation_cannot_access_other_user_group() {
+        let store = make_store().await;
+        let g = store.create_group(NewTaskGroup {
+            user_id: USER.into(), project_id: None,
+            title: "Private".into(), position: None,
+        }).await.unwrap();
+
+        // Other user cannot get the group.
+        let result = store.get_group(&g.id, OTHER).await.unwrap();
+        assert!(result.is_none(), "other user should not see this group");
+
+        // Other user cannot update the group.
+        let updated = store.update_group(&g.id, OTHER, PatchTaskGroup {
+            title: Some("Hacked".into()), position: None,
+        }).await.unwrap();
+        assert!(updated.is_none());
+    }
+
+    // ── Nuevos endpoints ───────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_transfer_task_between_groups() {
+        let store = make_store().await;
+        let g1 = store.create_group(NewTaskGroup {
+            user_id: USER.into(), project_id: None,
+            title: "G1".into(), position: Some(0),
+        }).await.unwrap();
+        let g2 = store.create_group(NewTaskGroup {
+            user_id: USER.into(), project_id: None,
+            title: "G2".into(), position: Some(1),
+        }).await.unwrap();
+
+        let t = store.create_task(&g1.id, USER, NewTask {
+            title: "Transfer me".into(), description: None, status: None,
+            priority: None, due_date: None, created_by_name: None, agent_context: None,
+        }).await.unwrap();
+
+        let result = store.transfer_task(&g1.id, &t.id, &g2.id, USER).await.unwrap();
+        assert!(result.is_some());
+
+        // Source group should be empty.
+        let from = store.get_group(&g1.id, USER).await.unwrap().unwrap();
+        assert!(from.tasks.is_empty());
+
+        // Destination group should have the task.
+        let to = store.get_group(&g2.id, USER).await.unwrap().unwrap();
+        assert_eq!(to.tasks.len(), 1);
+        assert_eq!(to.tasks[0].id, t.id);
+    }
+
+    #[tokio::test]
+    async fn test_reorder_tasks() {
+        let store = make_store().await;
+        let g = store.create_group(NewTaskGroup {
+            user_id: USER.into(), project_id: None,
+            title: "G".into(), position: None,
+        }).await.unwrap();
+
+        let t1 = store.create_task(&g.id, USER, NewTask {
+            title: "A".into(), description: None, status: None,
+            priority: None, due_date: None, created_by_name: None, agent_context: None,
+        }).await.unwrap();
+        let t2 = store.create_task(&g.id, USER, NewTask {
+            title: "B".into(), description: None, status: None,
+            priority: None, due_date: None, created_by_name: None, agent_context: None,
+        }).await.unwrap();
+
+        // Reverse order: t2 first, t1 second.
+        let result = store.reorder_tasks(&g.id, USER, vec![t2.id.clone(), t1.id.clone()]).await.unwrap();
+        assert!(result.is_some());
+
+        let group = result.unwrap();
+        let pos_t2 = group.tasks.iter().find(|t| t.id == t2.id).unwrap().position;
+        let pos_t1 = group.tasks.iter().find(|t| t.id == t1.id).unwrap().position;
+        assert!(pos_t2 < pos_t1, "t2 should come before t1 after reorder");
+    }
+
+    #[tokio::test]
+    async fn test_ensure_default_group_idempotent() {
+        let store = make_store().await;
+        let project_id = Uuid::new_v4().to_string();
+
+        let g1 = store.ensure_default_group(USER, &project_id).await.unwrap();
+        let g2 = store.ensure_default_group(USER, &project_id).await.unwrap();
+        assert_eq!(g1.id, g2.id, "ensure_default_group should return the same group");
+    }
+
+    #[tokio::test]
+    async fn test_count_tasks_by_status() {
+        let store = make_store().await;
+        let g = store.create_group(NewTaskGroup {
+            user_id: USER.into(), project_id: None,
+            title: "G".into(), position: None,
+        }).await.unwrap();
+
+        for status in &["todo", "todo", "doing", "done"] {
+            store.create_task(&g.id, USER, NewTask {
+                title:       "T".into(),
+                status:      Some(status.to_string()),
+                description: None, priority: None, due_date: None,
+                created_by_name: None, agent_context: None,
+            }).await.unwrap();
+        }
+
+        let (todo, doing, done) = store.count_tasks_by_status(USER, None).await.unwrap();
+        assert_eq!(todo,  2);
+        assert_eq!(doing, 1);
+        assert_eq!(done,  1);
     }
 }

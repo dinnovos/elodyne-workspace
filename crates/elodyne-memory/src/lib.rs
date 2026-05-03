@@ -33,6 +33,7 @@ pub use project_store::{
 };
 pub use task_group_store::{
     FlatTask, NewTask, NewTaskGroup, PatchTask, PatchTaskGroup, Task, TaskGroup, TaskGroupStore,
+    MAX_TASKS_PER_GROUP,
 };
 pub use knowledge_store::{
     GraphData, GraphStats, KnowledgeLink, KnowledgeNode, KnowledgeSearchHit, KnowledgeStore,

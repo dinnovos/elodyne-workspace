@@ -168,16 +168,19 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
   // ── Kanban action ──────────────────────────────────────────────────────────
   const saveTask = async (title: string) => {
     try {
-      // Resolve or create a default task group (no project scope).
-      const { groups } = await apiGet<{ groups: Array<{ id: string }> }>("/api/v1/task-groups");
+      const res = await apiGet<{ groups: Array<{ id: string }> }>("/api/v1/task-groups");
+      const groups = res?.groups;
+      if (!Array.isArray(groups)) throw new Error("respuesta inesperada del servidor");
+
       const groupId = groups.length > 0
         ? groups[0].id
         : (await apiPost<{ id: string }>("/api/v1/task-groups", { title: "Tareas" })).id;
+
       await apiPost(`/api/v1/task-groups/${groupId}/tasks`, { title, description: text });
       showToast("Tarea creada en Kanban ✓");
     } catch (e) {
       console.error("task create failed", e);
-      showToast("Error al crear tarea");
+      showToast("Error al crear tarea: " + (e instanceof Error ? e.message : String(e)));
     }
   };
 

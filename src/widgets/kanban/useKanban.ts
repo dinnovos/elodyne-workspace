@@ -75,23 +75,25 @@ async function fetchGroupsFlat(projectId?: string | null): Promise<KanbanTask[]>
 }
 
 // Find the first available group_id for a project (or create a default one).
+// Uses the backend ensure_default_group logic via the task-groups API.
 async function resolveGroupId(
   currentTasks: KanbanTask[],
   projectId: string | undefined,
 ): Promise<string> {
+  // Fast path: reuse a group already loaded in state.
   const existing = currentTasks.find(t =>
     projectId ? t.project_id === projectId : !t.project_id,
   );
   if (existing) return existing.group_id;
 
-  // No group yet — fetch or create.
+  // Fetch groups from API (may create a default group server-side).
   const url = projectId
     ? `/api/v1/task-groups?project_id=${encodeURIComponent(projectId)}`
     : "/api/v1/task-groups";
   const { groups } = await apiGet<ListGroupsResponse>(url);
   if (groups.length > 0) return groups[0].id;
 
-  // Create a default group.
+  // No group exists — create one. Server-side ensure_default_group handles idempotency.
   const group = await apiPost<{ id: string }>("/api/v1/task-groups", {
     title:      "Tareas",
     project_id: projectId ?? undefined,
@@ -108,6 +110,19 @@ export function useKanban(initialProjectId?: string) {
   const initialApplied = useRef(false);
   const tasksRef = useRef<KanbanTask[]>([]);
   tasksRef.current = state.tasks;
+
+  // Auto-clear errors after 5 seconds.
+  const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!state.error) return;
+    if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = setTimeout(() => {
+      dispatch({ type: "SET_ERROR", error: null });
+    }, 5000);
+    return () => {
+      if (errorTimerRef.current) clearTimeout(errorTimerRef.current);
+    };
+  }, [state.error]);
 
   const fetchTasks = useCallback(async (projectId?: string | null) => {
     try {
@@ -166,7 +181,13 @@ export function useKanban(initialProjectId?: string) {
   useEffect(() => {
     const handler = (e: Event) => {
       const { resource } = (e as CustomEvent<{ resource: string }>).detail;
-      if (resource === "kanban" || resource === "projects" || resource === "*") {
+      if (
+        resource === "kanban" ||
+        resource === "kanban:tasks" ||
+        resource === "kanban:groups" ||
+        resource === "projects" ||
+        resource === "*"
+      ) {
         void fetchAllRef.current();
       }
     };
@@ -256,6 +277,7 @@ export function useKanban(initialProjectId?: string) {
       return task;
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
+      // No ADD_TASK on error — avoids ghost tasks in the UI.
     }
   }, [state.selectedProjectId]);
 
@@ -271,12 +293,19 @@ export function useKanban(initialProjectId?: string) {
   ) => {
     const task = tasksRef.current.find(t => t.id === id);
     if (!task) return;
+
+    // Optimistic update with snapshot for rollback.
+    const snapshot = { ...task };
+    dispatch({ type: "UPDATE_TASK", id, patch });
+
     try {
-      const updated = await apiPatch<KanbanTask>(
+      const updated = await apiPatch<Omit<KanbanTask, "group_id" | "project_id">>(
         `/api/v1/task-groups/${task.group_id}/tasks/${id}`, patch,
       );
       dispatch({ type: "UPDATE_TASK", id, patch: { ...updated, group_id: task.group_id, project_id: task.project_id } });
     } catch (e) {
+      // Rollback to snapshot.
+      dispatch({ type: "UPDATE_TASK", id, patch: snapshot });
       dispatch({ type: "SET_ERROR", error: String(e) });
     }
   }, []);
@@ -288,54 +317,73 @@ export function useKanban(initialProjectId?: string) {
     const task = tasksRef.current.find(t => t.id === id);
     if (!task) return;
     movingTasksRef.current.add(id);
+
+    const previousStatus = task.status;
     dispatch({ type: "UPDATE_TASK", id, patch: { status } });
+
     try {
       const updated = await apiPost<Omit<KanbanTask, "group_id" | "project_id">>(
         `/api/v1/task-groups/${task.group_id}/tasks/${id}/move`, { status },
       );
       dispatch({ type: "UPDATE_TASK", id, patch: { ...updated, group_id: task.group_id, project_id: task.project_id } });
     } catch (e) {
+      // Rollback status on failure.
+      dispatch({ type: "UPDATE_TASK", id, patch: { status: previousStatus } });
       dispatch({ type: "SET_ERROR", error: String(e) });
-      void fetchTasks();
     } finally {
       movingTasksRef.current.delete(id);
     }
-  }, [fetchTasks]);
+  }, []);
 
   const reorderTasks = useCallback(async (
     items: { id: string; position: number; status: TaskStatus }[],
   ) => {
-    // Optimistic update — positions are not persisted server-side in this version.
+    // Optimistic update.
     items.forEach(({ id, position, status }) =>
       dispatch({ type: "UPDATE_TASK", id, patch: { position, status } }),
     );
+
+    // Persist reorder per group via the /reorder endpoint.
+    const byGroup = new Map<string, string[]>();
+    for (const { id } of items) {
+      const task = tasksRef.current.find(t => t.id === id);
+      if (!task?.group_id) continue;
+      if (!byGroup.has(task.group_id)) byGroup.set(task.group_id, []);
+      byGroup.get(task.group_id)!.push(id);
+    }
+
+    const reorderSaves = Array.from(byGroup.entries()).map(([groupId, taskIds]) =>
+      apiPost(`/api/v1/task-groups/${groupId}/reorder`, { task_ids: taskIds }),
+    );
+
     // Persist status changes via move endpoint.
     const statusChanges = items.filter(item => {
       const task = tasksRef.current.find(t => t.id === item.id);
       return task && task.status !== item.status;
     });
-    await Promise.allSettled(
-      statusChanges.map(({ id, status }) => {
-        const task = tasksRef.current.find(t => t.id === id);
-        if (!task) return Promise.resolve();
-        return apiPost<void>(
-          `/api/v1/task-groups/${task.group_id}/tasks/${id}/move`, { status },
-        );
-      }),
-    );
+    const moveSaves = statusChanges.map(({ id, status }) => {
+      const task = tasksRef.current.find(t => t.id === id);
+      if (!task) return Promise.resolve();
+      return apiPost<void>(`/api/v1/task-groups/${task.group_id}/tasks/${id}/move`, { status });
+    });
+
+    await Promise.allSettled([...reorderSaves, ...moveSaves]);
   }, []);
 
   const deleteTask = useCallback(async (id: string) => {
     const task = tasksRef.current.find(t => t.id === id);
     if (!task) return;
+
+    // Optimistic remove with rollback on failure.
     dispatch({ type: "REMOVE_TASK", id });
     try {
       await apiDelete(`/api/v1/task-groups/${task.group_id}/tasks/${id}`);
     } catch (e) {
+      // Rollback: re-add the task.
+      dispatch({ type: "ADD_TASK", task });
       dispatch({ type: "SET_ERROR", error: String(e) });
-      void fetchTasks();
     }
-  }, [fetchTasks]);
+  }, []);
 
   // ── Derived ────────────────────────────────────────────────────────────────
 

@@ -465,20 +465,9 @@ pub async fn session_end(
 // ---------------------------------------------------------------------------
 
 async fn count_tasks(state: &AppState, project_id: Option<&str>) -> TaskCounts {
-    match state.task_groups.list_tasks_flat(&state.user_id, project_id, None, None, 200).await {
-        Ok(tasks) => {
-            let mut counts = TaskCounts::default();
-            for t in &tasks {
-                match t.status.as_str() {
-                    "todo"  => counts.todo  += 1,
-                    "doing" => counts.doing += 1,
-                    "done"  => counts.done  += 1,
-                    _       => {}
-                }
-            }
-            counts
-        }
-        Err(_) => TaskCounts::default(),
+    match state.task_groups.count_tasks_by_status(&state.user_id, project_id).await {
+        Ok((todo, doing, done)) => TaskCounts { todo, doing, done },
+        Err(_)                  => TaskCounts::default(),
     }
 }
 

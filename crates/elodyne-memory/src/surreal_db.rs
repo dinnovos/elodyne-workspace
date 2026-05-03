@@ -428,6 +428,23 @@ async fn run_migration_002_graph_first(db: &Surreal<Db>) -> Result<(), MemoryErr
 
     tracing::info!("running migration 002_graph_first");
 
+    // Safety check: abort if kanban_tasks still has rows to prevent data loss.
+    let kanban_rows: Vec<serde_json::Value> = db
+        .query("SELECT * FROM kanban_tasks LIMIT 1")
+        .await
+        .ok()
+        .and_then(|mut r| r.take(0).ok())
+        .unwrap_or_default();
+
+    if !kanban_rows.is_empty() {
+        tracing::error!(
+            "migration 002: kanban_tasks has existing rows — aborting to prevent data loss"
+        );
+        return Err(MemoryError::Storage(
+            "migration 002 aborted: kanban_tasks has existing rows; migrate data manually first".into()
+        ));
+    }
+
     db.query("REMOVE TABLE IF EXISTS kanban_tasks;")
         .await
         .map_err(|e| MemoryError::Storage(format!("migration 002 — remove kanban_tasks failed: {e}")))?;
