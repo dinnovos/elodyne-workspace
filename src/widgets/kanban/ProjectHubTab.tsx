@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import { useProjectKnowledge } from "./useProjectKnowledge";
 import { createNode, updateNode } from "../knowledge/api";
 import { useDesktopStore } from "../../canvas/layout/store";
+import { SERVER_URL } from "../../config";
 import type { KanbanProject } from "./types";
 import "./ProjectHubTab.css";
 
@@ -12,14 +13,15 @@ import "./ProjectHubTab.css";
 // ---------------------------------------------------------------------------
 
 interface Props {
-  project: KanbanProject;
+  project:      KanbanProject;
+  onPathSaved?: (projectId: string) => void;
 }
 
 // ---------------------------------------------------------------------------
 // ProjectHubTab — embedded knowledge-node editor for the project node.
 // ---------------------------------------------------------------------------
 
-export function ProjectHubTab({ project }: Props) {
+export function ProjectHubTab({ project, onPathSaved }: Props) {
   const { projectNode, loading, refreshGraph } = useProjectKnowledge(project.id);
 
   const [mode,     setMode]     = useState<"preview" | "edit">("preview");
@@ -32,6 +34,10 @@ export function ProjectHubTab({ project }: Props) {
   const [creating,  setCreating]  = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  // Path field — project metadata (not knowledge node), always editable
+  const [pathDraft,  setPathDraft]  = useState(project.path ?? "");
+  const [pathSaving, setPathSaving] = useState(false);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Sync local state when node loads/changes
@@ -43,6 +49,26 @@ export function ProjectHubTab({ project }: Props) {
       setDirty(false);
     }
   }, [projectNode?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync path when project changes
+  useEffect(() => { setPathDraft(project.path ?? ""); }, [project.id, project.path]);
+
+  const handleSavePath = useCallback(async () => {
+    const p = pathDraft.trim();
+    if (p === (project.path ?? "")) return;
+    setPathSaving(true);
+    try {
+      await fetch(`${SERVER_URL}/api/v1/projects/${project.id}`, {
+        method:  "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({ path: p || null }),
+      });
+      // Trigger agent setup so hooks and CLAUDE.md are written to the project directory.
+      if (p) onPathSaved?.(project.id);
+    } finally {
+      setPathSaving(false);
+    }
+  }, [pathDraft, project.id, project.path, onPathSaved]);
 
   // Auto-focus textarea when switching to edit mode
   useEffect(() => {
@@ -198,6 +224,31 @@ export function ProjectHubTab({ project }: Props) {
 
       {/* Scrollable body */}
       <div className="info-body">
+
+        {/* Project path — links this project to its filesystem directory for session tracking */}
+        <div className="info-path-row">
+          <span className="info-path-label">Ruta</span>
+          <input
+            className="info-path-input"
+            value={pathDraft}
+            onChange={e => setPathDraft(e.target.value)}
+            onBlur={() => void handleSavePath()}
+            onKeyDown={e => { if (e.key === "Enter") { e.currentTarget.blur(); } }}
+            placeholder="D:\ruta\al\proyecto"
+            disabled={pathSaving}
+            spellCheck={false}
+          />
+          {project.path && (
+            <button
+              className="info-path-setup-btn"
+              title="Escribir CLAUDE.md y hooks en el directorio del proyecto"
+              disabled={pathSaving}
+              onClick={() => onPathSaved?.(project.id)}
+            >
+              ⚡ Setup
+            </button>
+          )}
+        </div>
 
         {/* Title */}
         {mode === "edit" ? (

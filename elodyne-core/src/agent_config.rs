@@ -123,6 +123,14 @@ pub async fn setup_agents(
                 Err(e)       => write_errors.push(format!("{}: {e}", file.relative_path)),
             }
         }
+
+        // Register elodyne MCP server in ~/.claude.json so Claude Code picks it up
+        // without requiring the user to run `claude mcp add` manually.
+        if let Err(e) = register_in_claude_json(base_path, server_url).await {
+            write_errors.push(format!("~/.claude.json: {e}"));
+        } else {
+            written.push("~/.claude.json (elodyne MCP registered)".to_string());
+        }
     }
 
     SetupResult { generated, written, write_errors }
@@ -130,12 +138,14 @@ pub async fn setup_agents(
 
 /// Generate the hook config for a single agent (returns JSON content as String).
 pub fn build_hook_config(agent: Agent, project: &Project, server_url: &str) -> String {
-    let hook_cmd = build_hook_command(project, server_url, agent.name());
+    let start_cmd = build_session_start_cmd(project, server_url);
+    let tool_cmd  = build_post_tool_use_cmd(server_url);
+    let end_cmd   = build_session_end_cmd(server_url);
 
     match agent {
-        Agent::Claude => build_claude_settings(server_url, &hook_cmd),
-        Agent::Gemini => build_gemini_settings(server_url, &hook_cmd),
-        Agent::Codex  => build_codex_hooks(&hook_cmd),
+        Agent::Claude => build_claude_settings(server_url, &start_cmd, &tool_cmd, &end_cmd),
+        Agent::Gemini => build_gemini_settings(server_url, &start_cmd, &tool_cmd, &end_cmd),
+        Agent::Codex  => build_codex_hooks(&start_cmd, &tool_cmd, &end_cmd),
     }
 }
 
@@ -204,7 +214,9 @@ pub fn build_context_file(
          | Finish   | `kanban_move_task(id, \"done\")` |\n\
          | Create   | `kanban_create_task(title, project_id)` |\n\
          | Search knowledge | `knowledge_search(query)` |\n\
-         | Save workflow | `knowledge_save(title, content, node_type: \"workflow\")` |"
+         | Save workflow | `knowledge_save(title, content, node_type: \"workflow\")` |\n\
+         | **End of session** | `session_save(summary, agent_name)` — always call before finishing or before `/compact` |\n\
+         | Resume session | `session_list(project_id)` — call at start to load prior context |"
             .to_string(),
     );
 
@@ -229,30 +241,101 @@ pub fn build_context_file(
 // Hook config builders
 // ---------------------------------------------------------------------------
 
-/// Escape a string for embedding inside a single-quoted shell argument.
-/// Replaces each `'` with `'\''` — the standard POSIX shell technique.
-fn shell_escape_sq(s: &str) -> String {
-    s.replace('\'', "'\\''")
+// ---------------------------------------------------------------------------
+// Hook command builders — one per event type
+// ---------------------------------------------------------------------------
+
+fn build_session_start_cmd(project: &Project, server_url: &str) -> String {
+    #[cfg(windows)]
+    {
+        // Reads stdin (Claude Code sends {session_id, transcript_path}), merges project_id,
+        // POSTs to session-start, and writes additionalContext to stdout for context injection.
+        format!(
+            "powershell -NonInteractive -Command \
+             \"try{{$b=[Console]::In.ReadToEnd();\
+             $d=if($b){{$b|ConvertFrom-Json}}else{{[pscustomobject]@{{}}}};\
+             $d|Add-Member -NotePropertyName project_id -NotePropertyValue '{pid}' -Force;\
+             $r=Invoke-RestMethod -Method POST \
+             -Uri '{url}/api/v1/hooks/session-start' \
+             -ContentType 'application/json' \
+             -Body ($d|ConvertTo-Json -Compress) -TimeoutSec 5;\
+             if($r.additionalContext){{Write-Output $r.additionalContext}}}}catch{{}}\"",
+            pid = project.id,
+            url = server_url,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        // Reads stdin, merges project_id, POSTs, prints additionalContext to stdout.
+        format!(
+            "python3 -c \"import sys,json,urllib.request as u;\
+             b=sys.stdin.buffer.read();\
+             d=json.loads(b) if b else {{}};\
+             d['project_id']='{pid}';\
+             q=u.Request('{url}/api/v1/hooks/session-start',json.dumps(d).encode(),{{'Content-Type':'application/json'}});\
+             r=json.loads(u.urlopen(q,timeout=5).read());\
+             print(r.get('additionalContext') or '',end='')\" 2>/dev/null",
+            pid = project.id,
+            url = server_url,
+        )
+    }
 }
 
-fn build_hook_command(project: &Project, server_url: &str, agent_name: &str) -> String {
-    // Uses $PWD so the hook resolves the project even when called from a subdirectory.
-    // project_id is pre-filled as a fallback when $PWD doesn't match registered paths.
-    // Values embedded inside single-quoted -d '...' are shell-escaped with shell_escape_sq.
-    let safe_agent = shell_escape_sq(agent_name);
-    let safe_pid   = shell_escape_sq(&project.id);
-    format!(
-        "curl -sf -X POST {server_url}/api/v1/hooks/session-start \
-         -H 'Content-Type: application/json' \
-         -d '{{\"project_path\":\"$PWD\",\"agent\":\"{safe_agent}\",\"project_id\":\"{safe_pid}\"}}'",
-        server_url = server_url,
-        safe_agent = safe_agent,
-        safe_pid   = safe_pid,
-    )
+fn build_post_tool_use_cmd(server_url: &str) -> String {
+    #[cfg(windows)]
+    {
+        // Reads stdin (tool event JSON) and forwards it as-is to the endpoint.
+        format!(
+            "powershell -NonInteractive -Command \
+             \"try{{$b=[Console]::In.ReadToEnd();\
+             if($b){{Invoke-RestMethod -Method POST \
+             -Uri '{url}/api/v1/hooks/post-tool-use' \
+             -ContentType 'application/json' \
+             -Body $b -TimeoutSec 5}}}}catch{{}}\"",
+            url = server_url,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        format!(
+            "python3 -c \"import sys,urllib.request as u;\
+             b=sys.stdin.buffer.read();\
+             b and u.urlopen(u.Request('{url}/api/v1/hooks/post-tool-use',b,\
+             {{'Content-Type':'application/json'}}),timeout=5)\" 2>/dev/null",
+            url = server_url,
+        )
+    }
 }
 
-fn build_claude_settings(server_url: &str, hook_cmd: &str) -> String {
-    let escaped = hook_cmd.replace('"', "\\\"");
+fn build_session_end_cmd(server_url: &str) -> String {
+    #[cfg(windows)]
+    {
+        format!(
+            "powershell -NonInteractive -Command \
+             \"try{{$b=[Console]::In.ReadToEnd();\
+             if($b){{Invoke-RestMethod -Method POST \
+             -Uri '{url}/api/v1/hooks/session-end' \
+             -ContentType 'application/json' \
+             -Body $b -TimeoutSec 5}}}}catch{{}}\"",
+            url = server_url,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        format!(
+            "python3 -c \"import sys,urllib.request as u;\
+             b=sys.stdin.buffer.read();\
+             b and u.urlopen(u.Request('{url}/api/v1/hooks/session-end',b,\
+             {{'Content-Type':'application/json'}}),timeout=5)\" 2>/dev/null",
+            url = server_url,
+        )
+    }
+}
+
+fn build_claude_settings(server_url: &str, start_cmd: &str, tool_cmd: &str, end_cmd: &str) -> String {
+    let esc_start = start_cmd.replace('"', "\\\"");
+    let esc_tool  = tool_cmd.replace('"', "\\\"");
+    let esc_end   = end_cmd.replace('"', "\\\"");
     format!(
         r#"{{
   "mcpServers": {{
@@ -268,7 +351,29 @@ fn build_claude_settings(server_url: &str, hook_cmd: &str) -> String {
         "hooks": [
           {{
             "type": "command",
-            "command": "{escaped}"
+            "command": "{esc_start}"
+          }}
+        ]
+      }}
+    ],
+    "PostToolUse": [
+      {{
+        "matcher": "",
+        "hooks": [
+          {{
+            "type": "command",
+            "command": "{esc_tool}"
+          }}
+        ]
+      }}
+    ],
+    "SessionEnd": [
+      {{
+        "matcher": "",
+        "hooks": [
+          {{
+            "type": "command",
+            "command": "{esc_end}"
           }}
         ]
       }}
@@ -276,12 +381,16 @@ fn build_claude_settings(server_url: &str, hook_cmd: &str) -> String {
   }}
 }}"#,
         server_url = server_url,
-        escaped    = escaped,
+        esc_start  = esc_start,
+        esc_tool   = esc_tool,
+        esc_end    = esc_end,
     )
 }
 
-fn build_gemini_settings(server_url: &str, hook_cmd: &str) -> String {
-    let escaped = hook_cmd.replace('"', "\\\"");
+fn build_gemini_settings(server_url: &str, start_cmd: &str, tool_cmd: &str, end_cmd: &str) -> String {
+    let esc_start = start_cmd.replace('"', "\\\"");
+    let esc_tool  = tool_cmd.replace('"', "\\\"");
+    let esc_end   = end_cmd.replace('"', "\\\"");
     format!(
         r#"{{
   "mcpServers": [
@@ -294,28 +403,52 @@ fn build_gemini_settings(server_url: &str, hook_cmd: &str) -> String {
   "hooks": {{
     "SessionStart": [
       {{
-        "command": "{escaped}"
+        "command": "{esc_start}"
+      }}
+    ],
+    "PostToolUse": [
+      {{
+        "command": "{esc_tool}"
+      }}
+    ],
+    "SessionEnd": [
+      {{
+        "command": "{esc_end}"
       }}
     ]
   }}
 }}"#,
         server_url = server_url,
-        escaped    = escaped,
+        esc_start  = esc_start,
+        esc_tool   = esc_tool,
+        esc_end    = esc_end,
     )
 }
 
-fn build_codex_hooks(hook_cmd: &str) -> String {
-    let escaped = hook_cmd.replace('"', "\\\"");
+fn build_codex_hooks(start_cmd: &str, tool_cmd: &str, end_cmd: &str) -> String {
+    let esc_start = start_cmd.replace('"', "\\\"");
+    let esc_tool  = tool_cmd.replace('"', "\\\"");
+    let esc_end   = end_cmd.replace('"', "\\\"");
     format!(
         r#"{{
   "hooks": [
     {{
       "event": "SessionStart",
-      "command": "{escaped}"
+      "command": "{esc_start}"
+    }},
+    {{
+      "event": "PostToolUse",
+      "command": "{esc_tool}"
+    }},
+    {{
+      "event": "SessionEnd",
+      "command": "{esc_end}"
     }}
   ]
 }}"#,
-        escaped = escaped,
+        esc_start = esc_start,
+        esc_tool  = esc_tool,
+        esc_end   = esc_end,
     )
 }
 
@@ -419,6 +552,64 @@ fn slugify(name: &str) -> String {
         }
     }
     result.trim_matches('-').to_string()
+}
+
+/// Register the Elodyne MCP server in `~/.claude.json` under the project's path key.
+///
+/// Claude Code stores per-project MCP servers in its own internal config rather than
+/// reading them from `.claude/settings.json`. This function writes directly to that
+/// config so the server appears immediately without requiring `claude mcp add`.
+async fn register_in_claude_json(project_path: &str, server_url: &str) -> Result<(), String> {
+    let home = dirs::home_dir()
+        .ok_or_else(|| "cannot determine home directory".to_string())?;
+    let claude_json_path = home.join(".claude.json");
+
+    // Read existing config (or start with an empty object).
+    let raw = match tokio::fs::read_to_string(&claude_json_path).await {
+        Ok(s)  => s,
+        Err(_) => "{}".to_string(),
+    };
+    let mut config: serde_json::Value = serde_json::from_str(&raw)
+        .unwrap_or(serde_json::json!({}));
+
+    // Normalize project path to forward slashes (Claude Code uses forward slashes on Windows too).
+    let key = project_path.replace('\\', "/");
+
+    // Ensure projects[key].mcpServers.elodyne is set.
+    let projects = config
+        .as_object_mut()
+        .ok_or("~/.claude.json is not a JSON object")?
+        .entry("projects")
+        .or_insert(serde_json::json!({}));
+
+    let project_entry = projects
+        .as_object_mut()
+        .ok_or("projects is not an object")?
+        .entry(key)
+        .or_insert(serde_json::json!({ "allowedTools": [], "mcpContextUris": [], "mcpServers": {}, "enabledMcpjsonServers": [], "disabledMcpjsonServers": [] }));
+
+    let mcp_servers = project_entry
+        .as_object_mut()
+        .ok_or("project entry is not an object")?
+        .entry("mcpServers")
+        .or_insert(serde_json::json!({}));
+
+    mcp_servers
+        .as_object_mut()
+        .ok_or("mcpServers is not an object")?
+        .insert(
+            "elodyne".to_string(),
+            serde_json::json!({ "type": "sse", "url": format!("{server_url}/api/v1/mcp/sse") }),
+        );
+
+    let updated = serde_json::to_string_pretty(&config)
+        .map_err(|e| format!("serialize error: {e}"))?;
+
+    tokio::fs::write(&claude_json_path, updated)
+        .await
+        .map_err(|e| format!("write error: {e}"))?;
+
+    Ok(())
 }
 
 /// Write `content` to `{base_path}/{relative_path}`, creating parent dirs as needed.

@@ -10,6 +10,7 @@ import {
   SortableContext, useSortable, verticalListSortingStrategy, arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { SERVER_URL } from "../../config";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useWidgetReport } from "../../canvas/hooks/useWidgetReport";
 import { useKanban } from "./useKanban";
@@ -26,6 +27,10 @@ import {
 } from "./types";
 import { ProjectGraphTab } from "./ProjectGraphTab";
 import { ProjectHubTab }   from "./ProjectHubTab";
+import { SessionsTab }     from "./SessionsTab";
+import { listNodes, createNode, createLink } from "../knowledge/api";
+import type { KnowledgeNode } from "../knowledge/types";
+import { NODE_TYPE_CONFIG } from "../knowledge/nodeTypeConfig";
 import "./KanbanWidget.css";
 
 const NARROW_BREAKPOINT = 520;
@@ -392,16 +397,42 @@ function ProjectCreateModal({
   onCreate: (
     name: string, color: string, kind: ProjectKind,
     path?: string, stack?: string, conventions?: string,
+    parentNodeId?: string,
   ) => Promise<void>;
 }) {
-  const [name,        setName]        = useState("");
-  const [kind,        setKind]        = useState<ProjectKind>("code");
-  const [path,        setPath]        = useState("");
-  const [stack,       setStack]       = useState("");
-  const [conventions, setConventions] = useState("");
-  const [color,       setColor]       = useState(PROJECT_COLORS[0]);
-  const [saving,      setSaving]      = useState(false);
-  const [status,      setStatus]      = useState<string | null>(null);
+  const [name,           setName]           = useState("");
+  const [kind,           setKind]           = useState<ProjectKind>("code");
+  const [path,           setPath]           = useState("");
+  const [stack,          setStack]          = useState("");
+  const [conventions,    setConventions]    = useState("");
+  const [color,          setColor]          = useState(PROJECT_COLORS[0]);
+  const [saving,         setSaving]         = useState(false);
+  const [status,         setStatus]         = useState<string | null>(null);
+  const [allNodes,       setAllNodes]       = useState<KnowledgeNode[]>([]);
+  const [nodeSearch,     setNodeSearch]     = useState("");
+  const [showPicker,     setShowPicker]     = useState(false);
+  const [parentNodeId,   setParentNodeId]   = useState<string | null>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    listNodes({ limit: 300 }).then(setAllNodes).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!showPicker) return;
+    function onMouseDown(e: MouseEvent) {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node))
+        setShowPicker(false);
+    }
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [showPicker]);
+
+  const filteredNodes = nodeSearch.trim()
+    ? allNodes.filter(n => n.title.toLowerCase().includes(nodeSearch.toLowerCase()))
+    : allNodes;
+
+  const selectedNode = parentNodeId ? allNodes.find(n => n.id === parentNodeId) ?? null : null;
 
   async function handlePickPath() {
     const picked = await pickFolder();
@@ -418,6 +449,7 @@ function ProjectCreateModal({
         path.trim() || undefined,
         stack.trim() || undefined,
         conventions.trim() || undefined,
+        parentNodeId ?? undefined,
       );
       onClose();
     } catch (e) {
@@ -525,6 +557,51 @@ function ProjectCreateModal({
               placeholder={"Reglas que el agente debe seguir en este proyecto…\n- Usa TypeScript estricto\n- Tests antes de commit"}
               onChange={e => setConventions(e.target.value)}
             />
+          </div>
+
+          {/* Nodo padre */}
+          <div className="km-modal-field km-modal-field--relative" ref={pickerRef}>
+            <label className="km-modal-label">
+              Nodo padre <span className="km-modal-optional">(opcional)</span>
+            </label>
+            {selectedNode ? (
+              <div className="km-node-chip">
+                <span className="km-node-chip-symbol" style={{ color: NODE_TYPE_CONFIG[selectedNode.node_type]?.color }}>
+                  {NODE_TYPE_CONFIG[selectedNode.node_type]?.symbol}
+                </span>
+                <span className="km-node-chip-title">{selectedNode.title}</span>
+                <button className="km-node-chip-clear" onClick={() => setParentNodeId(null)}>✕</button>
+              </div>
+            ) : (
+              <input
+                className="km-modal-input"
+                placeholder="Buscar nodo…"
+                value={nodeSearch}
+                onChange={e => { setNodeSearch(e.target.value); setShowPicker(true); }}
+                onFocus={() => setShowPicker(true)}
+              />
+            )}
+            {showPicker && !selectedNode && (
+              <div className="km-node-picker">
+                {filteredNodes.slice(0, 10).map(n => {
+                  const cfg = NODE_TYPE_CONFIG[n.node_type];
+                  return (
+                    <button
+                      key={n.id}
+                      className="km-node-picker-item"
+                      onMouseDown={e => { e.preventDefault(); setParentNodeId(n.id); setNodeSearch(""); setShowPicker(false); }}
+                    >
+                      <span className="km-node-picker-symbol" style={{ color: cfg?.color }}>{cfg?.symbol}</span>
+                      <span className="km-node-picker-title">{n.title}</span>
+                      <span className="km-node-picker-type">{cfg?.label}</span>
+                    </button>
+                  );
+                })}
+                {filteredNodes.length === 0 && (
+                  <div className="km-node-picker-empty">Sin resultados</div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Color */}
@@ -914,7 +991,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
   const rootRef   = useRef<HTMLDivElement>(null);
   const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  type ProjectTab = "tareas" | "grafo" | "info";
+  type ProjectTab = "tareas" | "grafo" | "info" | "sesiones";
 
   const [isNarrow,         setIsNarrow]         = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -1103,6 +1180,19 @@ export function KanbanWidget({ id, config }: WidgetProps) {
     }, 600);
   }
 
+  async function handleOpenTerminalAtPath() {
+    if (!selectedProject?.path) return;
+    const { platform } = await getSystemInfo();
+    ensureTerminalWidget();
+    const isWindows = platform === "windows";
+    const cdCmd = isWindows
+      ? `cd /d "${selectedProject.path.replace(/\//g, "\\")}"`
+      : `cd "${selectedProject.path}"`;
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("elodyne:terminal-exec", { detail: { commands: [cdCmd] } }));
+    }, 600);
+  }
+
   return (
     <div className={`km-root${isNarrow ? " km-root--narrow" : ""}`} ref={rootRef}>
 
@@ -1126,7 +1216,10 @@ export function KanbanWidget({ id, config }: WidgetProps) {
               onOpenCreate={() => setShowCreateModal(true)}
               onEdit={(pid, patch)    => void kanban.updateProject(pid, patch)}
               onDelete={(pid)         => void kanban.deleteProject(pid)}
-              onSetPath={(pid, path)  => void kanban.updateProject(pid, { path })}
+              onSetPath={async (pid, path) => {
+                await kanban.updateProject(pid, { path });
+                if (path) void kanban.setupAgents(pid);
+              }}
               onArchive={(pid, status) => void kanban.updateProject(pid, { status })}
             />
           </div>
@@ -1151,14 +1244,15 @@ export function KanbanWidget({ id, config }: WidgetProps) {
           {/* Project-level tabs — only when a project is selected */}
           {selectedProject ? (
             <div className="km-project-tabs">
-              {(["tareas", "grafo", "info"] as const).map(tab => (
+              {(["tareas", "grafo", "info", "sesiones"] as const).map(tab => (
                 <button
                   key={tab}
                   className={`km-project-tab${projectTab === tab ? " km-project-tab--active" : ""}`}
                   onClick={() => setProjectTab(tab)}
                 >
-                  {tab === "tareas" ? "Tareas" :
-                   tab === "grafo"  ? "Grafo"  :
+                  {tab === "tareas"   ? "Tareas"   :
+                   tab === "grafo"    ? "Grafo"    :
+                   tab === "sesiones" ? "Sesiones" :
                    "Info"}
                 </button>
               ))}
@@ -1202,6 +1296,15 @@ export function KanbanWidget({ id, config }: WidgetProps) {
                 {totalCards}
               </span>
             )}
+            {selectedProject?.path && (
+              <button
+                className="km-open-terminal-btn"
+                title={`Abrir terminal en ${selectedProject.path}`}
+                onClick={() => void handleOpenTerminalAtPath()}
+              >
+                ⌨
+              </button>
+            )}
             {selectedProject && (
               <button
                 className="km-run-agent-btn"
@@ -1230,7 +1333,15 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
         {/* Tab: Info */}
         {projectTab === "info" && selectedProject && (
-          <ProjectHubTab project={selectedProject} />
+          <ProjectHubTab
+            project={selectedProject}
+            onPathSaved={pid => void kanban.setupAgents(pid)}
+          />
+        )}
+
+        {/* Tab: Sesiones */}
+        {projectTab === "sesiones" && selectedProject && (
+          <SessionsTab projectId={selectedProject.id} />
         )}
 
         {/* Tab: Tareas (default board view) */}
@@ -1342,10 +1453,21 @@ export function KanbanWidget({ id, config }: WidgetProps) {
       {showCreateModal && (
         <ProjectCreateModal
           onClose={() => setShowCreateModal(false)}
-          onCreate={async (name, color, kind, path, stack, conventions) => {
+          onCreate={async (name, color, kind, path, stack, conventions, parentNodeId) => {
             const project = await kanban.createProject(name, color, kind, path, stack, conventions);
             if (project) {
               if (path) await kanban.setupAgents(project.id);
+              if (parentNodeId) {
+                try {
+                  // The backend already created a project node synchronously.
+                  // Find it instead of creating a duplicate.
+                  const res = await fetch(`${SERVER_URL}/api/v1/knowledge/nodes?project_id=${encodeURIComponent(project.id)}&node_type=project&limit=1`);
+                  const data = await res.json() as { nodes?: { id: string }[] };
+                  const nodeId = data.nodes?.[0]?.id
+                    ?? (await createNode({ title: name, node_type: "project", project_id: project.id })).id;
+                  await createLink({ from_id: parentNodeId, to_id: nodeId, relation: "parent" });
+                } catch { /* non-fatal */ }
+              }
               kanban.selectProject(project.id);
             }
           }}

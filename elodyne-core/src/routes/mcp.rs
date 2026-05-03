@@ -455,6 +455,69 @@ struct LearningDeleteArgs {
     id: String,
 }
 
+// ── Work sessions arg structs ─────────────────────────────────────────────────
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct SessionSaveArgs {
+    /// Markdown summary of what was accomplished in this session.
+    /// Include: tasks completed, decisions made, code changes, pending items.
+    summary: String,
+    /// Your agent/model name, e.g. "Claude", "Gemini".
+    agent_name: String,
+    /// Project UUID. Use project_resolve to obtain it.
+    #[schemars(default)]
+    project_id: Option<String>,
+    /// Alternative project reference — filesystem path.
+    #[schemars(default)]
+    project_path: Option<String>,
+    /// Alternative project reference — human-readable name.
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct SessionListArgs {
+    /// Filter by project. Provide one of: project_id, project_path, project_name.
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+    /// Maximum sessions to return. Defaults to 20, max 100.
+    #[schemars(default)]
+    limit: Option<u32>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct SessionReadArgs {
+    /// Session id as returned by session_list.
+    id: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct SessionDeleteArgs {
+    /// Session id as returned by session_list.
+    id: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct TerminalExecArgs {
+    /// Shell command to execute. Runs via `sh -c` (Unix) or `cmd /C` (Windows).
+    command: String,
+    /// Working directory (absolute path). Defaults to server cwd.
+    #[schemars(default)]
+    cwd: Option<String>,
+    /// Timeout in seconds. Defaults to 30, max 120.
+    #[schemars(default)]
+    timeout_secs: Option<u32>,
+}
+
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct CanvasGetStateArgs {}
@@ -500,6 +563,59 @@ struct CanvasSendEventArgs {
     /// to display which project and task each agent is currently working on.
     /// Always call project_resolve at session start to obtain the project_id for the current directory.
     payload: serde_json::Value,
+}
+
+/// (pattern, reason) — matched case-insensitively against the command string.
+static BLOCKED_PATTERNS: &[(&str, &str)] = &[
+    // Category 1: Mass deletion
+    ("rm -rf",                   "mass recursive deletion"),
+    ("rm -fr",                   "mass recursive deletion"),
+    ("rmdir /s",                 "mass recursive deletion (Windows)"),
+    ("shred ",                   "secure file deletion"),
+    // Category 2: Disk formatting / raw device writes
+    ("mkfs",                     "disk format"),
+    ("fdisk",                    "disk partitioning"),
+    ("gdisk",                    "disk partitioning"),
+    ("parted",                   "disk partitioning"),
+    ("diskpart",                 "disk partitioning (Windows)"),
+    ("dd if=",                   "raw disk operation"),
+    ("of=/dev/",                 "raw disk write"),
+    ("> /dev/sd",                "raw disk write"),
+    ("format c:",                "disk format (Windows)"),
+    // Category 3: System shutdown / reboot
+    ("shutdown",                 "system shutdown"),
+    ("reboot",                   "system reboot"),
+    ("halt",                     "system halt"),
+    ("poweroff",                 "system power off"),
+    ("init 0",                   "system halt"),
+    ("init 6",                   "system reboot"),
+    // Category 4: Privilege escalation
+    ("sudo ",                    "privilege escalation"),
+    ("sudo\t",                   "privilege escalation"),
+    ("su -",                     "privilege escalation"),
+    ("doas ",                    "privilege escalation"),
+    ("runas ",                   "privilege escalation (Windows)"),
+    // Category 5: Destructive remote git operations
+    ("git push --force",         "force push (destructive git)"),
+    ("git push -f ",             "force push (destructive git)"),
+    ("git push -f\t",            "force push (destructive git)"),
+    ("git push origin --delete", "remote branch deletion"),
+    // Category 6: Fork bombs
+    (":(){ :|:",                 "fork bomb"),
+    // Category 7: Credential exposure
+    ("cat /etc/shadow",          "credential exposure"),
+    ("cat ~/.ssh/id_",           "SSH key exposure"),
+    ("cat ~/.aws/credentials",   "AWS credential exposure"),
+];
+
+fn check_command_blocked(cmd: &str) -> Option<&'static str> {
+    let lower = cmd.to_lowercase();
+    for (pattern, reason) in BLOCKED_PATTERNS {
+        if lower.contains(pattern) {
+            return Some(reason);
+        }
+    }
+    None
 }
 
 const TOOL_DEFS: &[ToolDef] = &[
@@ -712,6 +828,49 @@ const TOOL_DEFS: &[ToolDef] = &[
                       'agent.activity' → { agent_name, action, detail?, project_id?, task_id? } \
                       Always include project_id (from project_resolve) and task_id when applicable.",
         schema_fn: || schema::<CanvasSendEventArgs>(),
+    },
+    // ── Work sessions ─────────────────────────────────────────────────────────
+    ToolDef {
+        name: "session_save",
+        description: "Save a work session summary at the end of your work (or before context compaction). \
+                      Write a markdown summary covering: tasks completed, key decisions, code changes, \
+                      pending items. This persists across sessions so the user can review what was done. \
+                      Call session_list at the start of a new session to load prior context.",
+        schema_fn: || schema::<SessionSaveArgs>(),
+    },
+    ToolDef {
+        name: "session_list",
+        description: "List recent work sessions for a project, ordered by date (newest first). \
+                      Call at session start to load prior work context. \
+                      Provide project_id (preferred), project_path, or project_name to scope; \
+                      omit all to list across all projects.",
+        schema_fn: || schema::<SessionListArgs>(),
+    },
+    ToolDef {
+        name: "session_read",
+        description: "Read the full summary of a specific work session by id \
+                      (obtain id from session_list).",
+        schema_fn: || schema::<SessionReadArgs>(),
+    },
+    ToolDef {
+        name: "session_delete",
+        description: "Delete a work session record by id. \
+                      Only deletes sessions owned by the current user. \
+                      Use when a session was saved incorrectly or is no longer relevant.",
+        schema_fn: || schema::<SessionDeleteArgs>(),
+    },
+    // ── Terminal ──────────────────────────────────────────────────────────────
+    ToolDef {
+        name: "terminal_exec",
+        description: "Execute a shell command in the server environment and return stdout+stderr. \
+                      cwd: working directory (absolute path, defaults to server cwd). \
+                      timeout_secs: 1-120 (default 30). Output capped at 50 KB. \
+                      Certain destructive operations are permanently blocked: mass deletion, \
+                      disk formatting, system shutdown, privilege escalation, force-push, \
+                      fork bombs, and credential exposure. \
+                      Use for: build commands (cargo check, npm run build), tests, \
+                      git status/log/diff, file inspection (ls, cat), directory creation, etc.",
+        schema_fn: || schema::<TerminalExecArgs>(),
     },
 ];
 
@@ -1681,6 +1840,156 @@ async fn dispatch(
                         "Next task: '{}'\n  id: {}\n  priority: {}{}{}\n\nMark as 'doing' when you start: kanban_move_task(id, 'doing')",
                         t.title, t.id, prio, desc, due
                     ))
+                }
+            }
+        }
+
+        "session_save" => {
+            let summary:    String = get(&args, "summary").ok_or("missing 'summary'")?;
+            let agent_name: String = get(&args, "agent_name").ok_or("missing 'agent_name'")?;
+
+            if summary.trim().is_empty() {
+                return Err("'summary' must not be empty".into());
+            }
+            if summary.len() > 50_000 {
+                return Err("'summary' exceeds 50 000 character limit".into());
+            }
+            if agent_name.len() > 128 {
+                return Err("'agent_name' exceeds 128 character limit".into());
+            }
+
+            // Resolve project (optional — sessions can be global)
+            let project_id = resolve_project_arg(&args, state).await?;
+
+            let session = state.work_sessions.create(elodyne_memory::NewWorkSession {
+                user_id:          user_id.to_string(),
+                project_id,
+                agent_name,
+                agent_session_id: None,
+                agent_model:      None,
+                summary:          Some(summary),
+            }).await.map_err(|e| e.to_string())?;
+
+            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "sessions");
+            Ok(format!("Session saved (id: {}, created_at: {})", session.id, session.created_at))
+        }
+
+        "session_list" => {
+            let project_id = resolve_project_arg(&args, state).await?;
+            let limit = get::<u32>(&args, "limit").unwrap_or(20).clamp(1, 100) as usize;
+
+            let sessions = state.work_sessions.list(user_id, elodyne_memory::SessionFilter {
+                project_id,
+                status: None,
+                limit: Some(limit),
+            }).await.map_err(|e| e.to_string())?;
+
+            if sessions.is_empty() {
+                return Ok("No sessions found.".to_string());
+            }
+
+            let lines: Vec<String> = sessions.iter().map(|s| {
+                let proj = s.project_id.as_deref()
+                    .map(|p| format!(" [proj:{p}]"))
+                    .unwrap_or_default();
+                // First line of summary as excerpt
+                let excerpt = s.summary.as_deref().unwrap_or("").lines().next().unwrap_or("").chars().take(80).collect::<String>();
+                format!("- [{}] {} | {}{} — {}", s.id, s.created_at, s.agent_name, proj, excerpt)
+            }).collect();
+
+            Ok(format!("{} session(s):\n{}", sessions.len(), lines.join("\n")))
+        }
+
+        "session_read" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            match state.work_sessions.get(&id, user_id).await.map_err(|e| e.to_string())? {
+                None => Err(format!("session '{id}' not found")),
+                Some(s) => {
+                    let proj = s.project_id.as_deref()
+                        .map(|p| format!("Project: {p}\n"))
+                        .unwrap_or_default();
+                    Ok(format!(
+                        "Session: {}\nAgent: {}\n{}Date: {}\n\n{}",
+                        s.id, s.agent_name, proj, s.created_at,
+                        s.summary.as_deref().unwrap_or("(no summary yet)")
+                    ))
+                }
+            }
+        }
+
+        "session_delete" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            match state.work_sessions.delete(&id, user_id).await.map_err(|e| e.to_string())? {
+                true  => Ok(format!("Deleted session '{id}'")),
+                false => Err(format!("session '{id}' not found")),
+            }
+        }
+
+        "terminal_exec" => {
+            let command: String = get(&args, "command").ok_or("missing 'command'")?;
+            let cwd: Option<String> = get(&args, "cwd");
+            let timeout_secs: u32 = get::<u32>(&args, "timeout_secs")
+                .unwrap_or(30)
+                .clamp(1, 120);
+
+            if let Some(reason) = check_command_blocked(&command) {
+                return Err(format!(
+                    "BLOCKED: command matches a permanently blocked pattern ({reason}). \
+                     This operation is not permitted via terminal_exec."
+                ));
+            }
+
+            let mut cmd = if cfg!(target_os = "windows") {
+                let mut c = tokio::process::Command::new("cmd");
+                c.args(["/C", &command]);
+                c
+            } else {
+                let mut c = tokio::process::Command::new("sh");
+                c.args(["-c", &command]);
+                c
+            };
+
+            if let Some(ref dir) = cwd {
+                cmd.current_dir(dir);
+            }
+            cmd.stdout(std::process::Stdio::piped());
+            cmd.stderr(std::process::Stdio::piped());
+
+            let timeout = std::time::Duration::from_secs(timeout_secs as u64);
+
+            match tokio::time::timeout(timeout, cmd.output()).await {
+                Err(_) => Err(format!("Command timed out after {timeout_secs}s")),
+                Ok(Err(e)) => Err(format!("Failed to spawn command: {e}")),
+                Ok(Ok(output)) => {
+                    const MAX_OUTPUT: usize = 50 * 1024;
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+
+                    let exit_code = output.status.code().unwrap_or(-1);
+                    let mut result = format!("exit_code: {exit_code}\n");
+
+                    if !stdout.is_empty() {
+                        result.push_str("--- stdout ---\n");
+                        if stdout.len() > MAX_OUTPUT {
+                            result.push_str(&stdout[..MAX_OUTPUT]);
+                            result.push_str(&format!("\n[... truncated, {} bytes total]", stdout.len()));
+                        } else {
+                            result.push_str(&stdout);
+                        }
+                    }
+
+                    if !stderr.is_empty() {
+                        result.push_str("\n--- stderr ---\n");
+                        let remaining = MAX_OUTPUT.saturating_sub(result.len());
+                        if stderr.len() > remaining && remaining > 0 {
+                            result.push_str(&stderr[..remaining]);
+                            result.push_str("\n[... truncated]");
+                        } else if remaining > 0 {
+                            result.push_str(&stderr);
+                        }
+                    }
+
+                    Ok(result)
                 }
             }
         }

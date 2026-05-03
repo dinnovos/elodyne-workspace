@@ -42,8 +42,8 @@ export interface AgentSlot {
 // ---------------------------------------------------------------------------
 
 const FEED_MAX              = 50;
-const THINKING_TTL_MS       = 30_000;
-const PROGRESS_TTL_MS       = 60_000;
+const THINKING_TTL_MS       = 5 * 60_000;   // 5 min — LLM calls with large context can exceed 30s
+const PROGRESS_TTL_MS       = 10 * 60_000;  // 10 min — consolidation / batch ops can take minutes
 const MAX_CONCURRENT_AGENTS = 8;
 const MAX_LABEL_LEN         = 120;
 const MAX_AGENT_ID_LEN      = 128;

@@ -1,0 +1,278 @@
+.st-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ── Empty / loading ─────────────────────────────────────────────────────── */
+.st-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.st-empty-icon { font-size: 28px; opacity: 0.35; }
+.st-retry-btn {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--accent);
+  background: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 3px 10px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.st-retry-btn:hover { background: var(--bg-hover); }
+
+.st-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+.st-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: st-spin var(--dur-mid, 0.8s) linear infinite;
+}
+@keyframes st-spin { to { transform: rotate(360deg); } }
+
+/* ── Timeline list ───────────────────────────────────────────────────────── */
+.st-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.st-item {
+  display: flex;
+  gap: 10px;
+  position: relative;
+  padding-bottom: 20px;
+}
+
+/* Vertical timeline line */
+.st-item:not(:last-child) .st-line::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 16px;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-subtle);
+}
+
+.st-line {
+  position: relative;
+  flex-shrink: 0;
+  width: 16px;
+  padding-top: 3px;
+}
+.st-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-raised);
+  position: relative;
+  z-index: 1;
+}
+
+.st-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.st-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.st-agent {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.st-date {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.st-proj {
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--bg-hover);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* ── Session card ────────────────────────────────────────────────────────── */
+.st-card {
+  background: var(--bg-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.15s;
+  text-align: left;
+  width: 100%;
+}
+.st-card:hover { border-color: var(--border-default); }
+.st-card--expanded { border-color: var(--accent); }
+
+.st-card-preview {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.st-card--expanded .st-card-preview { display: none; }
+
+.st-card-full {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.st-card-actions {
+  display: flex;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.st-btn-del {
+  font-size: 11px;
+  color: var(--danger, #e05252);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+  transition: background 0.12s;
+}
+.st-btn-del:hover { background: rgba(224,82,82,0.1); }
+
+/* ── Status badge ────────────────────────────────────────────────────────── */
+.st-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.st-badge--active    { background: rgba(34,197,94,0.15);  color: #22c55e; }
+.st-badge--completed { background: rgba(99,102,241,0.12); color: var(--accent); }
+.st-badge--timeout   { background: rgba(156,163,175,0.15); color: var(--text-muted); }
+
+.st-date-end {
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+/* ── No summary states ───────────────────────────────────────────────────── */
+.st-no-summary        { color: var(--text-muted); font-style: italic; }
+.st-no-summary-expanded {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* ── Section labels ──────────────────────────────────────────────────────── */
+.st-section-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  padding: 8px 12px 4px;
+  border-top: 1px solid var(--border-subtle);
+  margin-top: 4px;
+}
+.st-card-full + .st-section-label { margin-top: 0; }
+
+/* ── Tool call logs ──────────────────────────────────────────────────────── */
+.st-logs {
+  padding: 4px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.st-log-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.st-log-time {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  width: 42px;
+  font-size: 10px;
+}
+.st-log-icon {
+  flex-shrink: 0;
+  font-size: 11px;
+  width: 14px;
+  text-align: center;
+}
+.st-log-icon--edit  { color: var(--accent); }
+.st-log-icon--bash  { color: #22c55e; }
+.st-log-icon--mcp   { color: #f59e0b; }
+.st-log-icon--other { color: var(--text-muted); }
+
+.st-log-label {
+  color: var(--text-secondary);
+  font-family: var(--font-data);
+  font-size: 11px;
+  word-break: break-all;
+  flex: 1;
+}
+
+.st-logs-loading {
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+}
+.st-spinner-sm {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: st-spin var(--dur-mid, 0.8s) linear infinite;
+}
+.st-logs-empty {
+  padding: 6px 12px 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-style: italic;
+}

@@ -657,6 +657,10 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
           linkCurvature={0.1}
           onNodeHover={handleNodeHover}
           onNodeClick={handleNodeClick}
+          onNodeRightClick={(node: NodeObject, event: MouseEvent) => {
+            event.preventDefault();
+            void openPopup(node as FGNode, event.clientX, event.clientY);
+          }}
           onBackgroundClick={handleBackgroundClick}
           backgroundColor={canvasBg}
           cooldownTicks={120}

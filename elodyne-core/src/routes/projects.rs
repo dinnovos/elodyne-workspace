@@ -13,7 +13,8 @@ use axum::response::{IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
-    NewProject, PatchProject, ProjectKind, ProjectRef, ProjectStatus, ResolveError,
+    NewKnowledgeNode, NewProject, NodeFilter, NodeType, PatchProject, ProjectKind, ProjectRef,
+    ProjectStatus, RelationType, ResolveError,
 };
 
 use crate::routes::canvas::broadcast_data_changed;
@@ -223,11 +224,101 @@ pub async fn create(
 
     match state.projects.create(input).await {
         Ok(p) => {
+            // Create the knowledge node synchronously before responding so the
+            // frontend never sees a "no node" state and creates a duplicate.
+            create_project_graph_node(state.clone(), p.id.clone(), p.name.clone()).await;
             broadcast_data_changed(&state.canvas_channel, "projects");
             (StatusCode::CREATED, Json(serde_json::json!(p))).into_response()
         }
         Err(e) => store_err(e).into_response(),
     }
+}
+
+/// Fire-and-forget: ensure a `project` knowledge node exists and is linked to the
+/// "Proyectos" hub. Reuses the node created by the wizard if one already exists.
+async fn create_project_graph_node(state: AppState, project_id: String, project_name: String) {
+    // 1. Find an existing node for this project, or create one if absent.
+    //    The wizard (ProjectHubTab) may have already created it — don't duplicate.
+    let existing = state.store.list_nodes(NodeFilter {
+        user_id:    Some(state.user_id.clone()),
+        project_id: Some(project_id.clone()),
+        node_type:  Some("project".to_string()),
+        limit:      Some(1),
+        ..Default::default()
+    }).await;
+
+    let project_node = match existing {
+        Ok(mut v) if !v.is_empty() => v.remove(0),
+        _ => {
+            let node = NewKnowledgeNode {
+                user_id:         state.user_id.clone(),
+                project_id:      Some(project_id.clone()),
+                title:           project_name.clone(),
+                content:         String::new(),
+                node_type:       NodeType::Project,
+                tags:            vec!["proyecto".to_string()],
+                aliases:         vec![],
+                properties:      serde_json::Value::Object(Default::default()),
+                embedding:       None,
+                created_by:      Some("system".to_string()),
+                created_by_name: None,
+                agent_context:   None,
+            };
+            match state.store.create_node(node).await {
+                Ok(n)  => n,
+                Err(e) => { tracing::warn!("auto-create project node failed: {e}"); return; }
+            }
+        }
+    };
+
+    // 2. Find or create the "Proyectos" hub node.
+    let hub = match find_or_create_hub(&state).await {
+        Ok(h)  => h,
+        Err(e) => { tracing::warn!("projects hub node failed: {e}"); return; }
+    };
+
+    // 3. Link hub → project node (skip if already linked).
+    let _ = state.store.create_link(&hub.id, &project_node.id, RelationType::Parent, None).await;
+
+    broadcast_data_changed(&state.canvas_channel, "knowledge");
+}
+
+/// Find the "Proyectos" hub node by title or tag, creating it only if absent.
+async fn find_or_create_hub(state: &AppState) -> Result<elodyne_memory::KnowledgeNode, String> {
+    // Try by title first — respects any existing node the user already named "Proyectos".
+    if let Ok(Some(hub)) = state.store.get_node_by_title("Proyectos", &state.user_id).await {
+        return Ok(hub);
+    }
+
+    // Fall back to the tag used when this function auto-creates the hub.
+    let by_tag = state.store.list_nodes(NodeFilter {
+        user_id:   Some(state.user_id.clone()),
+        node_type: Some("moc".to_string()),
+        tag:       Some("hub-projects".to_string()),
+        limit:     Some(1),
+        ..Default::default()
+    }).await.map_err(|e| e.to_string())?;
+
+    if let Some(hub) = by_tag.into_iter().next() {
+        return Ok(hub);
+    }
+
+    // Create the hub for the first time.
+    let hub_node = NewKnowledgeNode {
+        user_id:         state.user_id.clone(),
+        project_id:      None,
+        title:           "Proyectos".to_string(),
+        content:         "Hub de todos los proyectos del workspace.".to_string(),
+        node_type:       NodeType::Moc,
+        tags:            vec!["hub-projects".to_string()],
+        aliases:         vec![],
+        properties:      serde_json::Value::Object(Default::default()),
+        embedding:       None,
+        created_by:      Some("system".to_string()),
+        created_by_name: None,
+        agent_context:   None,
+    };
+    state.store.create_node(hub_node).await.map_err(|e| e.to_string())
 }
 
 pub async fn update(

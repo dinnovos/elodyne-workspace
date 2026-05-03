@@ -31,7 +31,7 @@ mod agent_config;
 mod routes;
 mod state;
 
-use routes::{canvas, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, terminal, users};
+use routes::{admin, canvas, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -69,15 +69,18 @@ async fn main() -> anyhow::Result<()> {
     let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
     let kanban          = Arc::new(elodyne_memory::KanbanStore::new(surreal.clone()));
     let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal.clone()));
-    let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal));
+    let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal.clone()));
+    let work_sessions   = Arc::new(elodyne_memory::WorkSessionStore::new(surreal.clone()));
 
     let state = AppState {
+        db: surreal,
         store,
         canvas_settings,
         projects,
         kanban,
         learnings,
         users: users_store,
+        work_sessions,
         user_id,
         mcp_sessions:   mcp_sse::new_sessions(),
         canvas_channel: canvas::new_canvas_channel(),
@@ -99,6 +102,9 @@ async fn main() -> anyhow::Result<()> {
         ))
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::PUT, Method::OPTIONS])
         .allow_headers(tower_http::cors::Any);
+
+    // Clone before state is consumed by the router.
+    let ws_store_ttl = Arc::clone(&state.work_sessions);
 
     let app = Router::new()
         // Health + system info
@@ -135,14 +141,22 @@ async fn main() -> anyhow::Result<()> {
         // MCP SSE transport
         .route("/api/v1/mcp/sse",                         get(mcp_sse::mcp_sse_handler))
         .route("/api/v1/mcp/messages",                    post(mcp_sse::mcp_messages_handler).layer(DefaultBodyLimit::max(256 * 1024)))
-        // Hooks (Claude Code session-start, and other agents)
+        // Hooks (Claude Code, Gemini CLI, Cursor — SessionStart/PostToolUse/SessionEnd)
         .route("/api/v1/hooks/session-start",             post(hooks::session_start))
+        .route("/api/v1/hooks/post-tool-use",             post(hooks::post_tool_use))
+        .route("/api/v1/hooks/session-end",               post(hooks::session_end))
         // Agent learnings
         .route("/api/v1/learnings",                       get(learnings::list).post(learnings::create))
         .route("/api/v1/learnings/search",                get(learnings::search))
         .route("/api/v1/learnings/{id}",                  patch(learnings::update).delete(learnings::delete))
+        // Work sessions (agent work log)
+        .route("/api/v1/work-sessions",            get(work_sessions::list).post(work_sessions::create))
+        .route("/api/v1/work-sessions/{id}",       get(work_sessions::get_one).delete(work_sessions::delete))
+        .route("/api/v1/work-sessions/{id}/logs",  get(work_sessions::get_logs))
         // User profile + onboarding
         .route("/api/v1/user",                            get(users::get_user).post(users::create_user).patch(users::update_user))
+        // Admin / dev tools
+        .route("/api/v1/admin/reset",                     post(admin::reset))
         // MCP REST (debug)
         .route("/api/v1/mcp/tools",                       get(mcp::list_tools))
         .route("/api/v1/mcp/call",                        post(mcp::call_tool).layer(DefaultBodyLimit::max(256 * 1024)))
@@ -150,6 +164,22 @@ async fn main() -> anyhow::Result<()> {
         .with_state(state);
 
     write_mcp_config(port);
+
+    // Background job: close work sessions inactive for more than 30 minutes.
+    {
+        let ws_store = ws_store_ttl;
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(300));
+            loop {
+                interval.tick().await;
+                match ws_store.expire_inactive(30).await {
+                    Ok(0)  => {}
+                    Ok(n)  => tracing::info!(count = n, "TTL: closed inactive work sessions"),
+                    Err(e) => tracing::warn!(error = %e, "TTL: expire_inactive failed"),
+                }
+            }
+        });
+    }
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     tracing::info!(addr = %addr, "listening");

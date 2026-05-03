@@ -181,6 +181,24 @@ function handleEvent(eventType: string, payload: unknown): void {
       break;
     }
 
+    case "system.reset": {
+      // Server wiped the DB — clear ALL persisted frontend state then reload.
+      // 1. Nuke every elodyne:* key and any kg-draft:* keys from localStorage.
+      const keysToDelete: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith("elodyne:") || k.startsWith("kg-draft:") || k === "kg:pending-open")) {
+          keysToDelete.push(k);
+        }
+      }
+      keysToDelete.forEach(k => localStorage.removeItem(k));
+      sessionStorage.clear();
+
+      // 2. Reload — widgets will remount and fetch from the now-empty API.
+      window.location.reload();
+      break;
+    }
+
     default:
       console.warn("[canvas-sync] unknown event type:", eventType);
   }

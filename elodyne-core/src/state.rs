@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use elodyne_memory::{
     AgentLearningsStore, CanvasSettingsStore, KanbanStore, KnowledgeStore, ProjectStore,
-    UserStore,
+    SurrealDb, UserStore, WorkSessionStore,
 };
 use tokio::sync::Semaphore;
 
@@ -11,12 +11,14 @@ use crate::routes::mcp_sse::McpSessions;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub db:              SurrealDb,
     pub store:           Arc<KnowledgeStore>,
     pub canvas_settings: Arc<CanvasSettingsStore>,
     pub projects:        Arc<ProjectStore>,
     pub kanban:          Arc<KanbanStore>,
     pub learnings:       Arc<AgentLearningsStore>,
     pub users:           Arc<UserStore>,
+    pub work_sessions:   Arc<WorkSessionStore>,
     pub user_id:         String,
     pub mcp_sessions:    McpSessions,
     pub canvas_channel:  CanvasChannel,

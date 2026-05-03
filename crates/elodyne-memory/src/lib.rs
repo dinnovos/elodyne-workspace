@@ -12,6 +12,7 @@ pub mod surreal_db;
 // Active modules
 pub mod user_store;
 pub mod agent_learnings_store;
+pub mod work_session_store;
 pub mod canvas_settings;
 pub mod kanban_store;
 pub mod project_store;
@@ -45,3 +46,7 @@ pub use agent_learnings_store::{
     PatchAgentLearning, VALID_CATEGORIES, VALID_SCOPES,
 };
 pub use user_store::{PatchUser, User, UserStore};
+pub use work_session_store::{
+    NewWorkSession, NewWorkSessionLog, SessionFilter,
+    WorkSession, WorkSessionLog, WorkSessionStore,
+};
