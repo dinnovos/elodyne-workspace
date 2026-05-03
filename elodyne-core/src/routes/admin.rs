@@ -15,7 +15,6 @@ use crate::state::AppState;
 const TABLES: &[&str] = &[
     "work_session_logs",
     "work_sessions",
-    "kanban_tasks",
     "agent_learnings",
     "links",
     "knowledge_node",

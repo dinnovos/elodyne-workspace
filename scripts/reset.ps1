@@ -31,6 +31,7 @@ $targets = @(
     [PSCustomObject]@{ Path = "$elodyneHome\elodyne.db-shm";     Label = "SQLite WAL shm" },
     [PSCustomObject]@{ Path = "$elodyneHome\elodyne.db-wal";     Label = "SQLite WAL" },
     [PSCustomObject]@{ Path = "$elodyneHome\decay.db";           Label = "SQLite legacy (decay.db)" },
+    [PSCustomObject]@{ Path = "$elodyneHome\mcp-config.json";   Label = "MCP config (regenerated on startup)" },
     [PSCustomObject]@{ Path = $tauriAppData;                     Label = "Tauri AppData (layout)" },
     [PSCustomObject]@{ Path = $tauriLocal;                       Label = "Tauri LocalAppData (localStorage/WebView2)" }
 )
