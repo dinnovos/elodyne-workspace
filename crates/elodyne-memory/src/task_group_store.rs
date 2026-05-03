@@ -50,6 +50,7 @@ pub struct TaskGroup {
     pub title:      String,
     pub position:   i64,
     pub tasks:      Vec<Task>,
+    pub version:    u64,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -122,12 +123,16 @@ struct GroupRow {
     updated_at: SurrealDatetime,
 }
 
-#[derive(Debug, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct GroupProperties {
     #[serde(default)]
     position: i64,
     #[serde(default)]
     tasks:    Vec<Task>,
+    /// Monotonically increasing counter — incremented on every save_properties call.
+    /// Lets callers detect stale reads and prevents silent last-write-wins on concurrent edits.
+    #[serde(default)]
+    version:  u64,
 }
 
 impl From<GroupRow> for TaskGroup {
@@ -139,6 +144,7 @@ impl From<GroupRow> for TaskGroup {
             title:      r.title,
             position:   r.properties.position,
             tasks:      r.properties.tasks,
+            version:    r.properties.version,
             created_at: r.created_at.0.to_rfc3339(),
             updated_at: r.updated_at.0.to_rfc3339(),
         }
@@ -251,7 +257,10 @@ impl TaskGroupStore {
     }
 
     async fn save_properties(&self, group_id: &str, user_id: &str, props: &GroupProperties) -> Result<Option<TaskGroup>, MemoryError> {
-        let props_val = serde_json::to_value(props)
+        let mut versioned = props.clone();
+        versioned.version = props.version.wrapping_add(1);
+
+        let props_val = serde_json::to_value(&versioned)
             .map_err(|e| MemoryError::Storage(format!("serialize props: {e}")))?;
 
         let mut res = self.db
@@ -338,7 +347,7 @@ impl TaskGroupStore {
         let id       = Uuid::new_v4().to_string();
         let position = input.position.unwrap_or(0);
 
-        let props     = GroupProperties { position, tasks: vec![] };
+        let props     = GroupProperties { position, tasks: vec![], version: 0 };
         let props_val = serde_json::to_value(&props)
             .map_err(|e| MemoryError::Storage(format!("serialize props: {e}")))?;
 
@@ -495,7 +504,7 @@ impl TaskGroupStore {
         let mut tasks = group.tasks;
         tasks.push(task);
 
-        let props = GroupProperties { position: group.position, tasks };
+        let props = GroupProperties { position: group.position, tasks, version: group.version };
         self.save_properties(group_id, user_id, &props).await?;
 
         Ok(task_clone)
@@ -549,7 +558,7 @@ impl TaskGroupStore {
         task.updated_at = now_iso();
 
         let updated = tasks[task_pos].clone();
-        let props = GroupProperties { position: group.position, tasks };
+        let props = GroupProperties { position: group.position, tasks, version: group.version };
         self.save_properties(group_id, user_id, &props).await?;
 
         Ok(Some(updated))
@@ -576,12 +585,35 @@ impl TaskGroupStore {
             return Ok(false);
         }
 
-        let props = GroupProperties { position: group.position, tasks };
+        let props = GroupProperties { position: group.position, tasks, version: group.version };
         self.save_properties(group_id, user_id, &props).await?;
         Ok(true)
     }
 
     // ── Cross-group helpers (used by MCP) ─────────────────────────────────────
+
+    /// Return the single group that contains `task_id` without loading every group.
+    /// Uses a SurrealDB array-filter predicate to push the scan into the DB engine,
+    /// avoiding the N+1 load of all groups followed by in-memory search.
+    async fn find_group_containing_task(&self, task_id: &str, user_id: &str) -> Result<Option<TaskGroup>, MemoryError> {
+        let mut res = self.db
+            .query(
+                "SELECT * FROM knowledge_node
+                 WHERE user_id = $uid
+                   AND node_type = 'task_group'
+                   AND properties.tasks[WHERE id = $task_id] != []
+                 LIMIT 1"
+            )
+            .bind(("uid",     user_id.to_string()))
+            .bind(("task_id", task_id.to_string()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("find_group_containing_task failed: {e}")))?;
+
+        let rows: Vec<GroupRow> = res.take(0)
+            .map_err(|e| MemoryError::Storage(format!("find_group_containing_task deserialize: {e}")))?;
+
+        Ok(rows.into_iter().next().map(TaskGroup::from))
+    }
 
     /// List all tasks across groups, optionally filtered. Used by kanban_list_tasks.
     pub async fn list_tasks_flat(
@@ -632,13 +664,15 @@ impl TaskGroupStore {
         user_id: &str,
     ) -> Result<Option<FlatTask>, MemoryError> {
         validate_id(task_id)?;
-        let groups = self.list_groups(user_id, None).await?;
-        for group in &groups {
-            if let Some(task) = group.tasks.iter().find(|t| t.id == task_id) {
-                return Ok(Some(task_to_flat(task.clone(), group)));
-            }
-        }
-        Ok(None)
+        let group = match self.find_group_containing_task(task_id, user_id).await? {
+            Some(g) => g,
+            None    => return Ok(None),
+        };
+        let task = match group.tasks.iter().find(|t| t.id == task_id) {
+            Some(t) => t.clone(),
+            None    => return Ok(None),
+        };
+        Ok(Some(task_to_flat(task, &group)))
     }
 
     /// Change the status of a task by its UUID across all groups. Used by kanban_move_task.
@@ -651,24 +685,25 @@ impl TaskGroupStore {
         validate_id(task_id)?;
         validate_status(new_status)?;
 
-        let groups = self.list_groups(user_id, None).await?;
-        for group in groups {
-            if let Some(idx) = group.tasks.iter().position(|t| t.id == task_id) {
-                let group_id = group.id.clone();
-                let mut tasks = group.tasks.clone();
-                tasks[idx].status     = new_status.to_string();
-                tasks[idx].updated_at = now_iso();
+        let group = match self.find_group_containing_task(task_id, user_id).await? {
+            Some(g) => g,
+            None    => return Ok(None),
+        };
+        let group_id = group.id.clone();
+        let idx = match group.tasks.iter().position(|t| t.id == task_id) {
+            Some(i) => i,
+            None    => return Ok(None),
+        };
 
-                let updated = tasks[idx].clone();
-                let props   = GroupProperties { position: group.position, tasks };
-                self.save_properties(&group_id, user_id, &props).await?;
+        let mut tasks = group.tasks.clone();
+        tasks[idx].status     = new_status.to_string();
+        tasks[idx].updated_at = now_iso();
 
-                return Ok(Some(task_to_flat(updated, &TaskGroup {
-                    id: group_id, ..group
-                })));
-            }
-        }
-        Ok(None)
+        let updated = tasks[idx].clone();
+        let props   = GroupProperties { position: group.position, tasks, version: group.version };
+        self.save_properties(&group_id, user_id, &props).await?;
+
+        Ok(Some(task_to_flat(updated, &TaskGroup { id: group_id, ..group })))
     }
 
     /// Update a task by its UUID across all groups. Used by kanban_update_task.
@@ -683,42 +718,40 @@ impl TaskGroupStore {
         if let Some(s) = &patch.status { validate_status(s)?; }
         if let Some(Some(p)) = &patch.priority { validate_priority(p)?; }
 
-        let groups = self.list_groups(user_id, None).await?;
-        for group in groups {
-            if let Some(idx) = group.tasks.iter().position(|t| t.id == task_id) {
-                let group_id = group.id.clone();
-                let mut tasks = group.tasks.clone();
+        let group = match self.find_group_containing_task(task_id, user_id).await? {
+            Some(g) => g,
+            None    => return Ok(None),
+        };
+        let group_id = group.id.clone();
+        let idx = match group.tasks.iter().position(|t| t.id == task_id) {
+            Some(i) => i,
+            None    => return Ok(None),
+        };
 
-                let task = &mut tasks[idx];
-                if let Some(v) = patch.title       { task.title       = v.trim().to_string(); }
-                if let Some(v) = patch.description { task.description = v; }
-                if let Some(v) = patch.status      { task.status      = v; }
-                if let Some(v) = patch.priority    { task.priority    = v; }
-                if let Some(v) = patch.due_date    { task.due_date    = v; }
-                task.updated_at = now_iso();
+        let mut tasks = group.tasks.clone();
+        let task = &mut tasks[idx];
+        if let Some(v) = patch.title       { task.title       = v.trim().to_string(); }
+        if let Some(v) = patch.description { task.description = v; }
+        if let Some(v) = patch.status      { task.status      = v; }
+        if let Some(v) = patch.priority    { task.priority    = v; }
+        if let Some(v) = patch.due_date    { task.due_date    = v; }
+        task.updated_at = now_iso();
 
-                let updated = tasks[idx].clone();
-                let props   = GroupProperties { position: group.position, tasks };
-                self.save_properties(&group_id, user_id, &props).await?;
+        let updated = tasks[idx].clone();
+        let props   = GroupProperties { position: group.position, tasks, version: group.version };
+        self.save_properties(&group_id, user_id, &props).await?;
 
-                return Ok(Some(task_to_flat(updated, &TaskGroup {
-                    id: group_id, ..group
-                })));
-            }
-        }
-        Ok(None)
+        Ok(Some(task_to_flat(updated, &TaskGroup { id: group_id, ..group })))
     }
 
     /// Delete a task by its UUID across all groups. Used by kanban_delete_task.
     pub async fn delete_task_by_id(&self, task_id: &str, user_id: &str) -> Result<bool, MemoryError> {
         validate_id(task_id)?;
-        let groups = self.list_groups(user_id, None).await?;
-        for group in groups {
-            if group.tasks.iter().any(|t| t.id == task_id) {
-                return self.delete_task(&group.id, task_id, user_id).await;
-            }
-        }
-        Ok(false)
+        let group = match self.find_group_containing_task(task_id, user_id).await? {
+            Some(g) => g,
+            None    => return Ok(false),
+        };
+        self.delete_task(&group.id, task_id, user_id).await
     }
 
     /// Return the default group for the project (named "Backlog" or "Tareas"), or create
@@ -788,12 +821,12 @@ impl TaskGroupStore {
 
         let task_clone = task.clone();
 
-        let from_props = GroupProperties { position: from_group.position, tasks: from_tasks };
+        let from_props = GroupProperties { position: from_group.position, tasks: from_tasks, version: from_group.version };
         self.save_properties(from_group_id, user_id, &from_props).await?;
 
         let mut to_tasks = to_group.tasks.clone();
         to_tasks.push(task);
-        let to_props = GroupProperties { position: to_group.position, tasks: to_tasks };
+        let to_props = GroupProperties { position: to_group.position, tasks: to_tasks, version: to_group.version };
         self.save_properties(to_group_id, user_id, &to_props).await?;
 
         Ok(Some(task_clone))
@@ -820,7 +853,7 @@ impl TaskGroupStore {
             }
         }
 
-        let props = GroupProperties { position: group.position, tasks };
+        let props = GroupProperties { position: group.position, tasks, version: group.version };
         self.save_properties(group_id, user_id, &props).await
     }
 
@@ -1074,6 +1107,29 @@ mod tests {
         let g1 = store.ensure_default_group(USER, &project_id).await.unwrap();
         let g2 = store.ensure_default_group(USER, &project_id).await.unwrap();
         assert_eq!(g1.id, g2.id, "ensure_default_group should return the same group");
+    }
+
+    #[tokio::test]
+    async fn test_version_increments_on_save() {
+        let store = make_store().await;
+        let g = store.create_group(NewTaskGroup {
+            user_id: USER.into(), project_id: None,
+            title: "G".into(), position: None,
+        }).await.unwrap();
+
+        assert_eq!(g.version, 0, "new group starts at version 0");
+
+        let t = store.create_task(&g.id, USER, NewTask {
+            title: "T".into(), description: None, status: None,
+            priority: None, due_date: None, created_by_name: None, agent_context: None,
+        }).await.unwrap();
+
+        let after_create = store.get_group(&g.id, USER).await.unwrap().unwrap();
+        assert_eq!(after_create.version, 1, "version should be 1 after create_task");
+
+        store.move_task_by_id(&t.id, "doing", USER).await.unwrap();
+        let after_move = store.get_group(&g.id, USER).await.unwrap().unwrap();
+        assert_eq!(after_move.version, 2, "version should be 2 after move_task_by_id");
     }
 
     #[tokio::test]
