@@ -18,6 +18,15 @@ use crate::surreal_db::SurrealDb;
 use crate::traits::MemoryError;
 
 // ---------------------------------------------------------------------------
+// Graph helpers
+// ---------------------------------------------------------------------------
+
+/// Strip `table:` prefix from a `SurrealDB` id string, e.g. `knowledge_node:abc` → `abc`.
+fn strip_prefix(id: &str) -> &str {
+    id.split_once(':').map_or(id, |(_, tail)| tail)
+}
+
+// ---------------------------------------------------------------------------
 // Limits & constants
 // ---------------------------------------------------------------------------
 
@@ -266,8 +275,17 @@ impl TaskStore {
         let rows: Vec<TaskRow> = res.take(0)
             .map_err(|e| MemoryError::Storage(format!("task create deserialize: {e}")))?;
 
-        rows.into_iter().next().map(KanbanTask::from)
-            .ok_or_else(|| MemoryError::Storage("task create returned no row".into()))
+        let task = rows.into_iter().next().map(KanbanTask::from)
+            .ok_or_else(|| MemoryError::Storage("task create returned no row".into()))?;
+
+        // Fire-and-forget: link task → project node in the knowledge graph.
+        if let Some(ref p) = pid {
+            if let Err(e) = self.link_task_to_project(&task.id, p).await {
+                tracing::warn!("task-project graph link failed (non-blocking): {e}");
+            }
+        }
+
+        Ok(task)
     }
 
     /// Partial update of a task. Only provided fields are modified.
@@ -286,6 +304,9 @@ impl TaskStore {
         if let Some(Some(ref d)) = patch.due_date    { validate_due_date(d)?; }
         if let Some(ref tags) = patch.tags { validate_tags(tags)?; }
 
+        // Capture before consuming in binds below.
+        let project_id_changed = patch.project_id.is_some();
+
         let mut sets = vec!["updated_at = time::now()".to_string()];
         if patch.title.is_some()       { sets.push("title = $title".to_string()); }
         if patch.description.is_some() { sets.push("content = $content".to_string()); }
@@ -293,7 +314,7 @@ impl TaskStore {
         if patch.task_status.is_some() { sets.push("properties.task_status = $ts".to_string()); }
         if patch.priority.is_some()    { sets.push("properties.priority = $pri".to_string()); }
         if patch.due_date.is_some()    { sets.push("properties.due_date = $due".to_string()); }
-        if patch.project_id.is_some()  { sets.push("project_id = $pid".to_string()); }
+        if project_id_changed          { sets.push("project_id = $pid".to_string()); }
 
         let sql = format!(
             "UPDATE type::thing('knowledge_node', $id) SET {} WHERE user_id = $uid AND node_type = 'task' RETURN *",
@@ -318,7 +339,23 @@ impl TaskStore {
         let rows: Vec<TaskRow> = res.take(0)
             .map_err(|e| MemoryError::Storage(format!("task update deserialize: {e}")))?;
 
-        Ok(rows.into_iter().next().map(KanbanTask::from))
+        let updated = rows.into_iter().next().map(KanbanTask::from);
+
+        // If project_id changed, rewire the graph edge.
+        if project_id_changed {
+            if let Some(ref task) = updated {
+                if let Err(e) = self.unlink_task(&task.id).await {
+                    tracing::warn!("task unlink on project change failed: {e}");
+                }
+                if let Some(ref new_pid) = task.project_id {
+                    if let Err(e) = self.link_task_to_project(&task.id, new_pid).await {
+                        tracing::warn!("task relink on project change failed: {e}");
+                    }
+                }
+            }
+        }
+
+        Ok(updated)
     }
 
     /// Move a task to a different status column. Position = end of target column.
@@ -389,6 +426,11 @@ impl TaskStore {
         let existing = self.get_task(id, user_id).await?;
         if existing.is_none() {
             return Ok(false);
+        }
+
+        // Clean up graph edges before deleting the node.
+        if let Err(e) = self.unlink_task(id).await {
+            tracing::warn!("task edge cleanup failed (non-blocking): {e}");
         }
 
         self.db
@@ -520,6 +562,54 @@ impl TaskStore {
 
         let rows: Vec<CountRow> = res.take(0).unwrap_or_default();
         Ok(rows.first().map_or(0, |r| r.cnt))
+    }
+
+    // ── Graph edge helpers ────────────────────────────────────────────────────
+
+    /// Create a `child` edge from a task node to its project's `knowledge_node`.
+    /// Silently skips if no project `knowledge_node` exists yet.
+    async fn link_task_to_project(&self, task_id: &str, project_id: &str) -> Result<(), MemoryError> {
+        #[derive(Deserialize)]
+        struct Row { id: Thing }
+
+        let mut res = self.db
+            .query("SELECT id FROM knowledge_node WHERE project_id = $pid AND node_type = 'project' LIMIT 1")
+            .bind(("pid", project_id.to_owned()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("find project node: {e}")))?;
+
+        let rows: Vec<Row> = res.take(0)
+            .map_err(|e| MemoryError::Storage(format!("find project node deser: {e}")))?;
+
+        let Some(proj) = rows.into_iter().next() else { return Ok(()); };
+
+        let task_clean = strip_prefix(task_id);
+        let proj_clean = proj.id.id.to_string();
+
+        let task_thing = surrealdb::sql::thing(&format!("knowledge_node:`{task_clean}`"))
+            .map_err(|e| MemoryError::Storage(format!("invalid task id: {e}")))?;
+        let proj_thing = surrealdb::sql::thing(&format!("knowledge_node:`{proj_clean}`"))
+            .map_err(|e| MemoryError::Storage(format!("invalid project node id: {e}")))?;
+
+        self.db
+            .query("RELATE $from->links->$to CONTENT { relation_type: 'child', created_at: time::now(), metadata: {} }")
+            .bind(("from", task_thing))
+            .bind(("to",   proj_thing))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("task-project link: {e}")))?;
+
+        Ok(())
+    }
+
+    /// Remove all outgoing `child` edges from a task node (called on delete and project reassignment).
+    async fn unlink_task(&self, task_id: &str) -> Result<(), MemoryError> {
+        let clean = strip_prefix(task_id);
+        self.db
+            .query("DELETE FROM links WHERE in = type::thing('knowledge_node', $id) AND relation_type = 'child'")
+            .bind(("id", clean.to_owned()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("task unlink: {e}")))?;
+        Ok(())
     }
 }
 

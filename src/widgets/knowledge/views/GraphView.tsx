@@ -124,8 +124,8 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting]       = useState(false);
 
-  // Graph type filters — tasks hidden by default to avoid saturating the canvas
-  const [hiddenTypes, setHiddenTypes] = useState<Set<NodeType>>(new Set<NodeType>(["task"]));
+  // Graph type filters — all node types visible by default
+  const [hiddenTypes, setHiddenTypes] = useState<Set<NodeType>>(new Set<NodeType>());
 
   // Hover "+" button
   const [hoverBtn, setHoverBtn]   = useState<HoverBtn | null>(null);
