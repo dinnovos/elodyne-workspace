@@ -199,9 +199,9 @@ pub fn build_context_file(
         "## Task workflow\n\n\
          | Step | Action |\n\
          |------|--------|\n\
-         | Pick up | `kanban_move_task(id, \"doing\")` |\n\
-         | Finish   | `kanban_move_task(id, \"done\")` |\n\
-         | Create   | `kanban_create_task(title, project_id)` |\n\
+         | Pick up | `kanban_move_task(id, task_status: \"doing\")` |\n\
+         | Finish   | `kanban_move_task(id, task_status: \"done\")` |\n\
+         | Create   | `kanban_create_task(title, project_id, created_by_name: \"Claude\")` |\n\
          | Search knowledge | `knowledge_search(query)` |\n\
          | Save workflow | `knowledge_save(title, content, node_type: \"workflow\")` |\n\
          | **End of session** | `session_save(summary, agent_name)` — always call before finishing or before `/compact` |\n\

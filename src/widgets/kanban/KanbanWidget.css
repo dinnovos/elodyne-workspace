@@ -1712,15 +1712,6 @@
   background: var(--accent-dim);
 }
 
-/* Make km-main fill height for new tab views */
-.km-main {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-}
-
 /* ── Task tags — card and modal ─────────────────────────────────���────────────── */
 
 .km-card-tags {

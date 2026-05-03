@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { apiGet, apiPost } from "../../lib/api/client";
+import { apiPost } from "../../lib/api/client";
 import { useDesktopStore } from "../../canvas/layout/store";
 import type { SelectionAnchor } from "./useTerminal";
 
