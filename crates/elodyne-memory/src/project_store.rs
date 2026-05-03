@@ -356,12 +356,15 @@ impl ProjectStore {
     // ── Delete ────────────────────────────────────────────────────────────────
 
     pub async fn delete(&self, id: &str) -> Result<bool, MemoryError> {
-        // Cascade: remove task_groups that belong to this project.
-        self.db
-            .query("DELETE FROM knowledge_node WHERE project_id = $pid AND node_type = 'task_group'")
-            .bind(("pid", id.to_string()))
-            .await
-            .map_err(|e| MemoryError::Storage(format!("cascade delete task_groups failed: {e}")))?;
+        // Cascade: remove task nodes and legacy task_groups that belong to this project.
+        for node_type in ["task", "task_group"] {
+            self.db
+                .query("DELETE FROM knowledge_node WHERE project_id = $pid AND node_type = $nt")
+                .bind(("pid", id.to_string()))
+                .bind(("nt",  node_type.to_string()))
+                .await
+                .map_err(|e| MemoryError::Storage(format!("cascade delete {node_type}s failed: {e}")))?;
+        }
 
         let mut res = self.db
             .query("DELETE type::thing('projects', $id) RETURN BEFORE")

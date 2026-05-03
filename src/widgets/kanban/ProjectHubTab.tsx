@@ -5,7 +5,7 @@ import { useProjectKnowledge } from "./useProjectKnowledge";
 import { createNode, updateNode } from "../knowledge/api";
 import { useDesktopStore } from "../../canvas/layout/store";
 import { SERVER_URL } from "../../config";
-import type { KanbanProject } from "./types";
+import type { KanbanProject } from "../../lib/types/project";
 import "./ProjectHubTab.css";
 
 // ---------------------------------------------------------------------------

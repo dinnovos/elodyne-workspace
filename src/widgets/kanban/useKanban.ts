@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { apiDelete, apiGet, apiPatch, apiPatchVoid, apiPost } from "../../lib/api/client";
-import type {
-  KanbanProject, KanbanTask, ListGroupsResponse, TaskPriority, TaskStatus,
-} from "./types";
-import { flattenGroups } from "./types";
+import { apiDelete, apiGet, apiPatch, apiPost } from "../../lib/api/client";
+import type { KanbanProject } from "../../lib/types/project";
+import type { KanbanTask, TaskPriority, TaskStatus } from "./types";
 
 // ---------------------------------------------------------------------------
 // State
@@ -63,53 +61,14 @@ const INITIAL: KanbanState = {
 };
 
 // ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-async function fetchGroupsFlat(projectId?: string | null): Promise<KanbanTask[]> {
-  const url = projectId && projectId !== "unassigned"
-    ? `/api/v1/task-groups?project_id=${encodeURIComponent(projectId)}`
-    : "/api/v1/task-groups";
-  const data = await apiGet<ListGroupsResponse>(url);
-  return flattenGroups(data.groups);
-}
-
-// Find the first available group_id for a project (or create a default one).
-// Uses the backend ensure_default_group logic via the task-groups API.
-async function resolveGroupId(
-  currentTasks: KanbanTask[],
-  projectId: string | undefined,
-): Promise<string> {
-  // Fast path: reuse a group already loaded in state.
-  const existing = currentTasks.find(t =>
-    projectId ? t.project_id === projectId : !t.project_id,
-  );
-  if (existing) return existing.group_id;
-
-  // Fetch groups from API (may create a default group server-side).
-  const url = projectId
-    ? `/api/v1/task-groups?project_id=${encodeURIComponent(projectId)}`
-    : "/api/v1/task-groups";
-  const { groups } = await apiGet<ListGroupsResponse>(url);
-  if (groups.length > 0) return groups[0].id;
-
-  // No group exists — create one. Server-side ensure_default_group handles idempotency.
-  const group = await apiPost<{ id: string }>("/api/v1/task-groups", {
-    title:      "Tareas",
-    project_id: projectId ?? undefined,
-  });
-  return group.id;
-}
-
-// ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
 
 export function useKanban(initialProjectId?: string) {
   const [state, dispatch] = useReducer(reducer, INITIAL);
-  const initialApplied = useRef(false);
-  const tasksRef = useRef<KanbanTask[]>([]);
-  tasksRef.current = state.tasks;
+  const initialApplied    = useRef(false);
+  const tasksRef          = useRef<KanbanTask[]>([]);
+  tasksRef.current        = state.tasks;
 
   // Auto-clear errors after 5 seconds.
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -124,10 +83,15 @@ export function useKanban(initialProjectId?: string) {
     };
   }, [state.error]);
 
+  // ── Fetch ──────────────────────────────────────────────────────────────────
+
   const fetchTasks = useCallback(async (projectId?: string | null) => {
     try {
-      const tasks = await fetchGroupsFlat(projectId);
-      dispatch({ type: "SET_TASKS", tasks });
+      const url = projectId && projectId !== "unassigned"
+        ? `/api/v1/tasks?project_id=${encodeURIComponent(projectId)}`
+        : "/api/v1/tasks";
+      const tasks = await apiGet<KanbanTask[]>(url);
+      dispatch({ type: "SET_TASKS", tasks: tasks ?? [] });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
     }
@@ -135,12 +99,12 @@ export function useKanban(initialProjectId?: string) {
 
   const fetchAll = useCallback(async () => {
     try {
-      const [projects, groupsData] = await Promise.all([
+      const [projects, tasks] = await Promise.all([
         apiGet<KanbanProject[]>("/api/v1/projects"),
-        apiGet<ListGroupsResponse>("/api/v1/task-groups"),
+        apiGet<KanbanTask[]>("/api/v1/tasks"),
       ]);
-      dispatch({ type: "SET_PROJECTS", projects });
-      dispatch({ type: "SET_TASKS",    tasks: flattenGroups(groupsData.groups) });
+      dispatch({ type: "SET_PROJECTS", projects: projects ?? [] });
+      dispatch({ type: "SET_TASKS",    tasks:    tasks    ?? [] });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
     }
@@ -150,12 +114,12 @@ export function useKanban(initialProjectId?: string) {
     void (async () => {
       dispatch({ type: "SET_LOADING", loading: true });
       try {
-        const [projects, groupsData] = await Promise.all([
+        const [projects, tasks] = await Promise.all([
           apiGet<KanbanProject[]>("/api/v1/projects"),
-          apiGet<ListGroupsResponse>("/api/v1/task-groups"),
+          apiGet<KanbanTask[]>("/api/v1/tasks"),
         ]);
-        dispatch({ type: "SET_PROJECTS", projects });
-        dispatch({ type: "SET_TASKS",    tasks: flattenGroups(groupsData.groups) });
+        dispatch({ type: "SET_PROJECTS", projects: projects ?? [] });
+        dispatch({ type: "SET_TASKS",    tasks:    tasks    ?? [] });
       } catch (e) {
         dispatch({ type: "SET_ERROR", error: String(e) });
       } finally {
@@ -184,7 +148,6 @@ export function useKanban(initialProjectId?: string) {
       if (
         resource === "kanban" ||
         resource === "kanban:tasks" ||
-        resource === "kanban:groups" ||
         resource === "projects" ||
         resource === "*"
       ) {
@@ -233,7 +196,7 @@ export function useKanban(initialProjectId?: string) {
     path?:  string | null;
   }) => {
     try {
-      await apiPatchVoid(`/api/v1/projects/${id}`, patch);
+      await apiPatch(`/api/v1/projects/${id}`, patch);
       dispatch({ type: "UPDATE_PROJECT", id, patch });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
@@ -258,28 +221,25 @@ export function useKanban(initialProjectId?: string) {
 
   const createTask = useCallback(async (
     title:      string,
-    status:     TaskStatus,
+    taskStatus: TaskStatus,
     projectId?: string,
+    tags?:      string[],
   ) => {
     if (!title.trim()) return;
-    const targetProjectId = projectId ?? state.selectedProjectId ?? undefined;
-    const pid = targetProjectId && targetProjectId !== "unassigned"
-      ? targetProjectId
-      : undefined;
+    const pid = projectId && projectId !== "unassigned" ? projectId : undefined;
     try {
-      const groupId = await resolveGroupId(tasksRef.current, pid);
-      const rawTask = await apiPost<Omit<KanbanTask, "group_id" | "project_id">>(
-        `/api/v1/task-groups/${groupId}/tasks`,
-        { title: title.trim(), status },
-      );
-      const task: KanbanTask = { ...rawTask, group_id: groupId, project_id: pid };
+      const task = await apiPost<KanbanTask>("/api/v1/tasks", {
+        title:       title.trim(),
+        task_status: taskStatus,
+        project_id:  pid,
+        tags:        tags ?? [],
+      });
       dispatch({ type: "ADD_TASK", task });
       return task;
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
-      // No ADD_TASK on error — avoids ghost tasks in the UI.
     }
-  }, [state.selectedProjectId]);
+  }, []);
 
   const updateTask = useCallback(async (
     id:    string,
@@ -287,24 +247,21 @@ export function useKanban(initialProjectId?: string) {
       title?:       string;
       description?: string | null;
       priority?:    TaskPriority | null;
-      status?:      TaskStatus;
+      task_status?: TaskStatus;
       due_date?:    string | null;
+      tags?:        string[];
     },
   ) => {
     const task = tasksRef.current.find(t => t.id === id);
     if (!task) return;
 
-    // Optimistic update with snapshot for rollback.
     const snapshot = { ...task };
     dispatch({ type: "UPDATE_TASK", id, patch });
 
     try {
-      const updated = await apiPatch<Omit<KanbanTask, "group_id" | "project_id">>(
-        `/api/v1/task-groups/${task.group_id}/tasks/${id}`, patch,
-      );
-      dispatch({ type: "UPDATE_TASK", id, patch: { ...updated, group_id: task.group_id, project_id: task.project_id } });
+      const updated = await apiPatch<KanbanTask>(`/api/v1/tasks/${id}`, patch);
+      dispatch({ type: "UPDATE_TASK", id, patch: updated });
     } catch (e) {
-      // Rollback to snapshot.
       dispatch({ type: "UPDATE_TASK", id, patch: snapshot });
       dispatch({ type: "SET_ERROR", error: String(e) });
     }
@@ -312,23 +269,20 @@ export function useKanban(initialProjectId?: string) {
 
   const movingTasksRef = useRef(new Set<string>());
 
-  const moveTask = useCallback(async (id: string, status: TaskStatus) => {
+  const moveTask = useCallback(async (id: string, taskStatus: TaskStatus) => {
     if (movingTasksRef.current.has(id)) return;
     const task = tasksRef.current.find(t => t.id === id);
     if (!task) return;
     movingTasksRef.current.add(id);
 
-    const previousStatus = task.status;
-    dispatch({ type: "UPDATE_TASK", id, patch: { status } });
+    const previousStatus = task.task_status;
+    dispatch({ type: "UPDATE_TASK", id, patch: { task_status: taskStatus } });
 
     try {
-      const updated = await apiPost<Omit<KanbanTask, "group_id" | "project_id">>(
-        `/api/v1/task-groups/${task.group_id}/tasks/${id}/move`, { status },
-      );
-      dispatch({ type: "UPDATE_TASK", id, patch: { ...updated, group_id: task.group_id, project_id: task.project_id } });
+      const updated = await apiPost<KanbanTask>(`/api/v1/tasks/${id}/move`, { task_status: taskStatus });
+      dispatch({ type: "UPDATE_TASK", id, patch: updated });
     } catch (e) {
-      // Rollback status on failure.
-      dispatch({ type: "UPDATE_TASK", id, patch: { status: previousStatus } });
+      dispatch({ type: "UPDATE_TASK", id, patch: { task_status: previousStatus } });
       dispatch({ type: "SET_ERROR", error: String(e) });
     } finally {
       movingTasksRef.current.delete(id);
@@ -336,50 +290,26 @@ export function useKanban(initialProjectId?: string) {
   }, []);
 
   const reorderTasks = useCallback(async (
-    items: { id: string; position: number; status: TaskStatus }[],
+    items: { id: string; position: number; task_status: TaskStatus }[],
   ) => {
-    // Optimistic update.
-    items.forEach(({ id, position, status }) =>
-      dispatch({ type: "UPDATE_TASK", id, patch: { position, status } }),
+    items.forEach(({ id, position, task_status }) =>
+      dispatch({ type: "UPDATE_TASK", id, patch: { position, task_status } }),
     );
-
-    // Persist reorder per group via the /reorder endpoint.
-    const byGroup = new Map<string, string[]>();
-    for (const { id } of items) {
-      const task = tasksRef.current.find(t => t.id === id);
-      if (!task?.group_id) continue;
-      if (!byGroup.has(task.group_id)) byGroup.set(task.group_id, []);
-      byGroup.get(task.group_id)!.push(id);
+    try {
+      await apiPost("/api/v1/tasks/reorder", { items });
+    } catch (e) {
+      dispatch({ type: "SET_ERROR", error: String(e) });
     }
-
-    const reorderSaves = Array.from(byGroup.entries()).map(([groupId, taskIds]) =>
-      apiPost(`/api/v1/task-groups/${groupId}/reorder`, { task_ids: taskIds }),
-    );
-
-    // Persist status changes via move endpoint.
-    const statusChanges = items.filter(item => {
-      const task = tasksRef.current.find(t => t.id === item.id);
-      return task && task.status !== item.status;
-    });
-    const moveSaves = statusChanges.map(({ id, status }) => {
-      const task = tasksRef.current.find(t => t.id === id);
-      if (!task) return Promise.resolve();
-      return apiPost<void>(`/api/v1/task-groups/${task.group_id}/tasks/${id}/move`, { status });
-    });
-
-    await Promise.allSettled([...reorderSaves, ...moveSaves]);
   }, []);
 
   const deleteTask = useCallback(async (id: string) => {
     const task = tasksRef.current.find(t => t.id === id);
     if (!task) return;
 
-    // Optimistic remove with rollback on failure.
     dispatch({ type: "REMOVE_TASK", id });
     try {
-      await apiDelete(`/api/v1/task-groups/${task.group_id}/tasks/${id}`);
+      await apiDelete(`/api/v1/tasks/${id}`);
     } catch (e) {
-      // Rollback: re-add the task.
       dispatch({ type: "ADD_TASK", task });
       dispatch({ type: "SET_ERROR", error: String(e) });
     }

@@ -7,7 +7,8 @@ export type NodeType =
   | "person"
   | "concept"
   | "workflow"
-  | "idea";
+  | "idea"
+  | "task";
 
 export type RelationType =
   | "wikilink"

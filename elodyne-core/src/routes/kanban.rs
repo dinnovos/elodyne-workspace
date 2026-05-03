@@ -1,4 +1,15 @@
-use axum::extract::{Path, State};
+// Kanban task routes — backed by knowledge_node WHERE node_type='task'.
+//
+//   GET    /api/v1/tasks              list tasks (with filters)
+//   POST   /api/v1/tasks              create task
+//   GET    /api/v1/tasks/tags         list all tags used by this user's tasks
+//   POST   /api/v1/tasks/reorder      bulk reorder
+//   GET    /api/v1/tasks/{id}         get single task
+//   PATCH  /api/v1/tasks/{id}         update task
+//   DELETE /api/v1/tasks/{id}         delete task
+//   POST   /api/v1/tasks/{id}/move    move to a different status column
+
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Json;
@@ -9,6 +20,20 @@ use elodyne_memory::{NewKanbanTask, PatchKanbanTask};
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
+// Query params
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ListTasksQuery {
+    pub project_id:  Option<String>,
+    pub task_status: Option<String>,
+    pub priority:    Option<String>,
+    /// Comma-separated tag list: "backend,urgent"
+    pub tags:        Option<String>,
+    pub limit:       Option<usize>,
+}
+
+// ---------------------------------------------------------------------------
 // Request bodies
 // ---------------------------------------------------------------------------
 
@@ -17,31 +42,37 @@ pub struct CreateTaskBody {
     pub project_id:  Option<String>,
     pub title:       String,
     pub description: Option<String>,
+    #[serde(default)]
+    pub tags:        Vec<String>,
     pub priority:    Option<String>,
-    pub status:      Option<String>,
+    pub task_status: Option<String>,
     pub due_date:    Option<String>,
+    pub created_by:      Option<String>,
+    pub created_by_name: Option<String>,
+    pub agent_context:   Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateTaskBody {
     pub title:       Option<String>,
     pub description: Option<Option<String>>,
+    pub tags:        Option<Vec<String>>,
     pub priority:    Option<Option<String>>,
-    pub status:      Option<String>,
+    pub task_status: Option<String>,
     pub due_date:    Option<Option<String>>,
     pub project_id:  Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct MoveTaskBody {
-    pub status: String,
+    pub task_status: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ReorderItem {
-    pub id:       String,
-    pub position: i64,
-    pub status:   String,
+    pub id:          String,
+    pub position:    i64,
+    pub task_status: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,24 +81,76 @@ pub struct ReorderBody {
 }
 
 // ---------------------------------------------------------------------------
-// Error helper
+// Error helpers
 // ---------------------------------------------------------------------------
 
-fn store_err(e: elodyne_memory::MemoryError) -> impl IntoResponse {
+fn bad_request(msg: impl ToString) -> impl IntoResponse {
     (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({ "error": e.to_string() })),
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({ "error": msg.to_string() })),
     )
 }
 
+fn unprocessable(msg: impl ToString) -> impl IntoResponse {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({ "error": msg.to_string() })),
+    )
+}
+
+fn store_err(e: elodyne_memory::MemoryError) -> impl IntoResponse {
+    let msg = e.to_string();
+    // Validation errors (from store) bubble up as 422.
+    if msg.contains("invalid") || msg.contains("too long") || msg.contains("must not") {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "error": msg })),
+        ).into_response();
+    }
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(serde_json::json!({ "error": msg })),
+    ).into_response()
+}
+
+fn not_found() -> impl IntoResponse {
+    (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "task not found" })))
+}
+
 // ---------------------------------------------------------------------------
-// Task handlers
+// Handlers
 // ---------------------------------------------------------------------------
 
-pub async fn list_tasks(State(state): State<AppState>) -> impl IntoResponse {
-    match state.kanban.list_tasks(&state.user_id).await {
+pub async fn list_tasks(
+    State(state): State<AppState>,
+    Query(q): Query<ListTasksQuery>,
+) -> impl IntoResponse {
+    let tags: Vec<String> = q.tags
+        .as_deref()
+        .map(|s| s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
+        .unwrap_or_default();
+
+    match state.tasks.list_tasks_filtered(
+        &state.user_id,
+        q.project_id.as_deref(),
+        q.task_status.as_deref(),
+        q.priority.as_deref(),
+        if tags.is_empty() { None } else { Some(&tags) },
+        q.limit,
+    ).await {
         Ok(tasks) => (StatusCode::OK, Json(serde_json::json!(tasks))).into_response(),
-        Err(e) => store_err(e).into_response(),
+        Err(e)    => store_err(e).into_response(),
+    }
+}
+
+pub async fn get_task(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match state.tasks.get_task(&id, &state.user_id).await {
+        Err(e)            => store_err(e).into_response(),
+        Ok(None)          => not_found().into_response(),
+        Ok(Some(task))    => (StatusCode::OK, Json(serde_json::json!(task))).into_response(),
     }
 }
 
@@ -76,28 +159,25 @@ pub async fn create_task(
     Json(body): Json<CreateTaskBody>,
 ) -> impl IntoResponse {
     if body.title.trim().is_empty() {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({ "error": "title is required" })),
-        )
-            .into_response();
+        return unprocessable("title is required").into_response();
     }
 
     let input = NewKanbanTask {
-        user_id:       state.user_id.clone(),
-        project_id:    body.project_id,
-        title:         body.title.trim().to_string(),
-        description:   body.description,
-        priority:      body.priority,
-        status:        body.status,
-        due_date:      body.due_date,
-        created_by:      None,
-        created_by_name: None,
-        agent_context:   None,
+        user_id:         state.user_id.clone(),
+        project_id:      body.project_id,
+        title:           body.title.trim().to_string(),
+        description:     body.description,
+        tags:            body.tags,
+        task_status:     body.task_status,
+        priority:        body.priority,
+        due_date:        body.due_date,
+        created_by:      body.created_by,
+        created_by_name: body.created_by_name,
+        agent_context:   body.agent_context,
     };
 
-    match state.kanban.create_task(input).await {
-        Ok(t) => (StatusCode::CREATED, Json(serde_json::json!(t))).into_response(),
+    match state.tasks.create_task(input).await {
+        Ok(t)  => (StatusCode::CREATED, Json(serde_json::json!(t))).into_response(),
         Err(e) => store_err(e).into_response(),
     }
 }
@@ -110,15 +190,17 @@ pub async fn update_task(
     let patch = PatchKanbanTask {
         title:       body.title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         description: body.description,
+        tags:        body.tags,
+        task_status: body.task_status,
         priority:    body.priority,
-        status:      body.status,
         due_date:    body.due_date,
         project_id:  body.project_id,
     };
 
-    match state.kanban.update_task(&id, patch).await {
-        Ok(t) => (StatusCode::OK, Json(serde_json::json!(t))).into_response(),
-        Err(e) => store_err(e).into_response(),
+    match state.tasks.update_task(&id, &state.user_id, patch).await {
+        Err(e)         => store_err(e).into_response(),
+        Ok(None)       => not_found().into_response(),
+        Ok(Some(task)) => (StatusCode::OK, Json(serde_json::json!(task))).into_response(),
     }
 }
 
@@ -128,17 +210,14 @@ pub async fn move_task(
     Json(body): Json<MoveTaskBody>,
 ) -> impl IntoResponse {
     let valid = ["todo", "doing", "done"];
-    if !valid.contains(&body.status.as_str()) {
-        return (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(serde_json::json!({ "error": "status must be todo, doing or done" })),
-        )
-            .into_response();
+    if !valid.contains(&body.task_status.as_str()) {
+        return bad_request("task_status must be todo, doing or done").into_response();
     }
 
-    match state.kanban.move_task(&id, &body.status).await {
-        Ok(t) => (StatusCode::OK, Json(serde_json::json!(t))).into_response(),
-        Err(e) => store_err(e).into_response(),
+    match state.tasks.move_task(&id, &state.user_id, &body.task_status).await {
+        Err(e)         => store_err(e).into_response(),
+        Ok(None)       => not_found().into_response(),
+        Ok(Some(task)) => (StatusCode::OK, Json(serde_json::json!(task))).into_response(),
     }
 }
 
@@ -152,12 +231,12 @@ pub async fn reorder_tasks(
 
     let items: Vec<(String, i64, String)> = body.items
         .into_iter()
-        .map(|i| (i.id, i.position, i.status))
+        .map(|i| (i.id, i.position, i.task_status))
         .collect();
 
-    match state.kanban.reorder_tasks(&items).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => store_err(e).into_response(),
+    match state.tasks.reorder_tasks(&items).await {
+        Ok(())  => StatusCode::NO_CONTENT.into_response(),
+        Err(e)  => store_err(e).into_response(),
     }
 }
 
@@ -165,8 +244,16 @@ pub async fn delete_task(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    match state.kanban.delete_task(&id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => store_err(e).into_response(),
+    match state.tasks.delete_task(&id, &state.user_id).await {
+        Err(e)       => store_err(e).into_response(),
+        Ok(false)    => not_found().into_response(),
+        Ok(true)     => StatusCode::NO_CONTENT.into_response(),
+    }
+}
+
+pub async fn list_tags(State(state): State<AppState>) -> impl IntoResponse {
+    match state.tasks.list_tags(&state.user_id).await {
+        Ok(tags) => (StatusCode::OK, Json(serde_json::json!({ "tags": tags }))).into_response(),
+        Err(e)   => store_err(e).into_response(),
     }
 }

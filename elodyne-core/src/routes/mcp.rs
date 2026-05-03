@@ -228,10 +228,13 @@ struct KanbanListTasksArgs {
     project_name: Option<String>,
     /// Filter by status: "todo", "doing", or "done".
     #[schemars(default)]
-    status: Option<String>,
+    task_status: Option<String>,
     /// Filter by priority: "low", "medium", or "high".
     #[schemars(default)]
     priority: Option<String>,
+    /// Filter by tags (comma-separated or array). Tasks must match ANY listed tag.
+    #[schemars(default)]
+    tags: Option<Vec<String>>,
     /// Maximum number of tasks to return. Defaults to 50.
     #[schemars(default)]
     limit: Option<u32>,
@@ -243,18 +246,21 @@ struct KanbanCreateTaskArgs {
     title: String,
     /// "todo" (default), "doing", or "done".
     #[schemars(default)]
-    status: Option<String>,
+    task_status: Option<String>,
     /// "low", "medium", or "high".
     #[schemars(default)]
     priority: Option<String>,
     #[schemars(default)]
     description: Option<String>,
-    /// ISO 8601 date string, e.g. "2025-12-31".
+    /// ISO 8601 date string, e.g. "2025-12-31T00:00:00Z".
     #[schemars(default)]
     due_date: Option<String>,
+    /// Tags for filtering — any strings, e.g. ["backend", "urgent"].
+    #[schemars(default)]
+    tags: Option<Vec<String>>,
     #[schemars(default)]
     project_id: Option<String>,
-    /// Alternative project reference — agent's working directory (typical for code tasks).
+    /// Alternative project reference — agent's working directory.
     #[schemars(default)]
     project_path: Option<String>,
     /// Alternative project reference — human-readable name (case-insensitive).
@@ -277,13 +283,16 @@ struct KanbanUpdateTaskArgs {
     description: Option<String>,
     /// "todo", "doing", or "done".
     #[schemars(default)]
-    status: Option<String>,
+    task_status: Option<String>,
     /// "low", "medium", or "high". Pass null to clear.
     #[schemars(default)]
     priority: Option<String>,
     /// ISO 8601 date. Pass null to clear.
     #[schemars(default)]
     due_date: Option<String>,
+    /// Replace all tags. Pass [] to clear.
+    #[schemars(default)]
+    tags: Option<Vec<String>>,
     /// Move to a different project. Pass null to unassign.
     #[schemars(default)]
     project_id: Option<String>,
@@ -300,7 +309,7 @@ struct KanbanUpdateTaskArgs {
 struct KanbanMoveTaskArgs {
     id: String,
     /// "todo", "doing", or "done".
-    status: String,
+    task_status: String,
 }
 
 #[allow(dead_code)]
@@ -702,30 +711,30 @@ const TOOL_DEFS: &[ToolDef] = &[
     // ── Kanban ────────────────────────────────────────────────────────────────
     ToolDef {
         name: "kanban_list_tasks",
-        description: "List tasks. Filters: project_id, status (todo|doing|done), priority (low|medium|high). \
+        description: "List tasks. Filters: project_id, task_status (todo|doing|done), priority (low|medium|high), tags (array). \
                       Default limit 50. Use kanban_get_task for full description.",
         schema_fn: || schema::<KanbanListTasksArgs>(),
     },
     ToolDef {
         name: "kanban_get_task",
-        description: "Get full task details by id: title, description, status, priority, due_date, project_id.",
+        description: "Get full task details by id: title, description, task_status, priority, due_date, project_id, tags.",
         schema_fn: || schema::<KanbanGetTaskArgs>(),
     },
     ToolDef {
         name: "kanban_create_task",
-        description: "Create a task (status defaults to todo). Set created_by_name (model name) \
-                      and agent_context (why you created it).",
+        description: "Create a task (task_status defaults to todo). Set created_by_name (model name) \
+                      and agent_context (why you created it). Project is optional.",
         schema_fn: || schema::<KanbanCreateTaskArgs>(),
     },
     ToolDef {
         name: "kanban_update_task",
-        description: "Update task fields: title, description, status, priority, due_date, project_id. \
+        description: "Update task fields: title, description, task_status, priority, due_date, project_id, tags. \
                       Pass null to clear optional fields.",
         schema_fn: || schema::<KanbanUpdateTaskArgs>(),
     },
     ToolDef {
         name: "kanban_move_task",
-        description: "Move a task to todo|doing|done. Appended at bottom of target column.",
+        description: "Move a task to todo|doing|done (field: task_status). Appended at bottom of target column.",
         schema_fn: || schema::<KanbanMoveTaskArgs>(),
     },
     ToolDef {
@@ -1607,20 +1616,25 @@ async fn dispatch(
             }
         }
 
-        // ── Kanban tasks (backed by task_group knowledge nodes) ──────────────
+        // ── Kanban tasks (individual knowledge_node records with node_type='task') ──
 
         "kanban_list_tasks" => {
-            let limit      = get::<u32>(&args, "limit").unwrap_or(50) as usize;
-            let project_id = resolve_project_arg(&args, state).await?;
-            let status:   Option<String> = get(&args, "status");
-            let priority: Option<String> = get(&args, "priority");
+            let limit       = get::<u32>(&args, "limit").unwrap_or(50) as usize;
+            let project_id  = resolve_project_arg(&args, state).await?;
+            let task_status: Option<String> = get(&args, "task_status");
+            let priority:    Option<String> = get(&args, "priority");
+            let tags: Vec<String> = args.get("tags")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).map(String::from).collect())
+                .unwrap_or_default();
 
-            let tasks = state.task_groups.list_tasks_flat(
+            let tasks = state.tasks.list_tasks_filtered(
                 user_id,
                 project_id.as_deref(),
-                status.as_deref(),
+                task_status.as_deref(),
                 priority.as_deref(),
-                limit,
+                if tags.is_empty() { None } else { Some(&tags) },
+                Some(limit),
             ).await.map_err(|e| e.to_string())?;
 
             if tasks.is_empty() {
@@ -1629,15 +1643,15 @@ async fn dispatch(
             let lines: Vec<String> = tasks.iter().map(|t| {
                 let prio = t.priority.as_deref().map(|p| format!(" [{p}]")).unwrap_or_default();
                 let due  = t.due_date.as_deref().map(|d| format!(" due:{d}")).unwrap_or_default();
-                let grp  = format!(" group:{}", t.group_title);
-                format!("- [{}] ({}) {}{}{}{}", t.id, t.status, t.title, prio, due, grp)
+                let tags = if t.tags.is_empty() { String::new() } else { format!(" tags:{}", t.tags.join(",")) };
+                format!("- [{}] ({}) {}{}{}{}", t.id, t.task_status, t.title, prio, due, tags)
             }).collect();
             Ok(format!("{} task(s):\n{}", tasks.len(), lines.join("\n")))
         }
 
         "kanban_get_task" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            match state.task_groups.find_task_by_id(&id, user_id).await.map_err(|e| e.to_string())? {
+            match state.tasks.get_task(&id, user_id).await.map_err(|e| e.to_string())? {
                 None => Err(format!("task '{id}' not found")),
                 Some(t) => {
                     let prio = t.priority.as_deref().unwrap_or("none");
@@ -1650,9 +1664,10 @@ async fn dispatch(
                     let proj = t.project_id.as_deref()
                         .map(|p| format!("\n  Project: {p}"))
                         .unwrap_or_default();
+                    let tags = if t.tags.is_empty() { String::new() } else { format!("\n  Tags: {}", t.tags.join(", ")) };
                     Ok(format!(
-                        "Task: '{}'\n  id: {}\n  status: {}\n  priority: {}\n  group: {}{}{}{}",
-                        t.title, t.id, t.status, prio, t.group_title, desc, due, proj
+                        "Task: '{}'\n  id: {}\n  status: {}\n  priority: {}{}{}{}{}",
+                        t.title, t.id, t.task_status, prio, desc, due, proj, tags
                     ))
                 }
             }
@@ -1668,40 +1683,52 @@ async fn dispatch(
                 crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "projects");
             }
 
-            // Resolve or create the default group for this project.
-            let group = if let Some(ref pid) = project_id {
-                state.task_groups.ensure_default_group(user_id, pid)
-                    .await.map_err(|e| e.to_string())?
-            } else {
-                return Err("kanban_create_task requires a project_id, project_path, or project_name".into());
-            };
+            let tags: Vec<String> = args.get("tags")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).map(String::from).collect())
+                .unwrap_or_default();
 
-            let input = elodyne_memory::NewTask {
+            let input = elodyne_memory::NewKanbanTask {
+                user_id:         user_id.to_string(),
+                project_id,
                 title:           title.clone(),
                 description:     get(&args, "description"),
-                status:          get(&args, "status"),
+                tags,
+                task_status:     get(&args, "task_status"),
                 priority:        get(&args, "priority"),
                 due_date:        get(&args, "due_date"),
+                created_by:      Some("agent".to_string()),
                 created_by_name: get(&args, "created_by_name"),
                 agent_context:   get(&args, "agent_context"),
             };
 
-            let task = state.task_groups.create_task(&group.id, user_id, input)
+            let task = state.tasks.create_task(input)
                 .await.map_err(|e| e.to_string())?;
-            Ok(format!("Created task '{}' (id: {}, status: {})", task.title, task.id, task.status))
+            Ok(format!("Created task '{}' (id: {}, status: {})", task.title, task.id, task.task_status))
         }
 
         "kanban_update_task" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
 
-            let patch = elodyne_memory::PatchTask {
+            let tags: Option<Vec<String>> = if args.get("tags").is_some() {
+                Some(args.get("tags")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.iter().filter_map(|v| v.as_str()).map(String::from).collect())
+                    .unwrap_or_default())
+            } else {
+                None
+            };
+
+            let patch = elodyne_memory::PatchKanbanTask {
                 title:       get(&args, "title"),
                 description: if args.get("description").is_some() { Some(get(&args, "description")) } else { None },
-                status:      get(&args, "status"),
+                tags,
+                task_status: get(&args, "task_status"),
                 priority:    if args.get("priority").is_some() { Some(get(&args, "priority")) } else { None },
                 due_date:    if args.get("due_date").is_some() { Some(get(&args, "due_date")) } else { None },
+                project_id:  if args.get("project_id").is_some() { Some(get(&args, "project_id")) } else { None },
             };
-            match state.task_groups.update_task_by_id(&id, user_id, patch)
+            match state.tasks.update_task(&id, user_id, patch)
                 .await.map_err(|e| e.to_string())?
             {
                 Some(t) => Ok(format!("Updated task '{}' (id: {})", t.title, t.id)),
@@ -1710,19 +1737,19 @@ async fn dispatch(
         }
 
         "kanban_move_task" => {
-            let id: String     = get(&args, "id").ok_or("missing 'id'")?;
-            let status: String = get(&args, "status").ok_or("missing 'status'")?;
-            match state.task_groups.move_task_by_id(&id, &status, user_id)
+            let id:          String = get(&args, "id").ok_or("missing 'id'")?;
+            let task_status: String = get(&args, "task_status").ok_or("missing 'task_status'")?;
+            match state.tasks.move_task(&id, user_id, &task_status)
                 .await.map_err(|e| e.to_string())?
             {
-                Some(t) => Ok(format!("Moved task '{}' to '{}'", t.title, t.status)),
+                Some(t) => Ok(format!("Moved task '{}' to '{}'", t.title, t.task_status)),
                 None    => Err(format!("task '{id}' not found")),
             }
         }
 
         "kanban_delete_task" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            match state.task_groups.delete_task_by_id(&id, user_id)
+            match state.tasks.delete_task(&id, user_id)
                 .await.map_err(|e| e.to_string())?
             {
                 true  => Ok(format!("Deleted task '{id}'")),
@@ -1733,7 +1760,7 @@ async fn dispatch(
         "kanban_next_task" => {
             let project_id = resolve_project_arg(&args, state).await?;
 
-            match state.task_groups.find_next_task(user_id, project_id.as_deref())
+            match state.tasks.next_task(user_id, project_id.as_deref())
                 .await.map_err(|e| e.to_string())?
             {
                 None => Ok(match project_id {
@@ -1752,8 +1779,8 @@ async fn dispatch(
                         .map(|p| format!("\n  Project: {p}"))
                         .unwrap_or_default();
                     Ok(format!(
-                        "Next task: '{}'\n  id: {}\n  priority: {}\n  group: {}{}{}{}",
-                        t.title, t.id, prio, t.group_title, desc, due, proj
+                        "Next task: '{}'\n  id: {}\n  status: {}\n  priority: {}{}{}{}",
+                        t.title, t.id, t.task_status, prio, desc, due, proj
                     ))
                 }
             }

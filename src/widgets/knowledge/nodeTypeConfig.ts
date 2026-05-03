@@ -13,6 +13,7 @@ import {
   Lightbulb,
   GitBranch,
   Sparkles,
+  CheckSquare,
   type LucideIcon,
 } from "lucide-react";
 
@@ -102,6 +103,13 @@ export const NODE_TYPE_CONFIG: Record<NodeType, NodeTypeConfig> = {
     symbol:   "✺",
     icon:     Sparkles,
     svgPaths: `<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/>`,
+  },
+  task: {
+    label:    "Task",
+    color:    "#4ade80",
+    symbol:   "✓",
+    icon:     CheckSquare,
+    svgPaths: `<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>`,
   },
 };
 

@@ -31,7 +31,7 @@ mod agent_config;
 mod routes;
 mod state;
 
-use routes::{admin, canvas, hooks, knowledge, learnings, mcp, mcp_sse, projects, task_groups, terminal, users, work_sessions};
+use routes::{admin, canvas, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -67,7 +67,7 @@ async fn main() -> anyhow::Result<()> {
     let store           = Arc::new(elodyne_memory::KnowledgeStore::new(surreal.clone()));
     let canvas_settings = Arc::new(elodyne_memory::CanvasSettingsStore::new(surreal.clone()));
     let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
-    let task_groups     = Arc::new(elodyne_memory::TaskGroupStore::new(surreal.clone()));
+    let tasks           = Arc::new(elodyne_memory::TaskStore::new(surreal.clone()));
     let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal.clone()));
     let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal.clone()));
     let work_sessions   = Arc::new(elodyne_memory::WorkSessionStore::new(surreal.clone()));
@@ -77,7 +77,7 @@ async fn main() -> anyhow::Result<()> {
         store,
         canvas_settings,
         projects,
-        task_groups,
+        tasks,
         learnings,
         users: users_store,
         work_sessions,
@@ -126,14 +126,12 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects",                 get(projects::list).post(projects::create))
         .route("/api/v1/projects/resolve",         post(projects::resolve))
         .route("/api/v1/projects/{id}",            get(projects::get).patch(projects::update).delete(projects::delete))
-        // Task groups (kanban tasks backed by knowledge_node)
-        .route("/api/v1/task-groups",                                      get(task_groups::list_groups).post(task_groups::create_group))
-        .route("/api/v1/task-groups/{id}",                               get(task_groups::get_group).patch(task_groups::update_group).delete(task_groups::delete_group))
-        .route("/api/v1/task-groups/{id}/reorder",                       post(task_groups::reorder_tasks))
-        .route("/api/v1/task-groups/{id}/tasks",                         post(task_groups::create_task))
-        .route("/api/v1/task-groups/{id}/tasks/{task_id}",               patch(task_groups::update_task).delete(task_groups::delete_task))
-        .route("/api/v1/task-groups/{id}/tasks/{task_id}/move",          post(task_groups::move_task))
-        .route("/api/v1/task-groups/{id}/tasks/{task_id}/transfer",      post(task_groups::transfer_task))
+        // Tasks (flat — individual knowledge_node records with node_type='task')
+        .route("/api/v1/tasks",              get(kanban::list_tasks).post(kanban::create_task))
+        .route("/api/v1/tasks/tags",         get(kanban::list_tags))
+        .route("/api/v1/tasks/reorder",      post(kanban::reorder_tasks))
+        .route("/api/v1/tasks/{id}",         get(kanban::get_task).patch(kanban::update_task).delete(kanban::delete_task))
+        .route("/api/v1/tasks/{id}/move",    post(kanban::move_task))
         // Canvas control (declarative)
         .route("/api/v1/canvas/ws",                       get(canvas::canvas_ws_handler))
         .route("/api/v1/canvas/state",                    get(canvas::get_state))

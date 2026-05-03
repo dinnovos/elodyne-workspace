@@ -19,8 +19,9 @@ import { useDesktopStore } from "../../canvas/layout/store";
 import { getSystemInfo } from "../../lib/api/systemInfo";
 import {
   COLUMNS, PROJECT_COLORS, PRIORITY_META,
-  type KanbanTask, type KanbanProject, type TaskStatus, type TaskPriority,
+  type KanbanTask, type TaskStatus, type TaskPriority,
 } from "./types";
+import type { KanbanProject } from "../../lib/types/project";
 import { ProjectGraphTab } from "./ProjectGraphTab";
 import { ProjectHubTab }   from "./ProjectHubTab";
 import { SessionsTab }     from "./SessionsTab";
@@ -218,7 +219,7 @@ function TaskCard({
 
   const pm      = task.priority ? PRIORITY_META[task.priority] : null;
   const project = task.project_id ? projects.find(p => p.id === task.project_id) : null;
-  const overdue = task.due_date && task.status !== "done" && new Date(task.due_date) < new Date();
+  const overdue = task.due_date && task.task_status !== "done" && new Date(task.due_date) < new Date();
 
   const hasProgress = agentSlot && Object.keys(agentSlot.progress).length > 0;
   const firstProgress = hasProgress
@@ -231,7 +232,7 @@ function TaskCard({
       style={style}
       className={[
         "km-card",
-        `km-card--${task.status}`,
+        `km-card--${task.task_status}`,
         isDragging  ? "km-card--dragging"  : "",
         isOverlay   ? "km-card--overlay"   : "",
         agentSlot   ? "km-card--agent"     : "",
@@ -887,7 +888,7 @@ function buildAgentCommands(project: KanbanProject, platform: string): string[] 
   const prompt = [
     `Eres un agente autonomo trabajando en el proyecto ${name} (project_id: ${pid}).`,
     `Sigue estos pasos:`,
-    `1. Llama kanban_list_tasks con project_id ${pid} y status todo para ver las tareas pendientes.`,
+    `1. Llama kanban_list_tasks con project_id ${pid} y task_status todo para ver las tareas pendientes.`,
     `2. Para cada tarea: muevela a doing con kanban_move_task, implementala completamente, luego muevela a done.`,
     `3. Usa canvas_send_event con agent.thinking y agent.progress para reportar tu avance en tiempo real.`,
     `Si existe un archivo CLAUDE.md en el proyecto, leelo antes de comenzar.`,
@@ -983,12 +984,12 @@ export function KanbanWidget({ id, config }: WidgetProps) {
   }, [kanban.visibleTasks, activeTask]);
 
   const totalCards = displayTasks.length;
-  const doneCards  = displayTasks.filter(t => t.status === "done").length;
+  const doneCards  = displayTasks.filter(t => t.task_status === "done").length;
   const pctDone    = totalCards > 0 ? Math.round((doneCards / totalCards) * 100) : 0;
 
   useWidgetReport(id, {
-    todo_count:  displayTasks.filter(t => t.status === "todo").length,
-    doing_count: displayTasks.filter(t => t.status === "doing").length,
+    todo_count:  displayTasks.filter(t => t.task_status === "todo").length,
+    doing_count: displayTasks.filter(t => t.task_status === "doing").length,
     done_count:  doneCards,
     total_tasks: totalCards,
     pct_done:    pctDone,
@@ -1025,32 +1026,32 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
     if (overColumn) {
       // Dropped over an empty column — move to that column, append at end
-      if (activeTask.status === overColumn.id) return;
+      if (activeTask.task_status === overColumn.id) return;
       setLocalTasks(prev => prev!.map(t =>
-        t.id === activeId ? { ...t, status: overColumn.id } : t,
+        t.id === activeId ? { ...t, task_status: overColumn.id as TaskStatus } : t,
       ));
     } else if (overTask) {
       // Dropped over another task
-      const targetStatus = overTask.status;
+      const targetStatus = overTask.task_status;
 
-      if (activeTask.status === targetStatus) {
+      if (activeTask.task_status === targetStatus) {
         // Same column: reorder
-        const colTasks    = localTasks.filter(t => t.status === targetStatus);
+        const colTasks    = localTasks.filter(t => t.task_status === targetStatus);
         const activeIdx   = colTasks.findIndex(t => t.id === activeId);
         const overIdx     = colTasks.findIndex(t => t.id === overId);
         const reordered   = arrayMove(colTasks, activeIdx, overIdx);
         setLocalTasks(prev => {
-          const others = prev!.filter(t => t.status !== targetStatus);
+          const others = prev!.filter(t => t.task_status !== targetStatus);
           return [...others, ...reordered];
         });
       } else {
         // Different column: move active to target column, insert before overTask
-        const targetColTasks = localTasks.filter(t => t.status === targetStatus && t.id !== activeId);
+        const targetColTasks = localTasks.filter(t => t.task_status === targetStatus && t.id !== activeId);
         const overIdx        = targetColTasks.findIndex(t => t.id === overId);
-        const movedTask      = { ...activeTask, status: targetStatus };
+        const movedTask      = { ...activeTask, task_status: targetStatus };
         targetColTasks.splice(overIdx, 0, movedTask);
         setLocalTasks(prev => {
-          const others = prev!.filter(t => t.status !== targetStatus && t.id !== activeId);
+          const others = prev!.filter(t => t.task_status !== targetStatus && t.id !== activeId);
           return [...others, ...targetColTasks];
         });
       }
@@ -1068,13 +1069,13 @@ export function KanbanWidget({ id, config }: WidgetProps) {
     if (!original || !finalTask) { setLocalTasks(null); return; }
 
     // Collect all affected columns and persist new order
-    const affectedStatuses = new Set<TaskStatus>([original.status, finalTask.status]);
-    const reorderItems: { id: string; position: number; status: TaskStatus }[] = [];
+    const affectedStatuses = new Set<TaskStatus>([original.task_status, finalTask.task_status]);
+    const reorderItems: { id: string; position: number; task_status: TaskStatus }[] = [];
 
     for (const status of affectedStatuses) {
       localTasks
-        .filter(t => t.status === status)
-        .forEach((t, idx) => reorderItems.push({ id: t.id, position: idx, status }));
+        .filter(t => t.task_status === status)
+        .forEach((t, idx) => reorderItems.push({ id: t.id, position: idx, task_status: status }));
     }
 
     void kanban.reorderTasks(reorderItems);
@@ -1294,7 +1295,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
             {isNarrow && (
               <div className="km-tabs">
                 {COLUMNS.map(col => {
-                  const count = displayTasks.filter(t => t.status === col.id).length;
+                  const count = displayTasks.filter(t => t.task_status === col.id).length;
                   return (
                     <button
                       key={col.id}
@@ -1323,7 +1324,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
               <div className="km-board">
                 {visibleColumns.map(col => {
                   const colTasks = displayTasks
-                    .filter(t => t.status === col.id)
+                    .filter(t => t.task_status === col.id)
                     .sort((a, b) => a.position - b.position);
                   return (
                     <KanbanColumn

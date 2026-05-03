@@ -1,12 +1,12 @@
 pub mod admin;
 pub mod canvas;
 pub mod hooks;
+pub mod kanban;
 pub mod knowledge;
 pub mod learnings;
 pub mod mcp;
 pub mod mcp_sse;
 pub mod projects;
-pub mod task_groups;
 pub mod terminal;
 pub mod users;
 pub mod work_sessions;

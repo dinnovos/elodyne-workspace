@@ -1,55 +1,22 @@
-// Re-export the master Project type so existing code keeps working.
-export type { Project as KanbanProject } from "../../lib/types/project";
-
 export type TaskStatus   = "todo" | "doing" | "done";
 export type TaskPriority = "low" | "medium" | "high";
 
 export interface KanbanTask {
-  id:              string;
-  group_id:        string;
-  project_id?:     string;
-  title:           string;
-  description?:    string;
-  priority?:       TaskPriority;
-  status:          TaskStatus;
-  due_date?:       string;
-  position:        number;
+  id:               string;
+  user_id?:         string;
+  project_id?:      string;
+  title:            string;
+  description?:     string;
+  tags:             string[];
+  task_status:      TaskStatus;
+  priority?:        TaskPriority;
+  due_date?:        string;
+  position:         number;
+  created_by?:      string;
   created_by_name?: string;
   agent_context?:   string;
-  created_at:      string;
-  updated_at:      string;
-}
-
-// Shape returned by GET /api/v1/task-groups (user_id is intentionally omitted by the API)
-export interface TaskGroupResponse {
-  id:         string;
-  project_id: string | null;
-  title:      string;
-  position:   number;
-  tasks:      Omit<KanbanTask, "group_id" | "project_id">[];
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ListGroupsResponse {
-  groups: TaskGroupResponse[];
-  count:  number;
-}
-
-export function flattenGroups(groups: TaskGroupResponse[]): KanbanTask[] {
-  const seen = new Set<string>();
-  const result: KanbanTask[] = [];
-  for (const g of groups) {
-    for (const t of g.tasks) {
-      if (seen.has(t.id)) {
-        console.warn(`[flattenGroups] duplicate task id: ${t.id} — skipping`);
-        continue;
-      }
-      seen.add(t.id);
-      result.push({ ...t, group_id: g.id, project_id: g.project_id ?? undefined });
-    }
-  }
-  return result;
+  created_at:       string;
+  updated_at:       string;
 }
 
 export const COLUMNS: {

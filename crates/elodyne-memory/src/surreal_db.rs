@@ -320,6 +320,10 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
     // Task groups now live as knowledge_node records with node_type='task_group'.
     run_migration_002_graph_first(&db).await?;
 
+    // Migration 003 — flat tasks: delete task_group nodes, add task-specific indexes.
+    // Tasks now live as individual knowledge_node records with node_type='task'.
+    run_migration_003_flat_tasks(&db).await?;
+
     db.query(AGENT_LEARNINGS_SCHEMA)
         .await
         .map_err(|e| {
@@ -454,6 +458,57 @@ async fn run_migration_002_graph_first(db: &Surreal<Db>) -> Result<(), MemoryErr
         .map_err(|e| MemoryError::Storage(format!("migration 002 mark failed: {e}")))?;
 
     tracing::info!("migration 002_graph_first done");
+    Ok(())
+}
+
+/// Flat-tasks migration: delete all task_group nodes (dev environment — no data
+/// worth preserving), drop the now-obsolete group project index, and add indexes
+/// optimised for individual task queries on `properties.task_status` / `.position`.
+///
+/// Idempotent: sentinel `_schema_meta:003_flat_tasks` prevents re-running.
+async fn run_migration_003_flat_tasks(db: &Surreal<Db>) -> Result<(), MemoryError> {
+    #[derive(serde::Deserialize)]
+    struct AppliedRow {
+        #[allow(dead_code)]
+        applied_at: surrealdb::sql::Datetime,
+    }
+
+    let mut check = db
+        .query("SELECT applied_at FROM _schema_meta:`003_flat_tasks`")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 003 check failed: {e}")))?;
+
+    let applied: Vec<AppliedRow> = check.take(0).unwrap_or_default();
+    if !applied.is_empty() {
+        return Ok(());
+    }
+
+    tracing::info!("running migration 003_flat_tasks");
+
+    // Remove all task_group nodes; they are superseded by individual task nodes.
+    db.query("DELETE FROM knowledge_node WHERE node_type = 'task_group';")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 003 — delete task_groups failed: {e}")))?;
+
+    // Remove the old group-project composite index (may not exist on a fresh DB).
+    db.query("REMOVE INDEX IF EXISTS kn_task_group_proj_idx ON TABLE knowledge_node;")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 003 — remove old index failed: {e}")))?;
+
+    // Add indexes optimised for flat task queries.
+    db.query("DEFINE INDEX IF NOT EXISTS kn_task_user_status_pos_idx ON TABLE knowledge_node FIELDS user_id, node_type, properties.task_status, properties.position;")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 003 — add status/pos index failed: {e}")))?;
+
+    db.query("DEFINE INDEX IF NOT EXISTS kn_task_proj_status_idx ON TABLE knowledge_node FIELDS project_id, node_type, properties.task_status;")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 003 — add proj/status index failed: {e}")))?;
+
+    db.query("CREATE _schema_meta:`003_flat_tasks` SET applied_at = time::now()")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 003 mark failed: {e}")))?;
+
+    tracing::info!("migration 003_flat_tasks done");
     Ok(())
 }
 

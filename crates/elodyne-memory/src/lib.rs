@@ -15,7 +15,7 @@ pub mod agent_learnings_store;
 pub mod work_session_store;
 pub mod canvas_settings;
 pub mod project_store;
-pub mod task_group_store;
+pub mod task_store;
 pub mod knowledge_store;
 pub mod span_buffer;
 
@@ -31,9 +31,8 @@ pub use project_store::{
     NewProject, PatchProject, Project, ProjectCandidate, ProjectRef,
     ProjectStore, ResolveError,
 };
-pub use task_group_store::{
-    FlatTask, NewTask, NewTaskGroup, PatchTask, PatchTaskGroup, Task, TaskGroup, TaskGroupStore,
-    MAX_TASKS_PER_GROUP,
+pub use task_store::{
+    KanbanTask, NewKanbanTask, PatchKanbanTask, TaskStatusCounts, TaskStore,
 };
 pub use knowledge_store::{
     GraphData, GraphStats, KnowledgeLink, KnowledgeNode, KnowledgeSearchHit, KnowledgeStore,

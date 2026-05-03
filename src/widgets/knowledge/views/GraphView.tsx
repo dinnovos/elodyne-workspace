@@ -124,8 +124,8 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isDeleting, setIsDeleting]       = useState(false);
 
-  // Graph type filters
-  const [hiddenTypes, setHiddenTypes] = useState<Set<NodeType>>(new Set());
+  // Graph type filters — tasks hidden by default to avoid saturating the canvas
+  const [hiddenTypes, setHiddenTypes] = useState<Set<NodeType>>(new Set<NodeType>(["task"]));
 
   // Hover "+" button
   const [hoverBtn, setHoverBtn]   = useState<HoverBtn | null>(null);
@@ -882,7 +882,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
               Todos
             </button>
           )}
-          {(["atomic","research","project","daily","moc","person","concept"] as NodeType[]).map(type => {
+          {(["atomic","research","project","daily","moc","person","concept","workflow","idea","task"] as NodeType[]).map(type => {
             const active = !hiddenTypes.has(type);
             return (
               <button

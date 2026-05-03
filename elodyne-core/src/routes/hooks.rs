@@ -465,9 +465,9 @@ pub async fn session_end(
 // ---------------------------------------------------------------------------
 
 async fn count_tasks(state: &AppState, project_id: Option<&str>) -> TaskCounts {
-    match state.task_groups.count_tasks_by_status(&state.user_id, project_id).await {
-        Ok((todo, doing, done)) => TaskCounts { todo, doing, done },
-        Err(_)                  => TaskCounts::default(),
+    match state.tasks.count_by_status(&state.user_id, project_id).await {
+        Ok(c)  => TaskCounts { todo: c.todo, doing: c.doing, done: c.done },
+        Err(_) => TaskCounts::default(),
     }
 }
 
