@@ -42,6 +42,8 @@ pub enum NodeType {
     Workflow,
     /// Spark, hypothesis, or creative idea not yet developed.
     Idea,
+    /// Kanban task — stored as knowledge_node with node_type='task'.
+    Task,
 }
 
 impl NodeType {
@@ -56,6 +58,7 @@ impl NodeType {
             Self::Concept   => "concept",
             Self::Workflow  => "workflow",
             Self::Idea      => "idea",
+            Self::Task      => "task",
         }
     }
 }
@@ -80,8 +83,9 @@ impl TryFrom<&str> for NodeType {
             "concept"  => Ok(Self::Concept),
             "workflow" => Ok(Self::Workflow),
             "idea"     => Ok(Self::Idea),
+            "task"     => Ok(Self::Task),
             other => Err(format!(
-                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea"
+                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea, task"
             )),
         }
     }
@@ -390,6 +394,20 @@ impl KnowledgeStore {
         }
 
         let node_type = node.node_type.as_str().to_owned();
+
+        // Tasks need task_status in properties so the kanban board can display them.
+        let properties = if node.node_type == NodeType::Task {
+            let mut props = match node.properties {
+                Value::Object(m) => m,
+                _ => serde_json::Map::new(),
+            };
+            props.entry("task_status").or_insert_with(|| Value::String("todo".to_string()));
+            props.entry("position").or_insert_with(|| serde_json::json!(0));
+            Value::Object(props)
+        } else {
+            node.properties
+        };
+
         // Option<Vec<f32>> cannot be bound directly — SurrealDB 2.x serializer rejects None enums.
         let embedding: serde_json::Value = node
             .embedding
@@ -436,7 +454,7 @@ impl KnowledgeStore {
             .bind(("node_type", node_type))
             .bind(("tags", node.tags))
             .bind(("aliases", node.aliases))
-            .bind(("properties", node.properties))
+            .bind(("properties", properties))
             .bind(("embedding", embedding))
             .bind(("user_id", node.user_id))
             .bind(("project_id", project_id_val))
@@ -631,9 +649,19 @@ impl KnowledgeStore {
             .ok_or_else(|| MemoryError::Storage(format!("node {id} not found for update")))
     }
 
-    /// Soft-delete a node (set status = 'archived').
+    /// Soft-delete a node (set status = 'archived') and remove all its links.
     pub async fn archive_node(&self, id: &str) -> Result<bool, MemoryError> {
         let clean = strip_table_prefix(id).to_owned();
+
+        // Remove all edges connected to this node so the graph stays consistent.
+        self.db
+            .query(
+                "DELETE FROM links WHERE in  = type::thing('knowledge_node', $id)
+                                      OR out = type::thing('knowledge_node', $id)",
+            )
+            .bind(("id", clean.clone()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("archive_node delete_links failed: {e}")))?;
 
         let mut res = self
             .db
@@ -667,6 +695,38 @@ impl KnowledgeStore {
         let to_clean = strip_table_prefix(to_id).to_owned();
         let meta = metadata.unwrap_or(Value::Object(Default::default()));
         let rel = relation.as_str().to_owned();
+
+        // Verify both nodes exist and are not archived before creating the relation.
+        // SurrealDB RELATE creates the edge even if the referenced records do not exist,
+        // so this check prevents phantom links to missing/deleted nodes.
+        let mut check = self
+            .db
+            .query(
+                "SELECT id FROM knowledge_node WHERE id = type::thing('knowledge_node', $from_id) AND status != 'archived';
+                 SELECT id FROM knowledge_node WHERE id = type::thing('knowledge_node', $to_id)   AND status != 'archived'",
+            )
+            .bind(("from_id", from_clean.clone()))
+            .bind(("to_id", to_clean.clone()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("create_link existence check: {e}")))?;
+
+        let from_found: Vec<serde_json::Value> = check
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("create_link check deser: {e}")))?;
+        if from_found.is_empty() {
+            return Err(MemoryError::Storage(format!(
+                "create_link: source node '{}' not found or archived", from_clean
+            )));
+        }
+
+        let to_found: Vec<serde_json::Value> = check
+            .take(1)
+            .map_err(|e| MemoryError::Storage(format!("create_link check deser: {e}")))?;
+        if to_found.is_empty() {
+            return Err(MemoryError::Storage(format!(
+                "create_link: target node '{}' not found or archived", to_clean
+            )));
+        }
 
         let from_thing = surrealdb::sql::thing(&format!("knowledge_node:`{}`", from_clean))
             .map_err(|e| MemoryError::Storage(format!("invalid from_id: {e}")))?;
@@ -936,18 +996,27 @@ impl KnowledgeStore {
 
         // Virtual structural edges derived from parent_id.
         // These represent the tree hierarchy without polluting the links table.
+        // Skip any virtual edge that duplicates a real link of the same type to avoid double rendering.
+        let real_edge_keys: std::collections::HashSet<(String, String, String)> = edges
+            .iter()
+            .map(|e| (e.from_id.clone(), e.to_id.clone(), e.relation_type.clone()))
+            .collect();
+
         for node in &nodes {
             if let Some(ref pid) = node.parent_id {
-                edges.push(KnowledgeLink {
-                    id: format!("virtual:parent:{}:{}", pid, node.id),
-                    from_id: pid.clone(),
-                    to_id: node.id.clone(),
-                    relation_type: "child".to_string(),
-                    created_at: node.created_at.clone(),
-                    metadata: serde_json::Value::Object(Default::default()),
-                    from_title: None,
-                    to_title: None,
-                });
+                let key = (pid.clone(), node.id.clone(), "child".to_string());
+                if !real_edge_keys.contains(&key) {
+                    edges.push(KnowledgeLink {
+                        id: format!("virtual:parent:{}:{}", pid, node.id),
+                        from_id: pid.clone(),
+                        to_id: node.id.clone(),
+                        relation_type: "child".to_string(),
+                        created_at: node.created_at.clone(),
+                        metadata: serde_json::Value::Object(Default::default()),
+                        from_title: None,
+                        to_title: None,
+                    });
+                }
             }
         }
 
@@ -962,14 +1031,6 @@ impl KnowledgeStore {
         project_id: &str,
     ) -> Result<GraphData, MemoryError> {
         use std::collections::HashSet;
-
-        #[derive(serde::Deserialize)]
-        struct EdgeEnds {
-            #[serde(rename = "in")]
-            from: Thing,
-            #[serde(rename = "out")]
-            to: Thing,
-        }
 
         // Step 1: gather seed nodes directly tagged with this project
         let seeds = self.list_nodes(NodeFilter {
@@ -996,33 +1057,10 @@ impl KnowledgeStore {
         // Step 2: BFS — expand until no new nodes or limit reached
         const MAX_NODES: usize = 500;
         while !frontier.is_empty() && all_ids.len() < MAX_NODES {
-            let id_list = frontier
-                .iter()
-                .map(|id| {
-                    let c = strip_table_prefix(id);
-                    format!("type::thing('knowledge_node', '{c}')")
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-
-            let sql = format!(
-                "SELECT in, out FROM links WHERE in IN [{ids}] OR out IN [{ids}] LIMIT 1000",
-                ids = id_list
-            );
-
-            let mut res = self
-                .db
-                .query(sql)
-                .await
-                .map_err(|e| MemoryError::Storage(format!("get_project_full_graph hop: {e}")))?;
-
-            let rows: Vec<EdgeEnds> = res
-                .take(0)
-                .map_err(|e| MemoryError::Storage(format!("get_project_full_graph deser: {e}")))?;
-
+            let pairs = self.bfs_hop(&frontier, 1000).await?;
             let mut new_frontier: Vec<String> = Vec::new();
-            for row in rows {
-                for id in [thing_to_string(row.from), thing_to_string(row.to)] {
+            for (from, to) in pairs {
+                for id in [from, to] {
                     if all_ids.len() < MAX_NODES && all_ids.insert(id.clone()) {
                         new_frontier.push(id);
                     }
@@ -1070,14 +1108,6 @@ impl KnowledgeStore {
     ) -> Result<GraphData, MemoryError> {
         use std::collections::HashSet;
 
-        #[derive(serde::Deserialize)]
-        struct EdgeEnds {
-            #[serde(rename = "in")]
-            from: Thing,
-            #[serde(rename = "out")]
-            to: Thing,
-        }
-
         let depth = depth.min(3) as usize;
         let clean = strip_table_prefix(node_id).to_owned();
         let center = format!("knowledge_node:{}", clean);
@@ -1091,33 +1121,10 @@ impl KnowledgeStore {
             if frontier.is_empty() {
                 break;
             }
-            let id_list = frontier
-                .iter()
-                .map(|id| {
-                    let c = strip_table_prefix(id);
-                    format!("type::thing('knowledge_node', '{c}')")
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-
-            let sql = format!(
-                "SELECT in, out FROM links WHERE in IN [{ids}] OR out IN [{ids}] LIMIT 500",
-                ids = id_list
-            );
-
-            let mut res = self
-                .db
-                .query(sql)
-                .await
-                .map_err(|e| MemoryError::Storage(format!("get_local_graph hop failed: {e}")))?;
-
-            let rows: Vec<EdgeEnds> = res
-                .take(0)
-                .map_err(|e| MemoryError::Storage(format!("get_local_graph hop deserialize: {e}")))?;
-
+            let pairs = self.bfs_hop(&frontier, 500).await?;
             let mut new_frontier: Vec<String> = Vec::new();
-            for row in rows {
-                for id in [thing_to_string(row.from), thing_to_string(row.to)] {
+            for (from, to) in pairs {
+                for id in [from, to] {
                     if all_ids.insert(id.clone()) {
                         new_frontier.push(id);
                     }
@@ -1172,6 +1179,44 @@ impl KnowledgeStore {
         }
 
         Ok(GraphData { nodes, edges })
+    }
+
+    /// BFS hop helper: given a frontier of node ID strings (format `knowledge_node:<id>`),
+    /// returns all `(from, to)` pairs found in the links table for those nodes.
+    async fn bfs_hop(&self, frontier: &[String], limit: usize) -> Result<Vec<(String, String)>, MemoryError> {
+        if frontier.is_empty() {
+            return Ok(vec![]);
+        }
+
+        #[derive(serde::Deserialize)]
+        struct EdgeEnds {
+            #[serde(rename = "in")]
+            from: Thing,
+            #[serde(rename = "out")]
+            to: Thing,
+        }
+
+        let id_list = frontier
+            .iter()
+            .map(|id| {
+                let c = strip_table_prefix(id);
+                format!("type::thing('knowledge_node', '{c}')")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let sql = format!(
+            "SELECT in, out FROM links WHERE in IN [{ids}] OR out IN [{ids}] LIMIT {limit}",
+            ids = id_list
+        );
+
+        let mut res = self.db.query(sql).await
+            .map_err(|e| MemoryError::Storage(format!("bfs_hop: {e}")))?;
+
+        let rows: Vec<EdgeEnds> = res.take(0)
+            .map_err(|e| MemoryError::Storage(format!("bfs_hop deser: {e}")))?;
+
+        Ok(rows.into_iter().map(|r| (thing_to_string(r.from), thing_to_string(r.to))).collect())
     }
 
     /// Graph stats for the desktop.

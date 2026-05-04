@@ -305,12 +305,19 @@ export function NodeView({
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "s") {
         e.preventDefault();
-        onSave();
+        if (!isSaving) onSave();
       }
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [isEditMode, onSave]);
+  }, [isEditMode, isSaving, onSave]);
+
+  // Cleanup toast timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    };
+  }, []);
 
   // B2: unsaved changes indicator
   const hasUnsavedChanges = useMemo(() => {
@@ -411,7 +418,7 @@ export function NodeView({
     const draft = onLoadDraft(node.id);
     if (!draft) return;
     const nodeUpdated = new Date(node.updated_at).getTime();
-    if (draft.timestamp > nodeUpdated) {
+    if (!isNaN(nodeUpdated) && draft.timestamp > nodeUpdated) {
       setDraftBanner(true);
     } else {
       onClearDraft(node.id);

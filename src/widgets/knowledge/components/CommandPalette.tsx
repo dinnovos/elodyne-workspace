@@ -99,11 +99,13 @@ export function CommandPalette({
     setIsCreating(true);
     try {
       await onCreateNode(title);
+      setIsCreating(false);
+      onClose();
     } catch (err) {
       setSearchError((err as Error).message);
       setIsCreating(false);
     }
-  }, [query, isCreating, onCreateNode]);
+  }, [query, isCreating, onCreateNode, onClose]);
 
   // ── Keyboard ───────────────────────────────────────────────────────────────
 

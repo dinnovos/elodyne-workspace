@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useState, useMemo } from "react";
+import { useEffect, useLayoutEffect, useRef, useCallback, useState, useMemo } from "react";
 import ForceGraph2D from "react-force-graph-2d";
 import type { NodeObject, LinkObject } from "react-force-graph-2d";
 import type { GraphData, NodeType, KnowledgeNode } from "../types";
@@ -225,6 +225,12 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
     return () => ro.disconnect();
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+    };
+  }, []);
+
   // ── Theme-aware canvas background ────────────────────────────────────────────
 
   useEffect(() => {
@@ -240,9 +246,9 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
     return () => mo.disconnect();
   }, []);
 
-  // ── Neighbor set on hover ────────────────────────────────────────────────────
+  // ── Neighbor set on hover (useLayoutEffect — runs before browser paint so draw callbacks see current values)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!hoveredId) {
       neighborSet.current = new Set();
       connectedLinks.current = new Set();

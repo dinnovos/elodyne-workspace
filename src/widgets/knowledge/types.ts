@@ -22,7 +22,7 @@ export type RelationType =
 
 export type NodeStatus = "active" | "draft" | "archived";
 
-export type KnowledgeView = "graph" | "list" | "tree" | "explorer" | "node";
+export type KnowledgeView = "graph" | "explorer" | "node";
 
 export interface KnowledgeTreeNode {
   id:             string;
@@ -94,4 +94,4 @@ export const ALL_RELATION_TYPES: RelationType[] = [
   "wikilink", "parent", "child", "related", "cites", "tagged_with", "supports", "contradicts",
 ];
 
-export { NODE_TYPE_COLORS, NODE_TYPE_SYMBOLS } from "./nodeTypeConfig";
+export { NODE_TYPE_COLORS } from "./nodeTypeConfig";

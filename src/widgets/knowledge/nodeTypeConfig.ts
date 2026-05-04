@@ -126,7 +126,4 @@ export const NODE_TYPE_LABELS: Record<NodeType, string> = Object.fromEntries(
   (Object.entries(NODE_TYPE_CONFIG) as [NodeType, NodeTypeConfig][]).map(([k, v]) => [k, v.label])
 ) as Record<NodeType, string>;
 
-export const NODE_TYPE_SYMBOLS: Record<NodeType, string> = Object.fromEntries(
-  (Object.entries(NODE_TYPE_CONFIG) as [NodeType, NodeTypeConfig][]).map(([k, v]) => [k, v.symbol])
-) as Record<NodeType, string>;
 
