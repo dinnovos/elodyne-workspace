@@ -24,7 +24,8 @@ struct ToolDef {
 }
 
 fn schema<T: schemars::JsonSchema>() -> Value {
-    serde_json::to_value(schemars::schema_for!(T)).unwrap_or_default()
+    serde_json::to_value(schemars::schema_for!(T))
+        .expect("schemars failed to generate JSON schema — this is a programmer error, not a runtime failure")
 }
 
 // Argument types — exist solely for JsonSchema generation, fields are not read directly.
@@ -128,7 +129,8 @@ struct EdgesArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct UnlinkArgs {
-    id: String,
+    /// Link id (UUID of the graph edge, NOT a node id). Obtain from knowledge_edges.
+    link_id: String,
 }
 
 // ── Project arg structs (master entity) ──────────────────────────────────────
@@ -525,7 +527,7 @@ struct CanvasSetLayoutArgs {
     background: Option<String>,
     /// Complete desired widget list. If provided, widgets not in this list will be closed.
     /// Each widget: { type, pos?: [x,y], size?: [w,h], minimized?: bool, maximized?: bool, config?: {} }
-    /// Widget types: chat, knowledge, sessions, kanban, settings, terminal, note.
+    /// Widget types: chat, knowledge, kanban, learnings, projects, sessions, settings, terminal, note.
     #[schemars(default)]
     widgets: Option<Vec<serde_json::Value>>,
 }
@@ -587,11 +589,12 @@ static BLOCKED_PATTERNS: &[(&str, &str)] = &[
     ("su -",                     "privilege escalation"),
     ("doas ",                    "privilege escalation"),
     ("runas ",                   "privilege escalation (Windows)"),
-    // Category 5: Destructive remote git operations
+    // Category 5: Destructive git operations
     ("git push --force",         "force push (destructive git)"),
     ("git push -f ",             "force push (destructive git)"),
     ("git push -f\t",            "force push (destructive git)"),
     ("git push origin --delete", "remote branch deletion"),
+    ("git reset --hard",         "hard reset (discards all uncommitted changes)"),
     // Category 6: Fork bombs
     (":(){ :|:",                 "fork bomb"),
     // Category 7: Credential exposure
@@ -676,7 +679,9 @@ const TOOL_DEFS: &[ToolDef] = &[
     },
     ToolDef {
         name: "knowledge_unlink",
-        description: "Permanently delete a link by link id. Call knowledge_edges first to find the id.",
+        description: "Permanently delete a graph edge by its link_id (not a node id). \
+                      Call knowledge_edges first to obtain the link_id from the edges list, \
+                      then pass that id here. Returns an error if the link does not exist.",
         schema_fn: || schema::<UnlinkArgs>(),
     },
     // ── Projects ──────────────────────────────────────────────────────────────
@@ -700,14 +705,18 @@ const TOOL_DEFS: &[ToolDef] = &[
     },
     ToolDef {
         name: "project_delete",
-        description: "Permanently delete a project. Orphans its tasks/learnings. \
-                      Prefer status=archived to hide without deleting.",
+        description: "Permanently hard-delete a project and all its data (graph edges, tasks, \
+                      learnings, work sessions). This is irreversible. \
+                      Prefer archiving individual tasks via kanban_update_task \
+                      or removing them from scope rather than deleting the project.",
         schema_fn: || schema::<ProjectDeleteArgs>(),
     },
     ToolDef {
         name: "project_resolve",
-        description: "Resolve project_id|project_path|project_name → canonical project_id + details. \
-                      Provide exactly one of the three.",
+        description: "Resolve any project reference → canonical project_id + details. \
+                      Accepts project_id, project_path, or project_name; \
+                      priority if multiple are provided: id > path > name. \
+                      Call at session start to obtain the canonical project_id for your working directory.",
         schema_fn: || schema::<ProjectResolveArgs>(),
     },
     ToolDef {
@@ -728,8 +737,11 @@ const TOOL_DEFS: &[ToolDef] = &[
     // ── Kanban ────────────────────────────────────────────────────────────────
     ToolDef {
         name: "kanban_list_tasks",
-        description: "List tasks. Filters: project_id, task_status (todo|doing|done), priority (low|medium|high), tags (array). \
-                      Default limit 50. Use kanban_get_task for full description.",
+        description: "List tasks with optional filters. \
+                      Project filter: provide project_id, project_path, or project_name \
+                      (priority: id > path > name); omit all to list across every project. \
+                      task_status: todo|doing|done. priority: low|medium|high. \
+                      Default limit 50. Use kanban_get_task for full task description.",
         schema_fn: || schema::<KanbanListTasksArgs>(),
     },
     ToolDef {
@@ -739,14 +751,19 @@ const TOOL_DEFS: &[ToolDef] = &[
     },
     ToolDef {
         name: "kanban_create_task",
-        description: "Create a task (task_status defaults to todo). Set created_by_name (model name) \
-                      and agent_context (why you created it). Project is optional.",
+        description: "Create a task (task_status defaults to todo). \
+                      Project is optional — provide project_id, project_path, or project_name \
+                      (priority: id > path > name). If project_path is given and no project matches, \
+                      a project is auto-created. \
+                      Set created_by_name (your model name) and agent_context (why you created it).",
         schema_fn: || schema::<KanbanCreateTaskArgs>(),
     },
     ToolDef {
         name: "kanban_update_task",
-        description: "Update task fields: title, description, task_status, priority, due_date, project_id, tags. \
-                      Pass null to clear optional fields.",
+        description: "Update task fields: title, description, task_status, priority, due_date, tags. \
+                      Pass null to clear optional fields. \
+                      To move a task to a different project, provide project_id, project_path, or \
+                      project_name (priority: id > path > name); pass null to unassign.",
         schema_fn: || schema::<KanbanUpdateTaskArgs>(),
     },
     ToolDef {
@@ -756,7 +773,10 @@ const TOOL_DEFS: &[ToolDef] = &[
     },
     ToolDef {
         name: "kanban_delete_task",
-        description: "Permanently delete a task.",
+        description: "Permanently hard-delete a task by id (obtain id from kanban_list_tasks). \
+                      This is irreversible — prefer kanban_move_task(id, 'done') to close tasks \
+                      without losing history. Use delete only when the task was created by mistake \
+                      or contains incorrect data.",
         schema_fn: || schema::<KanbanDeleteTaskArgs>(),
     },
     ToolDef {
@@ -772,20 +792,25 @@ const TOOL_DEFS: &[ToolDef] = &[
         description: "Persist an agent-session learning (convention, error, decision, pattern, gotcha) across sessions. \
                       For user-visible semantic knowledge, use knowledge_save instead. \
                       category: convention|error|decision|pattern|gotcha. \
-                      scope: global (default) or project (+ project_path). \
+                      scope: global (default) or project. \
+                      Project resolution priority: project_id > project_path > project_name. \
+                      If project_path is provided and no project matches, a project is auto-created. \
                       Set agent_name to your model name.",
         schema_fn: || schema::<LearningSaveArgs>(),
     },
     ToolDef {
         name: "learning_list",
-        description: "List learnings. scope=project + project_path returns project + global combined. \
-                      Filter by category. Call at session start to load context.",
+        description: "List learnings. scope=project returns project + global combined. \
+                      Project resolution priority: project_id > project_path > project_name. \
+                      Filter by category: convention|error|decision|pattern|gotcha. \
+                      Call at session start to load context. Default limit 20, max 100.",
         schema_fn: || schema::<LearningListArgs>(),
     },
     ToolDef {
         name: "learning_search",
         description: "BM25 search over learnings. Use when encountering an error to find prior solutions. \
-                      project_path scopes to that project + globals.",
+                      Project resolution priority: project_id > project_path > project_name; \
+                      scopes to that project + globals when provided. Default limit 10, max 50.",
         schema_fn: || schema::<LearningSearchArgs>(),
     },
     ToolDef {
@@ -907,12 +932,17 @@ const LEARNING_WRITE_TOOLS: &[&str] = &[
     "learning_save", "learning_update", "learning_delete",
 ];
 
+const SESSION_WRITE_TOOLS: &[&str] = &[
+    "session_save", "session_delete",
+];
+
 /// Map a write-tool name to its canvas resource key, if any.
 fn tool_resource(name: &str) -> Option<&'static str> {
     if KNOWLEDGE_WRITE_TOOLS.contains(&name) { return Some("knowledge"); }
     if PROJECT_WRITE_TOOLS.contains(&name)   { return Some("projects"); }
     if KANBAN_WRITE_TOOLS.contains(&name)    { return Some("kanban"); }
     if LEARNING_WRITE_TOOLS.contains(&name)  { return Some("learnings"); }
+    if SESSION_WRITE_TOOLS.contains(&name)   { return Some("sessions"); }
     None
 }
 
@@ -1095,19 +1125,26 @@ async fn dispatch(
     let user_id = &state.user_id;
 
     fn get<T: serde::de::DeserializeOwned>(v: &Value, key: &str) -> Option<T> {
-        serde_json::from_value(v.get(key)?.clone()).ok()
+        let raw = v.get(key)?;
+        serde_json::from_value(raw.clone()).map_err(|e| {
+            tracing::debug!(key, %e, "tool arg present but failed to deserialize");
+            e
+        }).ok()
     }
 
     match name {
         "knowledge_search" => {
             let query: String = get(&args, "query").ok_or("missing 'query'")?;
-            let limit: usize = get::<u32>(&args, "limit").unwrap_or(10) as usize;
+            let limit: usize = get::<u32>(&args, "limit").unwrap_or(10).min(50) as usize;
             let hits = store.search_text(&query, user_id, limit).await.map_err(|e| e.to_string())?;
             if hits.is_empty() {
                 return Ok("No results found.".to_string());
             }
             let lines: Vec<String> = hits.iter().map(|h| {
-                format!("- [{}] {} (score: {:.2})", h.node.id, h.node.title, h.score)
+                let proj = h.node.project_id.as_deref()
+                    .map(|p| format!(" project:{p}"))
+                    .unwrap_or_default();
+                format!("- [{}] {} [{}]{} (score: {:.2})", h.node.id, h.node.title, h.node.node_type, proj, h.score)
             }).collect();
             Ok(format!("Found {} result(s):\n{}", hits.len(), lines.join("\n")))
         }
@@ -1118,9 +1155,12 @@ async fn dispatch(
                 None => Err(format!("node '{id}' not found")),
                 Some(node) => {
                     let tags = if node.tags.is_empty() { "none".to_string() } else { node.tags.join(", ") };
+                    let proj = node.project_id.as_deref()
+                        .map(|p| format!(" | Project: {p}"))
+                        .unwrap_or_default();
                     Ok(format!(
-                        "# {}\n\nType: {:?} | Status: {} | Tags: {}\n\n{}",
-                        node.title, node.node_type, node.status, tags, node.content
+                        "# {}\n\nType: {} | Status: {} | Tags: {}{}\n\n{}",
+                        node.title, node.node_type, node.status, tags, proj, node.content
                     ))
                 }
             }
@@ -1274,10 +1314,10 @@ async fn dispatch(
         }
 
         "knowledge_unlink" => {
-            let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            match store.delete_link(&id).await.map_err(|e| e.to_string())? {
-                true  => Ok(format!("Deleted link '{id}'")),
-                false => Err(format!("link '{id}' not found")),
+            let link_id: String = get(&args, "link_id").ok_or("missing 'link_id' (graph edge UUID, obtain from knowledge_edges)")?;
+            match store.delete_link(&link_id).await.map_err(|e| e.to_string())? {
+                true  => Ok(format!("Deleted link '{link_id}'")),
+                false => Err(format!("link '{link_id}' not found")),
             }
         }
 
@@ -1351,7 +1391,7 @@ async fn dispatch(
 
         "learning_search" => {
             let query: String = get(&args, "query").ok_or("missing 'query'")?;
-            let limit: usize  = get::<u32>(&args, "limit").unwrap_or(10) as usize;
+            let limit: usize  = get::<u32>(&args, "limit").unwrap_or(10).min(50) as usize;
 
             let project_id = resolve_project_arg(&args, state).await?;
 
@@ -1480,16 +1520,12 @@ async fn dispatch(
         "project_update" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
 
-            let nullable_string = |key: &str| -> Result<Option<Option<String>>, String> {
-                match args.get(key) {
-                    None                   => Ok(None),
-                    Some(Value::Null)      => Ok(Some(None)),
-                    Some(Value::String(s)) => Ok(Some(Some(s.clone()))),
-                    _ => Err(format!("'{key}' must be a string or null")),
-                }
+            let path_val: Option<Option<String>> = match args.get("path") {
+                None                   => None,
+                Some(Value::Null)      => Some(None),
+                Some(Value::String(s)) => Some(Some(s.clone())),
+                _                      => return Err("'path' must be a string or null".into()),
             };
-
-            let path_val = nullable_string("path")?;
 
             let patch = elodyne_memory::PatchProject {
                 name:  get(&args, "name"),
@@ -1538,25 +1574,6 @@ async fn dispatch(
                         .map_err(|e| e.to_string())?
                         .ok_or_else(|| format!("project '{id}' not found"))?;
 
-                    let fmt: String = get(&args, "format").unwrap_or_else(|| "claude".to_string());
-                    let agent = match fmt.as_str() {
-                        "gemini" => crate::agent_config::Agent::Gemini,
-                        "codex"  => crate::agent_config::Agent::Codex,
-                        "agents" => {
-                            let learnings = state.learnings.list(elodyne_memory::LearningFilter {
-                                user_id:    user_id.to_string(),
-                                scope:      Some("project".to_string()),
-                                project_id: Some(id.clone()),
-                                category:   None,
-                                limit:      Some(50),
-                            }).await.map_err(|e| e.to_string())?;
-                            let server_url = std::env::var("ELODYNE_SERVER_URL")
-                                .unwrap_or_else(|_| "http://localhost:3335".to_string());
-                            return Ok(crate::agent_config::build_agents_md_pub(&proj, &learnings, &server_url));
-                        }
-                        _ => crate::agent_config::Agent::Claude,
-                    };
-
                     let learnings = state.learnings.list(elodyne_memory::LearningFilter {
                         user_id:    user_id.to_string(),
                         scope:      Some("project".to_string()),
@@ -1567,6 +1584,14 @@ async fn dispatch(
 
                     let server_url = std::env::var("ELODYNE_SERVER_URL")
                         .unwrap_or_else(|_| "http://localhost:3335".to_string());
+
+                    let fmt: String = get(&args, "format").unwrap_or_else(|| "claude".to_string());
+                    let agent = match fmt.as_str() {
+                        "gemini" => crate::agent_config::Agent::Gemini,
+                        "codex"  => crate::agent_config::Agent::Codex,
+                        "agents" => return Ok(crate::agent_config::build_agents_md_pub(&proj, &learnings, &server_url)),
+                        _        => crate::agent_config::Agent::Claude,
+                    };
 
                     Ok(crate::agent_config::build_context_file(agent, &proj, &learnings, &server_url))
                 }
@@ -1871,7 +1896,6 @@ async fn dispatch(
                 summary:          Some(summary),
             }).await.map_err(|e| e.to_string())?;
 
-            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "sessions");
             Ok(format!("Session saved (id: {}, created_at: {})", session.id, session.created_at))
         }
 

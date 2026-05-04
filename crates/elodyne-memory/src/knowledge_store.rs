@@ -861,6 +861,10 @@ impl KnowledgeStore {
             properties: Value,
             user_id: String,
             #[serde(default)]
+            project_id: Option<String>,
+            #[serde(default)]
+            parent_id: Option<String>,
+            #[serde(default)]
             created_by: Option<String>,
             #[serde(default)]
             created_by_name: Option<String>,
@@ -891,8 +895,8 @@ impl KnowledgeStore {
                     aliases: r.aliases,
                     properties: r.properties,
                     user_id: r.user_id,
-                    project_id: None,
-                    parent_id: None,
+                    project_id: r.project_id,
+                    parent_id: r.parent_id,
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
                     created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
