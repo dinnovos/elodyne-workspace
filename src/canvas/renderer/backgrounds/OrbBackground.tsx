@@ -5,8 +5,6 @@ import { RenderPass }      from "three/examples/jsm/postprocessing/RenderPass.js
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { AfterimagePass }  from "three/examples/jsm/postprocessing/AfterimagePass.js";
 import { OutputPass }      from "three/examples/jsm/postprocessing/OutputPass.js";
-import { useVoice }        from "../../../voice/VoiceContext";
-
 // ── Ashima 3D simplex noise (verbatim from original) ────────────────────────
 const GLSL_NOISE = `
 vec3 _mod289(vec3 x){return x-floor(x*(1./289.))*289.;}
@@ -108,9 +106,6 @@ function makeCircleTex(): THREE.CanvasTexture {
 
 export function OrbBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { isSpeaking, isListening, sessionState } = useVoice();
-  const voiceRef = useRef({ isSpeaking, isListening, sessionState });
-  voiceRef.current = { isSpeaking, isListening, sessionState };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -214,27 +209,16 @@ export function OrbBackground() {
 
     // ── Animation loop ────────────────────────────────────────────────────────
     const clock = new THREE.Clock();
-    let smoothAudio = 0, camAngle = 0, simPhase = 0, bloomBase = 1.4;
+    let smoothAudio = 0, camAngle = 0, bloomBase = 1.4;
     let animId = 0;
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
-      const dt = clock.getDelta();
-      const t  = clock.getElapsedTime();
+      const _dt = clock.getDelta();
+      const t   = clock.getElapsedTime();
 
-      // Map voice state → JAVIS state
-      const v = voiceRef.current;
-      let state = 0;
-      if (v.isSpeaking)                state = 3;
-      else if (v.isListening)          state = 1;
-      else if (v.sessionState === "active") state = 2;
-
-      // Simulated audio energy
-      let rawAudio = 0;
-      if (state === 3) { simPhase += dt * 2.8; rawAudio = 0.25 + 0.35 * Math.abs(Math.sin(simPhase * 1.2)) + (Math.random() < 0.04 ? Math.random() * 0.3 : 0); }
-      else if (state === 2) rawAudio = 0.12 + 0.08 * Math.sin(t * 7);
-      else if (state === 1) rawAudio = 0.04 + 0.03 * Math.sin(t * 2.5);
-      smoothAudio += (rawAudio - smoothAudio) * 0.10;
+      const state = 0; // voice removed — orb stays in idle mode
+      smoothAudio += (0 - smoothAudio) * 0.10;
 
       const breathe = (Math.sin(t * 0.78) + 1) * 0.5;
 

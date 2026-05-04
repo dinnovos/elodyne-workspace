@@ -9,6 +9,8 @@ use surrealdb::sql::Datetime as SurrealDatetime;
 use crate::surreal_db::SurrealDb;
 use crate::traits::MemoryError;
 
+const MAX_NAME_LEN: usize = 200;
+
 // ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
@@ -82,6 +84,19 @@ impl UserStore {
     }
 
     pub async fn create(&self, name: &str) -> Result<User, MemoryError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(MemoryError::Storage("name is required".into()));
+        }
+        if name.len() > MAX_NAME_LEN {
+            return Err(MemoryError::Storage(format!("name exceeds {MAX_NAME_LEN} characters")));
+        }
+
+        // Idempotent: return existing user if already created
+        if let Some(existing) = self.get().await? {
+            return Ok(existing);
+        }
+
         let mut res = self
             .db
             .query(
@@ -107,9 +122,28 @@ impl UserStore {
     }
 
     pub async fn update(&self, patch: PatchUser) -> Result<Option<User>, MemoryError> {
+        let name_val = patch.name.map(|n| n.trim().to_string());
+        let root_val = patch.root_node_id;
+        let completed_val = patch.onboarding_completed;
+
+        // Validate name length
+        if let Some(ref n) = name_val {
+            if n.is_empty() {
+                return Err(MemoryError::Storage("name cannot be empty".into()));
+            }
+            if n.len() > MAX_NAME_LEN {
+                return Err(MemoryError::Storage(format!("name exceeds {MAX_NAME_LEN} characters")));
+            }
+        }
+
+        // Validate root_node_id is non-empty when provided
+        if let Some(ref r) = root_val {
+            if r.trim().is_empty() {
+                return Err(MemoryError::Storage("root_node_id cannot be empty".into()));
+            }
+        }
+
         let mut sets = vec!["updated_at = time::now()".to_string()];
-        let name_val    = patch.name;
-        let root_val    = patch.root_node_id;
 
         if name_val.is_some() {
             sets.push("name = $name".to_string());
@@ -117,8 +151,8 @@ impl UserStore {
         if root_val.is_some() {
             sets.push("root_node_id = $root_node_id".to_string());
         }
-        if let Some(completed) = patch.onboarding_completed {
-            sets.push(format!("onboarding_completed = {completed}"));
+        if completed_val.is_some() {
+            sets.push("onboarding_completed = $onboarding_completed".to_string());
         }
 
         let sql = format!("UPDATE users:local SET {}", sets.join(", "));
@@ -129,6 +163,9 @@ impl UserStore {
         }
         if let Some(root) = root_val {
             q = q.bind(("root_node_id", root));
+        }
+        if let Some(completed) = completed_val {
+            q = q.bind(("onboarding_completed", completed));
         }
 
         let mut res = q

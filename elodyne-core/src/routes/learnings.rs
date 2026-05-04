@@ -79,10 +79,16 @@ where
 // ---------------------------------------------------------------------------
 
 fn store_err(e: elodyne_memory::MemoryError) -> (StatusCode, Json<serde_json::Value>) {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({ "error": e.to_string() })),
-    )
+    match e {
+        elodyne_memory::MemoryError::NotFound(msg) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": msg })),
+        ),
+        _ => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        ),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +173,13 @@ pub async fn create(
     }
 
     let scope = body.scope.as_deref().unwrap_or("global").to_string();
+    if scope != "global" && scope != "project" {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "error": "scope must be 'global' or 'project'" })),
+        )
+            .into_response();
+    }
 
     // Resolve project reference. Project-scoped learnings auto-create the
     // project from a path; global-scoped learnings ignore any project ref.
@@ -219,6 +232,16 @@ pub async fn update(
     Path(id):     Path<String>,
     Json(body):   Json<UpdateBody>,
 ) -> impl IntoResponse {
+    if let Some(ref s) = body.scope {
+        if s != "global" && s != "project" {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({ "error": "scope must be 'global' or 'project'" })),
+            )
+                .into_response();
+        }
+    }
+
     let patch = PatchAgentLearning {
         content:    body.content,
         category:   body.category,

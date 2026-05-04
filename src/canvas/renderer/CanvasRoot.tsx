@@ -9,7 +9,6 @@ import { Dock }                  from "../../components/Dock";
 import { QuickBar }              from "../../components/QuickBar";
 import { TitleBar }              from "../../components/TitleBar";
 import { useBackground }         from "../../hooks/useBackground";
-import { VoiceProvider }         from "../../voice/VoiceContext";
 import { useCanvasSync }         from "../sync/useCanvasSync";
 import { ToastContainer }        from "../../components/Toast";
 import {
@@ -48,30 +47,28 @@ export function CanvasRoot() {
   }, []);
 
   return (
-    <VoiceProvider>
-      <div ref={stageRef} className="ed-stage">
-        <div className="ed-bg-layer" />
-        {background === "aurora"  && <AuroraBackground />}
-        {background === "jarvis"  && <JarvisBackground />}
-        {background === "nebula"  && <NebulaBackground />}
-        {background === "orb"     && <OrbBackground />}
-        {background === "fire-orb" && <FireOrbBackground />}
-        <TitleBar />
-        <ToastContainer />
-        <Background />
-        <div ref={worldRef} className="ed-world" data-canvas-world>
-          <BackgroundWidgetHost />
-          {widgets.map((record, index) => (
-            <WidgetHost
-              key={record.id}
-              record={record}
-              startupDelay={isStartup.current ? index * STARTUP_STAGGER_MS : 0}
-            />
-          ))}
-        </div>
-        <QuickBar />
-        <Dock />
+    <div ref={stageRef} className="ed-stage">
+      <div className="ed-bg-layer" />
+      {background === "aurora"  && <AuroraBackground />}
+      {background === "jarvis"  && <JarvisBackground />}
+      {background === "nebula"  && <NebulaBackground />}
+      {background === "orb"     && <OrbBackground />}
+      {background === "fire-orb" && <FireOrbBackground />}
+      <TitleBar />
+      <ToastContainer />
+      <Background />
+      <div ref={worldRef} className="ed-world" data-canvas-world>
+        <BackgroundWidgetHost />
+        {widgets.map((record, index) => (
+          <WidgetHost
+            key={record.id}
+            record={record}
+            startupDelay={isStartup.current ? index * STARTUP_STAGGER_MS : 0}
+          />
+        ))}
       </div>
-    </VoiceProvider>
+      <QuickBar />
+      <Dock />
+    </div>
   );
 }

@@ -15,7 +15,7 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
@@ -33,9 +33,20 @@ const MAX_ROWS: u16 = 300;
 // Coalesces bursts from ResizeObserver/widget-drag into a single SIGWINCH so
 // TUI apps (Claude Code, vim, htop…) don't redraw on every animation frame.
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(200);
-const MAX_SESSIONS: usize = 5;
+const MAX_SESSIONS:       usize    = 5;
+const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(15 * 60); // 15 min
 
 static ACTIVE_SESSIONS: AtomicUsize = AtomicUsize::new(0);
+
+fn is_local_host(headers: &HeaderMap) -> bool {
+    headers.get("host")
+        .and_then(|v| v.to_str().ok())
+        .map(|h| {
+            let host = h.split(':').next().unwrap_or("");
+            matches!(host, "localhost" | "127.0.0.1")
+        })
+        .unwrap_or(false)
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -56,8 +67,11 @@ enum ServerMsg {
 // Handler
 // ---------------------------------------------------------------------------
 
-pub async fn terminal_ws_handler(ws: WebSocketUpgrade) -> Response {
-    // M1 — refuse new connections when the session limit is reached
+pub async fn terminal_ws_handler(ws: WebSocketUpgrade, headers: HeaderMap) -> Response {
+    if !is_local_host(&headers) {
+        return (StatusCode::FORBIDDEN, "host not allowed").into_response();
+    }
+    // Refuse new connections when the session limit is reached
     if ACTIVE_SESSIONS.load(Ordering::Relaxed) >= MAX_SESSIONS {
         tracing::warn!("terminal session limit ({MAX_SESSIONS}) reached, rejecting connection");
         return (StatusCode::SERVICE_UNAVAILABLE, "terminal session limit reached").into_response();
@@ -144,9 +158,11 @@ async fn run_terminal(mut socket: WebSocket) -> anyhow::Result<()> {
     // SIGWINCH to the child process instead of one per animation frame.
     let mut pending_resize: Option<PtySize> = None;
     // Start with an already-elapsed deadline so the guard prevents spurious fires.
-    let mut resize_sleep = Box::pin(sleep_until(Instant::now()));
+    let mut resize_sleep      = Box::pin(sleep_until(Instant::now()));
+    // Inactivity watchdog — reset on every client frame.
+    let mut inactivity_sleep  = Box::pin(sleep_until(Instant::now() + INACTIVITY_TIMEOUT));
 
-    // Main event loop: PTY output | child exit | debounced resize | WebSocket input
+    // Main event loop: PTY output | child exit | debounced resize | inactivity | WebSocket input
     loop {
         tokio::select! {
             Some(data) = out_rx.recv() => {
@@ -167,7 +183,14 @@ async fn run_terminal(mut socket: WebSocket) -> anyhow::Result<()> {
                     }
                 }
             }
+            // Inactivity timeout — close sessions with no client input.
+            () = &mut inactivity_sleep => {
+                tracing::info!("terminal PTY inactivity timeout, closing session");
+                break;
+            }
             frame = socket.recv() => {
+                // Reset inactivity deadline on every client frame.
+                inactivity_sleep.as_mut().reset(Instant::now() + INACTIVITY_TIMEOUT);
                 match frame {
                     Some(Ok(Message::Text(text))) => {
                         match serde_json::from_str::<ClientMsg>(&text) {
@@ -243,10 +266,23 @@ fn kill_by_pid(pid: u32) {
 fn default_shell() -> String {
     #[cfg(windows)]
     {
-        std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string())
+        const ALLOWED: &[&str] = &["cmd.exe", "powershell.exe", "pwsh.exe", "nu.exe"];
+        let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
+        let name = std::path::Path::new(&shell)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if ALLOWED.contains(&name.as_str()) { shell } else { "cmd.exe".to_string() }
     }
     #[cfg(not(windows))]
     {
-        std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
+        const ALLOWED: &[&str] = &[
+            "/bin/bash", "/bin/sh", "/bin/zsh",
+            "/usr/bin/bash", "/usr/bin/zsh", "/usr/bin/fish",
+            "/usr/local/bin/bash", "/usr/local/bin/zsh", "/usr/local/bin/fish",
+        ];
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
+        if ALLOWED.contains(&shell.as_str()) { shell } else { "/bin/bash".to_string() }
     }
 }

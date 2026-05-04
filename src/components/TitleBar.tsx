@@ -1,13 +1,9 @@
 import { useEffect, useState } from "react";
-import { useVoice } from "../voice/VoiceContext";
 import { useTitleBar } from "./useTitleBar";
 import { useAgentPresence } from "../canvas/sync/agentPresenceStore";
 import type { AgentSlot } from "../canvas/sync/agentPresenceStore";
 import { ClaudeStatusBadge } from "./ClaudeStatus";
 import "./TitleBar.css";
-
-const SESSION_ID = "titlebar-voice";
-const USER_ID    = "desktop-user";
 
 /** Milliseconds after last activity during which the agent is shown as active. */
 const ACTIVE_WINDOW_MS  = 8_000;
@@ -96,64 +92,6 @@ function AgentIndicatorGroup() {
 }
 
 // ---------------------------------------------------------------------------
-// VoiceButton
-// ---------------------------------------------------------------------------
-
-function VoiceButton() {
-  const voice = useVoice();
-
-  const isActive      = voice.sessionState === "active";
-  const isConnecting  = voice.sessionState === "connecting";
-  const isError       = voice.sessionState === "error";
-
-  function handleClick() {
-    if (isActive || isConnecting) {
-      voice.stopSession();
-    } else {
-      void voice.startSession(SESSION_ID, USER_ID, "manual");
-    }
-  }
-
-  const title = isConnecting ? "Conectando…"
-    : isActive && voice.isSpeaking ? "Agente hablando"
-    : isActive && voice.isListening ? "Escuchando…"
-    : isActive ? "Sesión activa — click para detener"
-    : isError ? `Error: ${voice.error ?? "fallo de conexión"} — click para reintentar`
-    : voice.wakeWordPhrase && voice.wakeWordSupported
-      ? `Di "${voice.wakeWordPhrase}" o click para activar`
-      : "Click para activar voz";
-
-  const mod = isConnecting ? "connecting"
-    : isError ? "error"
-    : isActive && voice.isSpeaking ? "speaking"
-    : isActive ? "listening"
-    : "idle";
-
-  if (!voice.serverVoiceEnabled) return null;
-
-  return (
-    <button
-      className={`app-voice-btn app-voice-btn--${mod}`}
-      onClick={handleClick}
-      title={title}
-      aria-label="Control de voz"
-    >
-      {isConnecting ? (
-        <svg className="app-voice-spinner" viewBox="0 0 20 20" fill="none">
-          <circle cx="10" cy="10" r="8" stroke="currentColor" strokeWidth="2.5"
-            strokeDasharray="25 25" strokeLinecap="round" />
-        </svg>
-      ) : (
-        <svg viewBox="0 0 20 20" fill="currentColor" width="13" height="13">
-          <path d="M10 12a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v4a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H3a7 7 0 0 0 6 6.93V18h2v-2.07A7 7 0 0 0 17 9h-2z"/>
-        </svg>
-      )}
-      {isActive && <span className="app-voice-dot" />}
-    </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // TitleBar
 // ---------------------------------------------------------------------------
 
@@ -171,7 +109,6 @@ export function TitleBar() {
 
       <AgentIndicatorGroup />
       <ClaudeStatusBadge />
-      <VoiceButton />
 
       <div className="app-titlebar-controls">
         <button className="app-tb-btn app-tb-min" title="Minimizar" onClick={minimize}>

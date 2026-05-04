@@ -192,7 +192,12 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(addr = %addr, "listening");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            tokio::signal::ctrl_c().await.ok();
+            tracing::info!("shutdown signal received, draining connections…");
+        })
+        .await?;
 
     Ok(())
 }

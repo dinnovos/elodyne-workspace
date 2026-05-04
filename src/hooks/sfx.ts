@@ -68,20 +68,6 @@ export const sfx = {
   // Mensaje recibido — campana alta
   message: () => tone(987, 0.14, "sine", 0.038),
 
-  // Voz ON — arpeggio ascendente Do Mi Sol
-  voiceOn: () => {
-    tone(523, 0.09, "sine", 0.048);
-    tone(659, 0.09, "sine", 0.038, 0.10);
-    tone(784, 0.14, "sine", 0.038, 0.20);
-  },
-
-  // Voz OFF — arpeggio descendente Sol Mi Do
-  voiceOff: () => {
-    tone(784, 0.09, "sine", 0.038);
-    tone(659, 0.09, "sine", 0.038, 0.10);
-    tone(523, 0.14, "sine", 0.038, 0.20);
-  },
-
   // Error — buzz breve disonante
   error: () => {
     tone(160, 0.12, "square", 0.038);

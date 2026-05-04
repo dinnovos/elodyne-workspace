@@ -44,11 +44,20 @@ pub struct CreateBody {
 // Handlers
 // ---------------------------------------------------------------------------
 
+const VALID_STATUSES: &[&str] = &["active", "completed", "abandoned"];
+
 /// GET /api/v1/work-sessions
 pub async fn list(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> impl IntoResponse {
+    if let Some(ref s) = q.status {
+        if !VALID_STATUSES.contains(&s.as_str()) {
+            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({
+                "error": format!("status must be one of: {}", VALID_STATUSES.join(", "))
+            }))).into_response();
+        }
+    }
     let filter = SessionFilter {
         project_id: q.project_id,
         status:     q.status,

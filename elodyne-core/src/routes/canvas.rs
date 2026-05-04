@@ -6,10 +6,11 @@
 //   POST /api/v1/canvas/event   Push a real-time event (chat.inject, etc.)
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::extract::{State, ws::{Message, WebSocket, WebSocketUpgrade}};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use elodyne_memory::NewCanvasSettings;
 use serde_json::{Value, json};
@@ -17,7 +18,22 @@ use tokio::sync::{Mutex, broadcast};
 
 use crate::state::AppState;
 
-const SAVE_DEBOUNCE_SECS: u64 = 3;
+const SAVE_DEBOUNCE_SECS: u64  = 3;
+const MAX_WS_CLIENTS:     usize = 20;
+const MAX_WS_TEXT_BYTES:  usize = 256 * 1024;
+const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+static ACTIVE_WS_CLIENTS: AtomicUsize = AtomicUsize::new(0);
+
+fn is_local_host(headers: &HeaderMap) -> bool {
+    headers.get("host")
+        .and_then(|v| v.to_str().ok())
+        .map(|h| {
+            let host = h.split(':').next().unwrap_or("");
+            matches!(host, "localhost" | "127.0.0.1")
+        })
+        .unwrap_or(false)
+}
 
 // ---------------------------------------------------------------------------
 // Channel types (shared via AppState)
@@ -135,13 +151,21 @@ pub async fn send_event(
 // ---------------------------------------------------------------------------
 
 pub async fn canvas_ws_handler(
-    ws: WebSocketUpgrade,
+    ws:           WebSocketUpgrade,
+    headers:      HeaderMap,
     State(state): State<AppState>,
 ) -> Response {
+    if !is_local_host(&headers) {
+        return (StatusCode::FORBIDDEN, "host not allowed").into_response();
+    }
+    if ACTIVE_WS_CLIENTS.load(Ordering::Relaxed) >= MAX_WS_CLIENTS {
+        return (StatusCode::SERVICE_UNAVAILABLE, "too many connections").into_response();
+    }
     ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
 
 async fn handle_socket(mut socket: WebSocket, state: AppState) {
+    ACTIVE_WS_CLIENTS.fetch_add(1, Ordering::Relaxed);
     tracing::info!("canvas WebSocket connected");
     let mut rx = state.canvas_channel.subscribe();
 
@@ -186,6 +210,12 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
 
     loop {
         tokio::select! {
+            // Inactivity watchdog — disconnect zombie connections.
+            _ = tokio::time::sleep(INACTIVITY_TIMEOUT) => {
+                tracing::info!("canvas WebSocket inactivity timeout, disconnecting");
+                break;
+            }
+
             // Broadcast → frontend
             result = rx.recv() => {
                 match result {
@@ -206,6 +236,10 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
             frame = socket.recv() => {
                 match frame {
                     Some(Ok(Message::Text(text))) => {
+                        if text.len() > MAX_WS_TEXT_BYTES {
+                            tracing::warn!(bytes = text.len(), "canvas WS: oversized message, dropping");
+                            continue;
+                        }
                         if let Ok(val) = serde_json::from_str::<Value>(&text) {
                             if val.get("type").and_then(|t| t.as_str()) == Some("state") {
                                 if let Some(canvas) = val.get("canvas") {
@@ -255,6 +289,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         }
     }
 
+    ACTIVE_WS_CLIENTS.fetch_sub(1, Ordering::Relaxed);
     tracing::info!("canvas WebSocket disconnected");
 
     // Socket closed — abort any pending save (data already sent before close).
