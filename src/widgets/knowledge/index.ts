@@ -19,4 +19,5 @@ export const knowledgeDefinition: WidgetDefinition = {
   minSize:     [480, 420],
   component:   KnowledgeWidget,
   hidden: false,
+  singleton: true,
 };

@@ -186,8 +186,16 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   // ── Widget lifecycle ────────────────────────────────────────────────────────
 
   addWidget(type, pos = [80, 80], size, config = {}) {
+    const def = registry.get(type);
+
+    // Enforce singleton: return existing widget id without creating a duplicate.
+    if (def?.singleton) {
+      const existing = get().widgets.find(w => w.type === type);
+      if (existing) return existing.id;
+    }
+
     const id = uid();
-    const defaultSize: Vec2 = size ?? registry.get(type)?.defaultSize ?? [420, 520];
+    const defaultSize: Vec2 = size ?? def?.defaultSize ?? [420, 520];
     const record: WidgetRecord = {
       id, type, pos,
       size: defaultSize,

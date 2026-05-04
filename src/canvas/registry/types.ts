@@ -20,4 +20,6 @@ export interface WidgetDefinition {
   component: ComponentType<WidgetProps>;
   /** When true, the widget is not shown in the Dock launcher (agent-only). */
   hidden?: boolean;
+  /** When true, only one instance of this widget may exist on the active canvas at a time. */
+  singleton?: boolean;
 }

@@ -2,10 +2,6 @@ import { registry }         from "../canvas/registry/registry";
 import { useDesktopStore }  from "../canvas/layout/store";
 import { sfx }              from "../hooks/sfx";
 
-const SINGLETON_TYPES = new Set([
-  "knowledge", "kanban",
-]);
-
 export function useDock(onAdded: () => void) {
   const { addWidget, widgets, bringToFront, setMinimized, canvases, activeCanvasId } = useDesktopStore();
 
@@ -20,7 +16,7 @@ export function useDock(onAdded: () => void) {
     const def = registry.get(type);
     if (!def) return;
 
-    if (SINGLETON_TYPES.has(type)) {
+    if (def.singleton) {
       const existing = widgets.find(w => w.type === type);
       if (existing) {
         bringToFront(existing.id);
