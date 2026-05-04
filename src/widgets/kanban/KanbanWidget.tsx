@@ -24,7 +24,6 @@ import {
 import { PROJECT_COLORS, type KanbanProject } from "../../lib/types/project";
 import { ProjectGraphTab } from "./ProjectGraphTab";
 import { ProjectHubTab }   from "./ProjectHubTab";
-import { SessionsTab }     from "./SessionsTab";
 import { listNodes, createNode } from "../knowledge/api";
 import type { KnowledgeNode } from "../knowledge/types";
 import { NODE_TYPE_CONFIG } from "../knowledge/nodeTypeConfig";
@@ -961,7 +960,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
   const rootRef   = useRef<HTMLDivElement>(null);
   const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  type ProjectTab = "tareas" | "grafo" | "info" | "sesiones";
+  type ProjectTab = "tareas" | "grafo" | "info";
 
   const [isNarrow,         setIsNarrow]         = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -1213,15 +1212,14 @@ export function KanbanWidget({ id, config }: WidgetProps) {
           {/* Project-level tabs — only when a project is selected */}
           {selectedProject ? (
             <div className="km-project-tabs">
-              {(["tareas", "grafo", "info", "sesiones"] as const).map(tab => (
+              {(["tareas", "grafo", "info"] as const).map(tab => (
                 <button
                   key={tab}
                   className={`km-project-tab${projectTab === tab ? " km-project-tab--active" : ""}`}
                   onClick={() => setProjectTab(tab)}
                 >
-                  {tab === "tareas"   ? "Tareas"   :
-                   tab === "grafo"    ? "Grafo"    :
-                   tab === "sesiones" ? "Sesiones" :
+                  {tab === "tareas" ? "Tareas" :
+                   tab === "grafo"  ? "Grafo"  :
                    "Info"}
                 </button>
               ))}
@@ -1306,11 +1304,6 @@ export function KanbanWidget({ id, config }: WidgetProps) {
             project={selectedProject}
             onPathSaved={pid => void kanban.setupAgents(pid)}
           />
-        )}
-
-        {/* Tab: Sesiones */}
-        {projectTab === "sesiones" && selectedProject && (
-          <SessionsTab projectId={selectedProject.id} />
         )}
 
         {/* Tab: Tareas (default board view) */}

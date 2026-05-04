@@ -103,10 +103,6 @@ function applyLayout(layout: DesiredLayout): void {
 
 function handleEvent(eventType: string, payload: unknown): void {
   switch (eventType) {
-    case "chat.inject":
-      window.dispatchEvent(new CustomEvent("elodyne:chat-inject", { detail: payload }));
-      break;
-
     case "data.changed":
       window.dispatchEvent(new CustomEvent("elodyne:data-changed", { detail: payload }));
       break;

@@ -29,19 +29,6 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   kanban_get_task:       "leyó una tarea",
   kanban_next_task:      "buscó la siguiente tarea",
 
-  // Learnings
-  learning_save:         "guardó un aprendizaje",
-  learning_update:       "actualizó un aprendizaje",
-  learning_delete:       "eliminó un aprendizaje",
-  learning_list:         "listó aprendizajes",
-  learning_search:       "buscó aprendizajes",
-
-  // Work sessions
-  session_save:          "guardó resumen de sesión",
-  session_read:          "leyó sesión anterior",
-  session_list:          "revisó sesiones anteriores",
-  session_delete:        "eliminó una sesión",
-
   // Terminal
   terminal_exec:         "ejecutó un comando",
 
@@ -58,9 +45,7 @@ export const ACTIVITY_LABELS: Record<string, string> = {
 export function activityIcon(action: string): string {
   if (action.startsWith("knowledge_")) return "◈";
   if (action.startsWith("kanban_"))    return "◉";
-  if (action.startsWith("learning_"))  return "◎";
   if (action.startsWith("project_"))   return "◫";
-  if (action.startsWith("session_"))   return "◷";
   if (action.startsWith("canvas_"))    return "◌";
   if (action.startsWith("terminal_"))  return "▶";
   if (action === "agent.progress")     return "▣";

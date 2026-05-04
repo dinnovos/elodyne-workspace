@@ -3,7 +3,7 @@ import { useDesktopStore }  from "../canvas/layout/store";
 import { sfx }              from "../hooks/sfx";
 
 const SINGLETON_TYPES = new Set([
-  "chat", "knowledge", "kanban", "sessions", "settings",
+  "knowledge", "kanban",
 ]);
 
 export function useDock(onAdded: () => void) {
