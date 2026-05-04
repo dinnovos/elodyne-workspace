@@ -44,7 +44,7 @@ pub struct CreateBody {
 // Handlers
 // ---------------------------------------------------------------------------
 
-const VALID_STATUSES: &[&str] = &["active", "completed", "abandoned"];
+const VALID_STATUSES: &[&str] = &["in_progress", "completed", "timed_out"];
 
 /// GET /api/v1/work-sessions
 pub async fn list(
