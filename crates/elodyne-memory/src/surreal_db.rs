@@ -130,26 +130,8 @@ DEFINE TABLE _schema_meta SCHEMAFULL;
 DEFINE FIELD applied_at ON TABLE _schema_meta TYPE datetime;
 ";
 
-// ---------------------------------------------------------------------------
-// Schema SQL — projects (master)
-// ---------------------------------------------------------------------------
-
-// Slim path-resolution index: only the fields needed for hook → project_id lookup.
-// Rich metadata (color, description, stack, conventions, kind, status) lives in
-// the knowledge_node with node_type="project".
-const PROJECTS_SCHEMA: &str = "
-DEFINE TABLE projects SCHEMAFULL;
-DEFINE FIELD user_id    ON TABLE projects TYPE string;
-DEFINE FIELD name       ON TABLE projects TYPE string;
-DEFINE FIELD color      ON TABLE projects TYPE string DEFAULT '#6366f1';
-DEFINE FIELD path       ON TABLE projects TYPE option<string>;
-DEFINE FIELD created_at ON TABLE projects TYPE datetime;
-DEFINE FIELD updated_at ON TABLE projects TYPE datetime;
-
-DEFINE INDEX pr_user_idx      ON TABLE projects FIELDS user_id;
-DEFINE INDEX pr_user_name_idx ON TABLE projects FIELDS user_id, name;
-DEFINE INDEX pr_path_idx      ON TABLE projects FIELDS path;
-";
+// projects table was removed in migration 004 — projects now live as
+// knowledge_node records with node_type='project'.
 
 // ---------------------------------------------------------------------------
 // Schema SQL — agent learnings (referencing projects via project_id)
@@ -310,14 +292,6 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
     // agent_learnings under the new `projects` model.
     run_migration_001_promote_projects(&db).await?;
 
-    db.query(PROJECTS_SCHEMA)
-        .await
-        .map_err(|e| {
-            let msg = format!("projects schema init failed: {e}");
-            tracing::error!("{msg}");
-            MemoryError::Storage(msg)
-        })?;
-
     // Migration 002 — graph-first: drop kanban_tasks, slim projects schema.
     // Task groups now live as knowledge_node records with node_type='task_group'.
     run_migration_002_graph_first(&db).await?;
@@ -325,6 +299,10 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
     // Migration 003 — flat tasks: delete task_group nodes, add task-specific indexes.
     // Tasks now live as individual knowledge_node records with node_type='task'.
     run_migration_003_flat_tasks(&db).await?;
+
+    // Migration 004 — graph-first projects: drop the `projects` table.
+    // Projects now live exclusively as knowledge_node records with node_type='project'.
+    run_migration_004_drop_projects(&db).await?;
 
     db.query(AGENT_LEARNINGS_SCHEMA)
         .await
@@ -511,6 +489,39 @@ async fn run_migration_003_flat_tasks(db: &Surreal<Db>) -> Result<(), MemoryErro
         .map_err(|e| MemoryError::Storage(format!("migration 003 mark failed: {e}")))?;
 
     tracing::info!("migration 003_flat_tasks done");
+    Ok(())
+}
+
+/// Drop the legacy `projects` table — projects now live as knowledge_node records.
+/// Idempotent: sentinel `_schema_meta:004_drop_projects` prevents re-running.
+async fn run_migration_004_drop_projects(db: &Surreal<Db>) -> Result<(), MemoryError> {
+    #[derive(serde::Deserialize)]
+    struct AppliedRow {
+        #[allow(dead_code)]
+        applied_at: surrealdb::sql::Datetime,
+    }
+
+    let mut check = db
+        .query("SELECT applied_at FROM _schema_meta:`004_drop_projects`")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 004 check failed: {e}")))?;
+
+    let applied: Vec<AppliedRow> = check.take(0).unwrap_or_default();
+    if !applied.is_empty() {
+        return Ok(());
+    }
+
+    tracing::info!("running migration 004_drop_projects");
+
+    db.query("REMOVE TABLE projects IF EXISTS;")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 004 — remove projects failed: {e}")))?;
+
+    db.query("CREATE _schema_meta:`004_drop_projects` SET applied_at = time::now()")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 004 mark failed: {e}")))?;
+
+    tracing::info!("migration 004_drop_projects done");
     Ok(())
 }
 

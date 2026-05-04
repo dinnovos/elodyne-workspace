@@ -949,6 +949,11 @@ pub async fn execute_tool_call(
                 );
             }
         }
+        // project_delete cascades to tasks and learnings — invalidate those views too.
+        if name == "project_delete" {
+            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "kanban");
+            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "learnings");
+        }
     }
     result
 }
@@ -1295,6 +1300,9 @@ async fn dispatch(
             };
 
             if project_created {
+                if let Some(ref pid) = project_id {
+                    crate::routes::projects::link_project_to_hub(state.clone(), pid.clone()).await;
+                }
                 crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "projects");
             }
 
@@ -1456,22 +1464,16 @@ async fn dispatch(
             let stack: Option<String>       = get(&args, "stack");
             let conventions: Option<String> = get(&args, "conventions");
             let input = elodyne_memory::NewProject {
-                user_id: user_id.to_string(),
-                name:    name.clone(),
-                color:   color.clone(),
-                path:    get(&args, "path"),
-            };
-            let project = state.projects.create(input).await.map_err(|e| e.to_string())?;
-            // Create the knowledge node with rich metadata.
-            crate::routes::projects::create_project_graph_node(
-                state.clone(),
-                project.id.clone(),
-                project.name.clone(),
-                project.color.clone(),
+                user_id:     user_id.to_string(),
+                name:        name.clone(),
+                color:       color.clone(),
+                path:        get(&args, "path"),
                 description,
                 stack,
                 conventions,
-            ).await;
+            };
+            let project = state.projects.create(input).await.map_err(|e| e.to_string())?;
+            crate::routes::projects::link_project_to_hub(state.clone(), project.id.clone()).await;
             Ok(format!("Created project '{}' (id: {})", project.name, project.id))
         }
 
@@ -1714,6 +1716,9 @@ async fn dispatch(
                 None                => (None, false),
             };
             if project_created {
+                if let Some(ref pid) = project_id {
+                    crate::routes::projects::link_project_to_hub(state.clone(), pid.clone()).await;
+                }
                 crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "projects");
             }
 

@@ -1,9 +1,9 @@
-// ProjectStore — slim path-resolution index for projects.
+// ProjectStore — project management backed by the Knowledge Graph.
 //
-// The `projects` table stores only what is needed for fast hook-path
-// resolution: id, user_id, name, path, color.
-// Rich metadata (description, stack, conventions, kind, status) lives in the
-// knowledge_node with node_type="project" and project_id matching this row.
+// Projects are stored as knowledge_node records with node_type="project".
+// The canonical project UUID lives in knowledge_node.project_id and is what
+// tasks and all other entities use to reference a project.  knowledge_node.id
+// is the graph node's own ID and is distinct from the project UUID.
 //
 // Resolution: callers identify a project via one of three alternative
 // inputs — `project_id`, `project_path`, or `project_name`. The resolver
@@ -12,7 +12,7 @@
 use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};
-use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
+use surrealdb::sql::Datetime as SurrealDatetime;
 use uuid::Uuid;
 
 use crate::surreal_db::SurrealDb;
@@ -43,10 +43,13 @@ pub struct Project {
 
 #[derive(Debug, Clone)]
 pub struct NewProject {
-    pub user_id: String,
-    pub name:    String,
-    pub color:   Option<String>,
-    pub path:    Option<String>,
+    pub user_id:     String,
+    pub name:        String,
+    pub color:       Option<String>,
+    pub path:        Option<String>,
+    pub description: Option<String>,
+    pub stack:       Option<String>,
+    pub conventions: Option<String>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -95,31 +98,44 @@ pub enum ResolveError {
 }
 
 // ---------------------------------------------------------------------------
-// Internal row shape
+// Internal row shape — deserializes from knowledge_node
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 struct ProjectRow {
-    id:         Thing,
     user_id:    String,
-    name:       String,
-    color:      String,
-    path:       Option<String>,
+    project_id: Option<String>,
+    title:      String,
+    properties: serde_json::Value,
     created_at: SurrealDatetime,
     updated_at: SurrealDatetime,
 }
 
-impl From<ProjectRow> for Project {
-    fn from(r: ProjectRow) -> Self {
-        Self {
-            id:         r.id.id.to_string().trim_matches('`').to_string(),
+impl TryFrom<ProjectRow> for Project {
+    type Error = MemoryError;
+
+    fn try_from(r: ProjectRow) -> Result<Self, Self::Error> {
+        let id = r.project_id.ok_or_else(|| {
+            MemoryError::Storage(
+                "knowledge_node of type 'project' is missing project_id field".into(),
+            )
+        })?;
+        let color = r.properties.get("color")
+            .and_then(|v| v.as_str())
+            .unwrap_or("#6366f1")
+            .to_string();
+        let path = r.properties.get("path")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        Ok(Self {
+            id,
             user_id:    r.user_id,
-            name:       r.name,
-            color:      r.color,
-            path:       r.path,
+            name:       r.title,
+            color,
+            path,
             created_at: r.created_at.0.to_rfc3339(),
             updated_at: r.updated_at.0.to_rfc3339(),
-        }
+        })
     }
 }
 
@@ -227,7 +243,11 @@ impl ProjectStore {
 
     pub async fn list(&self, user_id: &str) -> Result<Vec<Project>, MemoryError> {
         let mut res = self.db
-            .query("SELECT * FROM projects WHERE user_id = $uid ORDER BY created_at ASC")
+            .query(
+                "SELECT * FROM knowledge_node
+                 WHERE user_id = $uid AND node_type = 'project' AND status != 'archived'
+                 ORDER BY created_at ASC",
+            )
             .bind(("uid", user_id.to_string()))
             .await
             .map_err(|e| MemoryError::Storage(format!("projects list failed: {e}")))?;
@@ -235,20 +255,26 @@ impl ProjectStore {
         let rows: Vec<ProjectRow> = res.take(0)
             .map_err(|e| MemoryError::Storage(format!("projects deserialize: {e}")))?;
 
-        Ok(rows.into_iter().map(Project::from).collect())
+        Ok(rows.into_iter().filter_map(|r| match Project::try_from(r) {
+            Ok(p)  => Some(p),
+            Err(e) => { tracing::error!("corrupt project node skipped: {e}"); None }
+        }).collect())
     }
 
     pub async fn get(&self, id: &str) -> Result<Option<Project>, MemoryError> {
         let mut res = self.db
-            .query("SELECT * FROM type::thing('projects', $id)")
-            .bind(("id", id.to_string()))
+            .query(
+                "SELECT * FROM knowledge_node
+                 WHERE project_id = $pid AND node_type = 'project' LIMIT 1",
+            )
+            .bind(("pid", id.to_string()))
             .await
             .map_err(|e| MemoryError::Storage(format!("projects get failed: {e}")))?;
 
         let rows: Vec<ProjectRow> = res.take(0)
             .map_err(|e| MemoryError::Storage(format!("projects get deserialize: {e}")))?;
 
-        Ok(rows.into_iter().next().map(Project::from))
+        rows.into_iter().next().map(Project::try_from).transpose()
     }
 
     // ── Create ────────────────────────────────────────────────────────────────
@@ -270,40 +296,61 @@ impl ProjectStore {
             )));
         }
 
-        let id = Uuid::new_v4().to_string();
+        let project_id = Uuid::new_v4().to_string();
+        let node_id    = Uuid::new_v4().to_string();
+
+        let mut props = serde_json::json!({ "color": color });
+        if let Some(p) = &normalized_path    { props["path"]        = serde_json::json!(p); }
+        if let Some(d) = &input.description  { props["description"] = serde_json::json!(d); }
+        if let Some(s) = &input.stack        { props["stack"]       = serde_json::json!(s); }
+        if let Some(c) = &input.conventions  { props["conventions"] = serde_json::json!(c); }
 
         let mut res = self.db
             .query(
-                "CREATE projects CONTENT {
-                    id:         type::thing('projects', $id),
-                    user_id:    $user_id,
-                    name:       $name,
-                    color:      $color,
-                    path:       $path,
-                    created_at: time::now(),
-                    updated_at: time::now()
+                "CREATE type::thing('knowledge_node', $node_id) CONTENT {
+                    user_id:         $user_id,
+                    project_id:      $project_id,
+                    parent_id:       NONE,
+                    title:           $name,
+                    content:         '',
+                    node_type:       'project',
+                    status:          'active',
+                    tags:            ['proyecto'],
+                    aliases:         [],
+                    properties:      $props,
+                    embedding:       NONE,
+                    created_by:      'user',
+                    created_by_name: NONE,
+                    agent_context:   NONE,
+                    created_at:      time::now(),
+                    updated_at:      time::now()
                 } RETURN *",
             )
-            .bind(("id",      id))
-            .bind(("user_id", input.user_id))
-            .bind(("name",    input.name.trim().to_string()))
-            .bind(("color",   color))
-            .bind(("path",    normalized_path))
+            .bind(("node_id",    node_id))
+            .bind(("user_id",    input.user_id))
+            .bind(("project_id", project_id))
+            .bind(("name",       input.name.trim().to_string()))
+            .bind(("props",      props))
             .await
             .map_err(|e| MemoryError::Storage(format!("projects create failed: {e}")))?;
 
         let rows: Vec<ProjectRow> = res.take(0)
             .map_err(|e| MemoryError::Storage(format!("projects create deserialize: {e}")))?;
 
-        rows.into_iter().next().map(Project::from)
-            .ok_or_else(|| MemoryError::Storage("projects create returned no row".into()))
+        let row = rows.into_iter().next()
+            .ok_or_else(|| MemoryError::Storage("projects create returned no row".into()))?;
+        Project::try_from(row)
     }
 
     async fn count_for_user(&self, user_id: &str) -> Result<usize, MemoryError> {
         #[derive(Deserialize)]
         struct Cnt { cnt: i64 }
         let mut res = self.db
-            .query("SELECT count() AS cnt FROM projects WHERE user_id = $uid GROUP ALL")
+            .query(
+                "SELECT count() AS cnt FROM knowledge_node
+                 WHERE user_id = $uid AND node_type = 'project' AND status != 'archived'
+                 GROUP ALL",
+            )
             .bind(("uid", user_id.to_string()))
             .await
             .map_err(|e| MemoryError::Storage(format!("projects count failed: {e}")))?;
@@ -324,9 +371,9 @@ impl ProjectStore {
         };
 
         let mut sets: Vec<&str> = Vec::new();
-        if patch.name.is_some()      { sets.push("name = $name"); }
-        if patch.color.is_some()     { sets.push("color = $color"); }
-        if normalized_path.is_some() { sets.push("path = $path"); }
+        if patch.name.is_some()      { sets.push("title = $name"); }
+        if patch.color.is_some()     { sets.push("properties.color = $color"); }
+        if normalized_path.is_some() { sets.push("properties.path = $path"); }
 
         if sets.is_empty() {
             return self.get(id).await;
@@ -335,11 +382,13 @@ impl ProjectStore {
         sets.push("updated_at = time::now()");
 
         let sql = format!(
-            "UPDATE type::thing('projects', $id) SET {} RETURN AFTER",
+            "UPDATE knowledge_node SET {}
+             WHERE project_id = $pid AND node_type = 'project'
+             RETURN AFTER",
             sets.join(", ")
         );
 
-        let mut q = self.db.query(sql).bind(("id", id.to_string()));
+        let mut q = self.db.query(sql).bind(("pid", id.to_string()));
         if let Some(v) = patch.name  { q = q.bind(("name",  v.trim().to_string())); }
         if let Some(v) = patch.color { q = q.bind(("color", v)); }
         if let Some(v) = normalized_path { q = q.bind(("path", v)); }
@@ -350,13 +399,33 @@ impl ProjectStore {
         let rows: Vec<ProjectRow> = res.take(0)
             .map_err(|e| MemoryError::Storage(format!("projects update deserialize: {e}")))?;
 
-        Ok(rows.into_iter().next().map(Project::from))
+        rows.into_iter().next().map(Project::try_from).transpose()
     }
 
     // ── Delete ────────────────────────────────────────────────────────────────
 
     pub async fn delete(&self, id: &str) -> Result<bool, MemoryError> {
-        // Cascade: remove task nodes and legacy task_groups that belong to this project.
+        // Remove graph edges that reference any node belonging to this project.
+        self.db
+            .query(
+                "DELETE FROM links
+                 WHERE in  IN (SELECT VALUE id FROM knowledge_node WHERE project_id = $pid)
+                    OR out IN (SELECT VALUE id FROM knowledge_node WHERE project_id = $pid)",
+            )
+            .bind(("pid", id.to_string()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("cascade delete links failed: {e}")))?;
+
+        // Remove learnings and sessions tied to this project.
+        for table in ["agent_learnings", "work_sessions"] {
+            self.db
+                .query(format!("DELETE FROM {table} WHERE project_id = $pid"))
+                .bind(("pid", id.to_string()))
+                .await
+                .map_err(|e| MemoryError::Storage(format!("cascade delete {table} failed: {e}")))?;
+        }
+
+        // Cascade: remove all child nodes belonging to this project.
         for node_type in ["task", "task_group"] {
             self.db
                 .query("DELETE FROM knowledge_node WHERE project_id = $pid AND node_type = $nt")
@@ -367,8 +436,12 @@ impl ProjectStore {
         }
 
         let mut res = self.db
-            .query("DELETE type::thing('projects', $id) RETURN BEFORE")
-            .bind(("id", id.to_string()))
+            .query(
+                "DELETE FROM knowledge_node
+                 WHERE project_id = $pid AND node_type = 'project'
+                 RETURN BEFORE",
+            )
+            .bind(("pid", id.to_string()))
             .await
             .map_err(|e| MemoryError::Storage(format!("projects delete failed: {e}")))?;
 
@@ -394,23 +467,32 @@ impl ProjectStore {
 
     async fn resolve_by_id(&self, id: &str, user_id: &str) -> Result<String, ResolveError> {
         let mut res = self.db
-            .query("SELECT * FROM type::thing('projects', $id) WHERE user_id = $uid")
-            .bind(("id",  id.to_string()))
+            .query(
+                "SELECT * FROM knowledge_node
+                 WHERE project_id = $pid AND user_id = $uid AND node_type = 'project'
+                 LIMIT 1",
+            )
+            .bind(("pid", id.to_string()))
             .bind(("uid", user_id.to_string()))
             .await
             .map_err(|e| ResolveError::Storage(e.to_string()))?;
         let rows: Vec<ProjectRow> = res.take(0)
             .map_err(|e| ResolveError::Storage(e.to_string()))?;
         rows.into_iter().next()
-            .map(|r| r.id.id.to_string().trim_matches('`').to_string())
             .ok_or_else(|| ResolveError::NotFound { kind: "id", value: id.into() })
+            .and_then(|r| r.project_id.ok_or_else(|| ResolveError::Storage(
+                "project node missing project_id".into()
+            )))
     }
 
     async fn resolve_by_path(&self, path: &str, user_id: &str) -> Result<String, ResolveError> {
         let target = normalize_path(path).map_err(ResolveError::Invalid)?;
 
         let mut res = self.db
-            .query("SELECT * FROM projects WHERE user_id = $uid AND path != NONE")
+            .query(
+                "SELECT * FROM knowledge_node
+                 WHERE user_id = $uid AND node_type = 'project' AND status != 'archived'",
+            )
             .bind(("uid", user_id.to_string()))
             .await
             .map_err(|e| ResolveError::Storage(e.to_string()))?;
@@ -420,7 +502,7 @@ impl ProjectStore {
 
         let mut best: Option<(usize, ProjectRow)> = None;
         for row in rows {
-            let Some(p) = row.path.as_deref() else { continue };
+            let Some(p) = row.properties.get("path").and_then(|v| v.as_str()) else { continue };
             if !is_path_prefix(&target, p) { continue }
             let len = p.len();
             if best.as_ref().map_or(true, |(b, _)| len > *b) {
@@ -429,8 +511,10 @@ impl ProjectStore {
         }
 
         match best {
-            Some((_, row)) => Ok(row.id.id.to_string().trim_matches('`').to_string()),
-            None           => Err(ResolveError::NotFound { kind: "path", value: target }),
+            Some((_, row)) => row.project_id.ok_or_else(|| ResolveError::Storage(
+                "project node missing project_id".into()
+            )),
+            None => Err(ResolveError::NotFound { kind: "path", value: target }),
         }
     }
 
@@ -442,9 +526,11 @@ impl ProjectStore {
 
         let mut res = self.db
             .query(
-                "SELECT * FROM projects
+                "SELECT * FROM knowledge_node
                  WHERE user_id = $uid
-                   AND string::lowercase(name) = string::lowercase($name)
+                   AND node_type = 'project'
+                   AND status != 'archived'
+                   AND string::lowercase(title) = string::lowercase($name)
                  LIMIT 11",
             )
             .bind(("uid",  user_id.to_string()))
@@ -457,15 +543,22 @@ impl ProjectStore {
 
         match rows.len() {
             0 => Err(ResolveError::NotFound { kind: "name", value: trimmed.into() }),
-            1 => Ok(rows.into_iter().next().unwrap()
-                    .id.id.to_string().trim_matches('`').to_string()),
+            1 => {
+                let r = rows.into_iter().next().unwrap();
+                r.project_id.ok_or_else(|| ResolveError::Storage(
+                    "project node missing project_id".into()
+                ))
+            }
             _ => {
                 let candidates: Vec<ProjectCandidate> = rows.into_iter()
                     .take(10)
-                    .map(|r| ProjectCandidate {
-                        id:   r.id.id.to_string().trim_matches('`').to_string(),
-                        name: r.name,
-                        path: r.path,
+                    .filter_map(|r| {
+                        let id = r.project_id?;
+                        Some(ProjectCandidate {
+                            id,
+                            name: r.title,
+                            path: r.properties.get("path").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                        })
                     })
                     .collect();
                 Err(ResolveError::Ambiguous { value: trimmed.into(), candidates })
@@ -485,10 +578,13 @@ impl ProjectStore {
             Err(ResolveError::NotFound { kind: "path", value: path }) => {
                 let name = derive_project_name(&path);
                 let new = NewProject {
-                    user_id: user_id.into(),
+                    user_id:     user_id.into(),
                     name,
-                    color: None,
-                    path:  Some(path),
+                    color:       None,
+                    path:        Some(path),
+                    description: None,
+                    stack:       None,
+                    conventions: None,
                 };
                 let project = self.create(new).await
                     .map_err(|e| ResolveError::Storage(e.to_string()))?;

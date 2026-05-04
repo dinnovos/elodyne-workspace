@@ -24,9 +24,9 @@ use crate::state::AppState;
 // Query / body shapes
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
+#[allow(dead_code)]
 pub struct ListQuery {
-    // kept for backward-compat but ignored — projects no longer have kind/status in the table
     pub kind:   Option<String>,
     pub status: Option<String>,
 }
@@ -197,25 +197,19 @@ pub async fn create(
     Json(body):   Json<CreateBody>,
 ) -> impl IntoResponse {
     let input = NewProject {
-        user_id: state.user_id.clone(),
-        name:    body.name,
-        color:   body.color,
-        path:    body.path,
+        user_id:     state.user_id.clone(),
+        name:        body.name,
+        color:       body.color,
+        path:        body.path,
+        description: body.description,
+        stack:       body.stack,
+        conventions: body.conventions,
     };
 
     match state.projects.create(input).await {
         Ok(p) => {
-            // Create the knowledge node synchronously so the frontend never sees
-            // a "no node" state and creates a duplicate.
-            create_project_graph_node(
-                state.clone(),
-                p.id.clone(),
-                p.name.clone(),
-                p.color.clone(),
-                body.description,
-                body.stack,
-                body.conventions,
-            ).await;
+            // Link the project node to the "Proyectos" hub in the graph.
+            link_project_to_hub(state.clone(), p.id.clone()).await;
             broadcast_data_changed(&state.canvas_channel, "projects");
             (StatusCode::CREATED, Json(serde_json::json!(p))).into_response()
         }
@@ -223,25 +217,10 @@ pub async fn create(
     }
 }
 
-/// Ensure a `project` knowledge node exists and is linked to the "Proyectos" hub.
-/// Reuses the node created by the wizard if one already exists.
-/// Rich metadata (color, description, stack, conventions) is stored in node properties.
-pub async fn create_project_graph_node(
-    state:       AppState,
-    project_id:  String,
-    project_name: String,
-    color:       String,
-    description: Option<String>,
-    stack:       Option<String>,
-    conventions: Option<String>,
-) {
-    let mut props = serde_json::json!({ "color": color });
-    if let Some(d) = description  { props["description"] = serde_json::json!(d); }
-    if let Some(s) = stack        { props["stack"]       = serde_json::json!(s); }
-    if let Some(c) = conventions  { props["conventions"] = serde_json::json!(c); }
-
-    // 1. Find an existing node for this project, or create one if absent.
-    //    The wizard (ProjectHubTab) may have already created it — don't duplicate.
+/// Find the project's knowledge_node and attach it to the "Proyectos" hub.
+/// The node was already created by ProjectStore::create(); this only sets parent_id.
+pub async fn link_project_to_hub(state: AppState, project_id: String) {
+    // Find the node just created by ProjectStore::create().
     let existing = state.store.list_nodes(NodeFilter {
         user_id:    Some(state.user_id.clone()),
         project_id: Some(project_id.clone()),
@@ -252,36 +231,14 @@ pub async fn create_project_graph_node(
 
     let project_node = match existing {
         Ok(mut v) if !v.is_empty() => v.remove(0),
-        _ => {
-            let node = NewKnowledgeNode {
-                user_id:         state.user_id.clone(),
-                project_id:      Some(project_id.clone()),
-                parent_id:       None, // will be set after hub is found/created
-                title:           project_name.clone(),
-                content:         String::new(),
-                node_type:       NodeType::Project,
-                tags:            vec!["proyecto".to_string()],
-                aliases:         vec![],
-                properties:      props,
-                embedding:       None,
-                created_by:      Some("system".to_string()),
-                created_by_name: None,
-                agent_context:   None,
-            };
-            match state.store.create_node(node).await {
-                Ok(n)  => n,
-                Err(e) => { tracing::warn!("auto-create project node failed: {e}"); return; }
-            }
-        }
+        _ => { tracing::warn!(project_id, "project node not found for hub linking"); return; }
     };
 
-    // 2. Find or create the "Proyectos" hub node.
     let hub = match find_or_create_hub(&state).await {
         Ok(h)  => h,
         Err(e) => { tracing::warn!("projects hub node failed: {e}"); return; }
     };
 
-    // 3. Set parent_id on the project node (hub is the parent).
     if project_node.parent_id.as_deref() != Some(&hub.id) {
         let _ = state.store.update_node(
             &project_node.id,
