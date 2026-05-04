@@ -1,7 +1,6 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import rehypeRaw from "rehype-raw";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import type { Components } from "react-markdown";
@@ -232,7 +231,7 @@ const MarkdownPreview = React.memo(function MarkdownPreview({
   components: Components;
 }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]} components={components}>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
       {content}
     </ReactMarkdown>
   );
@@ -563,7 +562,7 @@ export function NodeView({
           {isEditMode ? (
             <>
               <select className="nv-select" value={editType} onChange={e => onEditType(e.target.value as NodeType)}>
-                {ALL_NODE_TYPES.map(t => <option key={t} value={t}>{NODE_TYPE_LABELS[t]}</option>)}
+                {ALL_NODE_TYPES.filter(t => t !== "project").map(t => <option key={t} value={t}>{NODE_TYPE_LABELS[t]}</option>)}
               </select>
               <select className="nv-select" value={editStatus} onChange={e => onEditStatus(e.target.value as NodeStatus)}>
                 <option value="active">Active</option>

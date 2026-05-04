@@ -207,7 +207,8 @@ export function useKanban(initialProjectId?: string) {
     try {
       await apiDelete(`/api/v1/projects/${id}`);
       dispatch({ type: "REMOVE_PROJECT", id });
-      void fetchTasks();
+      // After deleting a project, show all tasks (no project filter active)
+      void fetchTasks(null);
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
     }
@@ -250,6 +251,7 @@ export function useKanban(initialProjectId?: string) {
       task_status?: TaskStatus;
       due_date?:    string | null;
       tags?:        string[];
+      project_id?:  string | null;
     },
   ) => {
     const task = tasksRef.current.find(t => t.id === id);
@@ -292,12 +294,22 @@ export function useKanban(initialProjectId?: string) {
   const reorderTasks = useCallback(async (
     items: { id: string; position: number; task_status: TaskStatus }[],
   ) => {
+    // Snapshot current positions for rollback
+    const snapshots = items.map(({ id }) => {
+      const t = tasksRef.current.find(task => task.id === id);
+      return t ? { id, position: t.position, task_status: t.task_status } : null;
+    }).filter((s): s is { id: string; position: number; task_status: TaskStatus } => s !== null);
+
     items.forEach(({ id, position, task_status }) =>
       dispatch({ type: "UPDATE_TASK", id, patch: { position, task_status } }),
     );
     try {
       await apiPost("/api/v1/tasks/reorder", { items });
     } catch (e) {
+      // Restore original positions on failure
+      snapshots.forEach(({ id, position, task_status }) =>
+        dispatch({ type: "UPDATE_TASK", id, patch: { position, task_status } }),
+      );
       dispatch({ type: "SET_ERROR", error: String(e) });
     }
   }, []);

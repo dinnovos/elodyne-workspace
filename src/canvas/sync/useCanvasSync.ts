@@ -9,8 +9,9 @@ import { useAgentPresence } from "./agentPresenceStore";
 import type { BackgroundId } from "../renderer/backgrounds";
 
 const WS_URL = SERVER_URL.replace(/^http/, "ws") + "/api/v1/canvas/ws";
-const RECONNECT_DELAY = 2000;
-const STATE_DEBOUNCE_MS = 400;
+const RECONNECT_BASE_MS  = 2_000;
+const RECONNECT_MAX_MS   = 30_000;
+const STATE_DEBOUNCE_MS  = 400;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -223,9 +224,11 @@ export function useCanvasSync(): void {
   const retryRef      = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef    = useRef(true);
+  const retryDelayRef = useRef(RECONNECT_BASE_MS);
 
   useEffect(() => {
-    mountedRef.current = true;
+    mountedRef.current  = true;
+    retryDelayRef.current = RECONNECT_BASE_MS;
 
     function connect(): void {
       if (!mountedRef.current) return;
@@ -234,6 +237,7 @@ export function useCanvasSync(): void {
       wsRef.current = ws;
 
       ws.onopen = () => {
+        retryDelayRef.current = RECONNECT_BASE_MS; // reset backoff on successful connect
         ws.send(buildStateMessage());
       };
 
@@ -253,14 +257,15 @@ export function useCanvasSync(): void {
       ws.onclose = () => {
         wsRef.current = null;
         if (mountedRef.current) {
-          retryRef.current = setTimeout(connect, RECONNECT_DELAY);
-          // Delay clearing indicators by the same window so a quick reconnect
-          // doesn't flash the UI — only clear if still disconnected after retry.
+          const delay = retryDelayRef.current;
+          retryDelayRef.current = Math.min(delay * 2, RECONNECT_MAX_MS);
+          retryRef.current = setTimeout(connect, delay);
+          // Delay clearing indicators so a quick reconnect doesn't flash the UI.
           setTimeout(() => {
             if (!wsRef.current) {
               useAgentPresence.getState().clearAllAgents();
             }
-          }, RECONNECT_DELAY);
+          }, delay);
         } else {
           // Component unmounted — clear immediately
           useAgentPresence.getState().clearAllAgents();

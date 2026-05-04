@@ -112,6 +112,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const fgRef         = useRef<any>(null);
   const hideTimer     = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const popupAbortRef = useRef<AbortController | null>(null);
 
   const [dims, setDims]           = useState({ w: 0, h: 0 });
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -228,6 +229,10 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
   useEffect(() => {
     return () => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
+      // Cancel any in-flight popup node fetch
+      popupAbortRef.current?.abort();
+      // Pause the physics simulation to release CPU/GPU resources
+      try { fgRef.current?.pauseAnimation?.(); } catch { /* renderer already gone */ }
     };
   }, []);
 
@@ -296,10 +301,17 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
     setConfirmDelete(false);
     requestAnimationFrame(() => requestAnimationFrame(() => setPopupVisible(true)));
 
+    // Cancel any previous in-flight getNode request
+    popupAbortRef.current?.abort();
+    const ac = new AbortController();
+    popupAbortRef.current = ac;
+
     try {
       const full = await api.getNode(node.id);
+      if (ac.signal.aborted) return;
       setPopup(prev => prev?.nodeId === node.id ? { ...prev, node: full, loading: false } : prev);
     } catch {
+      if (ac.signal.aborted) return;
       setPopup(prev => prev?.nodeId === node.id ? { ...prev, loading: false } : prev);
     }
   }, [dims.w, dims.h]);

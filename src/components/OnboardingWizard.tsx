@@ -122,6 +122,7 @@ export function OnboardingWizard({ onComplete }: Props) {
     if (!rootNodeId.current) return;
     setLoading(true);
     setError("");
+    const createdNodeIds: string[] = [];
     try {
       // Structural MOC nodes always created — parent_id links them to root
       const structuralNodes = [
@@ -131,9 +132,10 @@ export function OnboardingWizard({ onComplete }: Props) {
       ];
 
       for (const s of structuralNodes) {
-        await apiPost<KnowledgeNode>("/api/v1/knowledge/nodes", {
+        const n = await apiPost<KnowledgeNode>("/api/v1/knowledge/nodes", {
           ...s, user_id: "local-user", parent_id: rootNodeId.current,
         });
+        createdNodeIds.push(n.id);
       }
 
       // User-selected area nodes
@@ -153,12 +155,17 @@ export function OnboardingWizard({ onComplete }: Props) {
           user_id:   "local-user",
           parent_id: rootNodeId.current,
         });
+        createdNodeIds.push(node.id);
         created.push({ label: area.label, id: node.id });
       }
 
       createdAreas.current = created;
       setStep(3);
     } catch (e: unknown) {
+      // Cleanup orphaned nodes created before the failure
+      for (const nid of createdNodeIds) {
+        try { await apiPost(`/api/v1/knowledge/nodes/${nid}/archive`, {}); } catch { /* best-effort */ }
+      }
       setError(e instanceof Error ? e.message : "Error al crear las áreas");
     } finally {
       setLoading(false);
@@ -203,17 +210,26 @@ export function OnboardingWizard({ onComplete }: Props) {
     finishCalled.current = true;
     setLoading(true);
     try {
-      await updateUser({ onboarding_completed: true });
       if (connectClaude) {
-        await apiPost("/api/v1/claude/connect", {});
+        try {
+          await apiPost("/api/v1/claude/connect", {});
+        } catch (e) {
+          // Non-fatal: MCP setup failure doesn't block onboarding completion
+          console.warn("[onboarding] Claude connect failed:", e);
+        }
       }
+      // Mark onboarding complete only after all setup steps succeed
+      await updateUser({ onboarding_completed: true });
       addWidget("knowledge", [60, 60], [860, 580]);
       addWidget("kanban",    [960, 60], [700, 580],
         createdProjectId.current ? { initialProjectId: createdProjectId.current } : {},
       );
+    } catch (e) {
+      finishCalled.current = false; // allow retry if updateUser fails
+      setError(e instanceof Error ? e.message : "Error al finalizar el setup");
     } finally {
       setLoading(false);
-      onComplete();
+      if (finishCalled.current) onComplete();
     }
   }
 

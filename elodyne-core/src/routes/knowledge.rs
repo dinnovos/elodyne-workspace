@@ -243,6 +243,9 @@ pub async fn update_node(
         return bad_request(format!("content exceeds {MAX_CONTENT_LEN} characters")).into_response();
     }
     if let Some(nt) = &body.node_type {
+        if nt == "project" {
+            return bad_request("node_type 'project' cannot be set via this endpoint; use the projects API").into_response();
+        }
         if let Err(e) = NodeType::try_from(nt.as_str()) {
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,

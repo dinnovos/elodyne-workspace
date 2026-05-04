@@ -313,8 +313,23 @@ export const useAgentPresence = create<AgentPresenceStore>((set, get) => ({
     clearAgentTimer(agentId, "thinking");
 
     if (thinking) {
+      // Renew the unified agent TTL — clears ALL timers for this agent on expiry
+      // to avoid race between thinking-TTL and progress-TTL competing to clear the slot.
       setAgentTimer(agentId, "thinking", THINKING_TTL_MS, () => {
-        get().clearAgent(agentId);
+        // Only clear if truly idle (no live progress ops)
+        const slot = get().agentSlots[agentId];
+        if (!slot || Object.keys(slot.progress).length === 0) {
+          get().clearAgent(agentId);
+        } else {
+          // Has active progress — just clear the thinking flag
+          set(s => {
+            const slots = { ...s.agentSlots };
+            if (slots[agentId]) {
+              slots[agentId] = { ...slots[agentId], isThinking: false, thinkingTask: null };
+            }
+            return { agentSlots: slots, ...deriveLegacyFields(slots) };
+          });
+        }
       });
     }
 
