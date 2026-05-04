@@ -30,6 +30,10 @@ fn schema<T: schemars::JsonSchema>() -> Value {
 // Argument types — exist solely for JsonSchema generation, fields are not read directly.
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
+struct EmptyArgs {}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
 struct SearchArgs {
     query: String,
     #[schemars(default)]
@@ -62,6 +66,11 @@ struct SaveArgs {
     /// Brief sentence explaining why you created this node (shown as agent attribution).
     #[schemars(default)]
     agent_context: Option<String>,
+    /// ID of the parent node to attach this node to (creates a child link automatically).
+    /// Get valid IDs from knowledge_get_tree or knowledge_search.
+    /// If unsure, use the Inbox node id (from GET /api/v1/knowledge/inbox).
+    #[schemars(default)]
+    parent_id: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -604,6 +613,14 @@ fn check_command_blocked(cmd: &str) -> Option<&'static str> {
 const TOOL_DEFS: &[ToolDef] = &[
     // ── Knowledge graph ───────────────────────────────────────────────────────
     ToolDef {
+        name: "knowledge_get_tree",
+        description: "Get the top-level structure of the knowledge graph as a tree (max 3 levels). \
+                      Call at session start and before creating nodes to know where to place them. \
+                      Strategy: small graph → pick parent from tree; large graph (100+ nodes) → \
+                      use knowledge_search to find the closest existing node; unsure → use Inbox node id.",
+        schema_fn: || schema::<EmptyArgs>(),
+    },
+    ToolDef {
         name: "knowledge_search",
         description: "BM25 search over the knowledge graph. Returns id/title/type/tags/snippet ranked \
                       by relevance. Call BEFORE knowledge_save (dedup) and knowledge_update (find id). \
@@ -619,11 +636,11 @@ const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "knowledge_save",
         description: "Create a node in the knowledge graph. Call knowledge_search first (dedup). \
-                      node_type: atomic (default)|concept|research|project|person|moc|daily| \
-                      workflow (step-by-step project procedure, e.g. 'how to deploy', 'release checklist'). \
-                      'daily' requires links[]. After saving, call knowledge_link. \
-                      Set created_by_name (your model) and agent_context (why). \
-                      For agent-specific session learnings (conventions, errors, decisions), use learning_save instead.",
+                      node_type: atomic (default)|concept|research|project|person|moc|daily|workflow. \
+                      Always set parent_id (use knowledge_get_tree or knowledge_search to choose). \
+                      If unsure where to place the node, set parent_id to the Inbox node id. \
+                      'daily' requires links[]. Set created_by_name (your model) and agent_context (why). \
+                      For session learnings (conventions, errors, decisions), use learning_save instead.",
         schema_fn: || schema::<SaveArgs>(),
     },
     ToolDef {
@@ -1104,6 +1121,19 @@ async fn dispatch(
             }
         }
 
+        "knowledge_get_tree" => {
+            let user = state.users.get().await.map_err(|e| e.to_string())?;
+            let root_id = user
+                .and_then(|u| u.root_node_id)
+                .ok_or("user has no root node — complete onboarding first")?;
+            let inbox = state.store.get_inbox_node(user_id).await
+                .ok().flatten();
+            let tree = state.store.get_tree(&root_id, 3).await.map_err(|e| e.to_string())?;
+            let inbox_info = inbox.map(|n| format!("\n\nInbox node id (for unclassified nodes): {}", n.id))
+                .unwrap_or_default();
+            Ok(format!("{}{inbox_info}", serde_json::to_string_pretty(&tree).unwrap_or_default()))
+        }
+
         "knowledge_save" => {
             let title: String = get(&args, "title").ok_or("missing 'title'")?;
             let content: String = get(&args, "content").ok_or("missing 'content'")?;
@@ -1112,6 +1142,7 @@ async fn dispatch(
             let links: Vec<String> = get(&args, "links").unwrap_or_default();
             let created_by_name: Option<String> = get(&args, "created_by_name");
             let agent_context: Option<String> = get(&args, "agent_context");
+            let parent_id: Option<String> = get(&args, "parent_id");
 
             let node_type = elodyne_memory::NodeType::try_from(node_type_str.as_str())
                 .map_err(|e| e.to_string())?;
@@ -1134,6 +1165,7 @@ async fn dispatch(
                 embedding: None,
                 user_id: user_id.to_string(),
                 project_id: None,
+                parent_id: parent_id.clone(),
                 created_by: Some("agent".to_string()),
                 created_by_name,
                 agent_context,
@@ -1149,10 +1181,11 @@ async fn dispatch(
                 }
             }
 
+            let parent_info = parent_id.as_deref().map(|p| format!(" → parent: {p}")).unwrap_or_default();
             if linked > 0 {
-                Ok(format!("Saved: '{}' (id: {}) — linked to {} node(s)", node.title, node.id, linked))
+                Ok(format!("Saved: '{}' (id: {}){parent_info} — linked to {} node(s)", node.title, node.id, linked))
             } else {
-                Ok(format!("Saved: '{}' (id: {})", node.title, node.id))
+                Ok(format!("Saved: '{}' (id: {}){parent_info}", node.title, node.id))
             }
         }
 
@@ -1168,6 +1201,7 @@ async fn dispatch(
                 properties: None,
                 embedding: None,
                 project_id: None,
+                parent_id: get(&args, "parent_id"),
             };
             let node = store.update_node(&id, patch).await.map_err(|e| e.to_string())?;
             Ok(format!("Updated: '{}' (id: {})", node.title, node.id))

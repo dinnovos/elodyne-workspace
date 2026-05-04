@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
-    KnowledgeNode, NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType,
+    KnowledgeNode, NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType, TreeNode,
 };
 
 use crate::state::AppState;
@@ -103,6 +103,7 @@ pub struct CreateNodeRequest {
     pub aliases: Option<Vec<String>>,
     pub user_id: Option<String>,
     pub project_id: Option<String>,
+    pub parent_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,12 +115,14 @@ pub struct UpdateNodeRequest {
     pub tags: Option<Vec<String>>,
     pub aliases: Option<Vec<String>>,
     pub project_id: Option<String>,
+    pub parent_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct CreateLinkRequest {
     pub from_id: String,
     pub to_id: String,
+    #[serde(alias = "relation_type")]
     pub relation: Option<String>,
 }
 
@@ -185,6 +188,7 @@ pub async fn create_node(
         embedding: None,
         user_id,
         project_id: body.project_id,
+        parent_id: body.parent_id,
         created_by: None,
         created_by_name: None,
         agent_context: None,
@@ -243,6 +247,7 @@ pub async fn update_node(
         properties: None,
         embedding: None,
         project_id: body.project_id,
+        parent_id: body.parent_id,
     };
     match state.store.update_node(&id, patch).await {
         Ok(node) => {
@@ -414,3 +419,54 @@ pub async fn get_or_create_daily(
         Err(e) => internal_error(e).into_response(),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Tree + Inbox
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct TreeQuery {
+    pub depth:   Option<u8>,
+    /// If provided, use this node as tree root instead of the user's root node.
+    pub root_id: Option<String>,
+}
+
+/// GET /api/v1/knowledge/tree
+/// Returns a hierarchical tree. If `root_id` is given, starts from that node;
+/// otherwise starts from the user's root node.
+pub async fn get_tree(
+    State(state): State<AppState>,
+    Query(q): Query<TreeQuery>,
+) -> impl IntoResponse {
+    let root_id = if let Some(id) = q.root_id {
+        id
+    } else {
+        let user = match state.users.get().await {
+            Ok(Some(u)) => u,
+            Ok(None)    => return not_found("user not found").into_response(),
+            Err(e)      => return internal_error(e).into_response(),
+        };
+        match user.root_node_id {
+            Some(id) => id,
+            None     => return not_found("user has no root node").into_response(),
+        }
+    };
+    let depth = q.depth.unwrap_or(3).min(5);
+    match state.store.get_tree(&root_id, depth).await {
+        Ok(tree) => Json(tree).into_response(),
+        Err(e)   => internal_error(e).into_response(),
+    }
+}
+
+/// GET /api/v1/knowledge/inbox
+/// Returns the user's inbox node (tagged __inbox__).
+pub async fn get_inbox(State(state): State<AppState>) -> impl IntoResponse {
+    match state.store.get_inbox_node(&state.user_id).await {
+        Ok(Some(node)) => Json(node).into_response(),
+        Ok(None)       => not_found("inbox node not found").into_response(),
+        Err(e)         => internal_error(e).into_response(),
+    }
+}
+
+// Suppress unused import warning — TreeNode is used via the get_tree return type.
+const _: fn() = || { let _: TreeNode; };

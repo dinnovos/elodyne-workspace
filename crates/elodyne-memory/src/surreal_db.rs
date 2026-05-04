@@ -74,6 +74,7 @@ DEFINE FIELD properties ON TABLE knowledge_node FLEXIBLE TYPE object DEFAULT {};
 DEFINE FIELD embedding     ON TABLE knowledge_node TYPE option<array<float>>;
 DEFINE FIELD user_id       ON TABLE knowledge_node TYPE string;
 DEFINE FIELD project_id    ON TABLE knowledge_node TYPE option<string>;
+DEFINE FIELD parent_id     ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD created_by      ON TABLE knowledge_node TYPE string DEFAULT 'user';
 DEFINE FIELD created_by_name ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD agent_context   ON TABLE knowledge_node TYPE option<string>;
@@ -87,6 +88,7 @@ DEFINE INDEX kn_user_type_idx      ON TABLE knowledge_node FIELDS user_id, node_
 DEFINE INDEX kn_user_stat_idx      ON TABLE knowledge_node FIELDS user_id, status;
 DEFINE INDEX kn_tags_idx           ON TABLE knowledge_node FIELDS tags;
 DEFINE INDEX kn_task_group_proj_idx ON TABLE knowledge_node FIELDS node_type, project_id;
+DEFINE INDEX kn_parent_idx         ON TABLE knowledge_node FIELDS parent_id;
 
 DEFINE ANALYZER kn_analyzer TOKENIZERS class FILTERS lowercase, ascii;
 DEFINE INDEX kn_title_fts   ON TABLE knowledge_node

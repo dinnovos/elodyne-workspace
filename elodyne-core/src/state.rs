@@ -26,4 +26,5 @@ pub struct AppState {
     pub pending_layout:  PendingLayout,
     /// Limits concurrent MCP tool calls to avoid overloading the DB.
     pub tool_semaphore:  Arc<Semaphore>,
+    pub port:            u16,
 }

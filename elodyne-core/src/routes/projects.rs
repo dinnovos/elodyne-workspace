@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
     NewKnowledgeNode, NewProject, NodeFilter, NodeType, PatchProject, ProjectRef,
-    RelationType, ResolveError,
+    ResolveError,
 };
 
 use crate::routes::canvas::broadcast_data_changed;
@@ -256,6 +256,7 @@ pub async fn create_project_graph_node(
             let node = NewKnowledgeNode {
                 user_id:         state.user_id.clone(),
                 project_id:      Some(project_id.clone()),
+                parent_id:       None, // will be set after hub is found/created
                 title:           project_name.clone(),
                 content:         String::new(),
                 node_type:       NodeType::Project,
@@ -280,8 +281,16 @@ pub async fn create_project_graph_node(
         Err(e) => { tracing::warn!("projects hub node failed: {e}"); return; }
     };
 
-    // 3. Link hub → project node (skip if already linked).
-    let _ = state.store.create_link(&hub.id, &project_node.id, RelationType::Parent, None).await;
+    // 3. Set parent_id on the project node (hub is the parent).
+    if project_node.parent_id.as_deref() != Some(&hub.id) {
+        let _ = state.store.update_node(
+            &project_node.id,
+            elodyne_memory::NodePatch {
+                parent_id: Some(hub.id),
+                ..Default::default()
+            },
+        ).await;
+    }
 
     broadcast_data_changed(&state.canvas_channel, "knowledge");
 }
@@ -306,10 +315,20 @@ async fn find_or_create_hub(state: &AppState) -> Result<elodyne_memory::Knowledg
         return Ok(hub);
     }
 
+    // Attach hub to root node if available.
+    let root_parent_id = state
+        .users
+        .get()
+        .await
+        .ok()
+        .flatten()
+        .and_then(|u| u.root_node_id);
+
     // Create the hub for the first time.
     let hub_node = NewKnowledgeNode {
         user_id:         state.user_id.clone(),
         project_id:      None,
+        parent_id:       root_parent_id,
         title:           "Proyectos".to_string(),
         content:         "Hub de todos los proyectos del workspace.".to_string(),
         node_type:       NodeType::Moc,

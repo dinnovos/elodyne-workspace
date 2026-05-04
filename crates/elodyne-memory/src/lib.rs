@@ -36,7 +36,7 @@ pub use task_store::{
 };
 pub use knowledge_store::{
     GraphData, GraphStats, KnowledgeLink, KnowledgeNode, KnowledgeSearchHit, KnowledgeStore,
-    NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType,
+    NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType, TreeNode,
 };
 pub use surreal_db::{SurrealDb, open_surreal_connection};
 pub use token_monitor::{TokenMonitor, TokenMonitorConfig, estimate_tokens};

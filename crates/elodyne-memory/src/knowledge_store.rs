@@ -164,6 +164,7 @@ pub struct KnowledgeNode {
     pub properties: Value,
     pub user_id: String,
     pub project_id: Option<String>,
+    pub parent_id: Option<String>,
     #[serde(default = "default_created_by")]
     pub created_by: String,
     pub created_by_name: Option<String>,
@@ -201,6 +202,7 @@ pub struct NewKnowledgeNode {
     pub embedding: Option<Vec<f32>>,
     pub user_id: String,
     pub project_id: Option<String>,
+    pub parent_id: Option<String>,
     pub created_by: Option<String>,
     pub created_by_name: Option<String>,
     pub agent_context: Option<String>,
@@ -218,6 +220,7 @@ pub struct NodePatch {
     pub properties: Option<Value>,
     pub embedding: Option<Vec<f32>>,
     pub project_id: Option<String>,
+    pub parent_id: Option<String>,
 }
 
 /// Filter for listing nodes.
@@ -238,6 +241,17 @@ pub struct NodeFilter {
 pub struct GraphData {
     pub nodes: Vec<KnowledgeNode>,
     pub edges: Vec<KnowledgeLink>,
+}
+
+/// Hierarchical tree node returned by `get_tree`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TreeNode {
+    pub id:             String,
+    pub title:          String,
+    pub node_type:      String,
+    /// Total number of direct children (even if `children` is empty due to depth cap).
+    pub children_count: usize,
+    pub children:       Vec<TreeNode>,
 }
 
 /// A search result entry.
@@ -269,6 +283,8 @@ struct NodeRecord {
     #[serde(default)]
     project_id: Option<String>,
     #[serde(default)]
+    parent_id: Option<String>,
+    #[serde(default)]
     created_by: Option<String>,
     #[serde(default)]
     created_by_name: Option<String>,
@@ -291,6 +307,7 @@ impl NodeRecord {
             properties: self.properties,
             user_id: self.user_id,
             project_id: self.project_id,
+            parent_id: self.parent_id,
             created_by: self.created_by.unwrap_or_else(|| "user".to_string()),
             created_by_name: self.created_by_name,
             agent_context: self.agent_context,
@@ -386,6 +403,11 @@ impl KnowledgeStore {
             .map(serde_json::Value::String)
             .unwrap_or(serde_json::Value::Null);
 
+        let parent_id_val: serde_json::Value = node
+            .parent_id
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null);
+
         let mut res = self
             .db
             .query(
@@ -400,6 +422,7 @@ impl KnowledgeStore {
                     embedding:     $embedding,
                     user_id:       $user_id,
                     project_id:    $project_id,
+                    parent_id:     $parent_id,
                     created_by:      $created_by,
                     created_by_name: $created_by_name,
                     agent_context:   $agent_context,
@@ -417,6 +440,7 @@ impl KnowledgeStore {
             .bind(("embedding", embedding))
             .bind(("user_id", node.user_id))
             .bind(("project_id", project_id_val))
+            .bind(("parent_id", parent_id_val))
             .bind(("created_by", created_by))
             .bind(("created_by_name", node.created_by_name))
             .bind(("agent_context", node.agent_context))
@@ -520,6 +544,9 @@ impl KnowledgeStore {
         if patch.project_id.is_some() {
             sets.push("project_id = $project_id".into());
         }
+        if patch.parent_id.is_some() {
+            sets.push("parent_id = $parent_id".into());
+        }
 
         if let Some(ref emb) = patch.embedding {
             self.ensure_vector_index(emb.len()).await?;
@@ -570,6 +597,10 @@ impl KnowledgeStore {
             .project_id
             .map(serde_json::Value::String)
             .unwrap_or(serde_json::Value::Null);
+        let parent_id_val: serde_json::Value = patch
+            .parent_id
+            .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null);
 
         let clean = clean.to_owned();
         let mut res = self
@@ -585,6 +616,7 @@ impl KnowledgeStore {
             .bind(("properties", props_val))
             .bind(("embedding", emb_val))
             .bind(("project_id", project_id_val))
+            .bind(("parent_id", parent_id_val))
             .await
             .map_err(|e| MemoryError::Storage(format!("update_node failed: {e}")))?;
 
@@ -800,6 +832,7 @@ impl KnowledgeStore {
                     properties: r.properties,
                     user_id: r.user_id,
                     project_id: None,
+                    parent_id: None,
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
                     created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
@@ -810,143 +843,6 @@ impl KnowledgeStore {
                 highlights: r.hl,
             })
             .collect())
-    }
-
-    /// Semantic (vector) search using the HNSW index via the KNN operator.
-    ///
-    /// The `<|k,ef|>` operator activates the HNSW index (O(log n)) instead of
-    /// the full-scan fallback triggered by ORDER BY vector::similarity::cosine().
-    /// ef=100 balances recall vs. speed; increase for higher recall at higher cost.
-    pub async fn search_semantic(
-        &self,
-        query_embedding: &[f32],
-        user_id: &str,
-        limit: usize,
-    ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
-        self.ensure_vector_index(query_embedding.len()).await?;
-
-        let k = limit;
-        let q = query_embedding.to_vec();
-        let user_id = user_id.to_owned();
-        let sql = format!(
-            "SELECT *,
-                    vector::similarity::cosine(embedding, $q) AS _score
-             FROM knowledge_node
-             WHERE embedding <|{k},100|> $q
-               AND user_id = $uid AND status != 'archived'
-             ORDER BY _score DESC
-             LIMIT {k}",
-        );
-        let mut res = self
-            .db
-            .query(sql)
-            .bind(("q", q))
-            .bind(("uid", user_id))
-            .await
-            .map_err(|e| MemoryError::Storage(format!("search_semantic failed: {e}")))?;
-
-        #[derive(Deserialize)]
-        struct Row {
-            id: Thing,
-            title: String,
-            content: String,
-            node_type: String,
-            status: String,
-            #[serde(default)]
-            tags: Vec<String>,
-            #[serde(default)]
-            aliases: Vec<String>,
-            #[serde(default)]
-            properties: Value,
-            user_id: String,
-            #[serde(default)]
-            created_by: Option<String>,
-            #[serde(default)]
-            created_by_name: Option<String>,
-            #[serde(default)]
-            agent_context: Option<String>,
-            created_at: SurrealDatetime,
-            updated_at: SurrealDatetime,
-            #[serde(rename = "_score", default)]
-            score: f32,
-        }
-
-        let rows: Vec<Row> = res
-            .take(0)
-            .map_err(|e| MemoryError::Storage(format!("search_semantic deserialize: {e}")))?;
-
-        Ok(rows
-            .into_iter()
-            .map(|r| KnowledgeSearchHit {
-                node: KnowledgeNode {
-                    id: thing_to_string(r.id),
-                    title: r.title,
-                    content: r.content,
-                    node_type: r.node_type,
-                    status: r.status,
-                    tags: r.tags,
-                    aliases: r.aliases,
-                    properties: r.properties,
-                    user_id: r.user_id,
-                    project_id: None,
-                    created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
-                    created_by_name: r.created_by_name,
-                    agent_context: r.agent_context,
-                    created_at: r.created_at.0.to_rfc3339(),
-                    updated_at: r.updated_at.0.to_rfc3339(),
-                },
-                score: r.score,
-                highlights: None,
-            })
-            .collect())
-    }
-
-    /// Hybrid search: runs FTS and semantic in parallel then fuses with RRF.
-    pub async fn search_hybrid(
-        &self,
-        query: &str,
-        query_embedding: &[f32],
-        user_id: &str,
-        limit: usize,
-    ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
-        let (fts_hits, sem_hits) = tokio::try_join!(
-            self.search_text(query, user_id, limit * 2),
-            self.search_semantic(query_embedding, user_id, limit * 2),
-        )?;
-
-        // Reciprocal Rank Fusion (k = 60 is the standard constant).
-        let mut scores: HashMap<String, f32> = HashMap::new();
-
-        for (rank, hit) in fts_hits.iter().enumerate() {
-            *scores.entry(hit.node.id.clone()).or_default() += 1.0 / (60.0 + rank as f32 + 1.0);
-        }
-        for (rank, hit) in sem_hits.iter().enumerate() {
-            *scores.entry(hit.node.id.clone()).or_default() += 1.0 / (60.0 + rank as f32 + 1.0);
-        }
-
-        // Merge all candidates into a deduplicated map.
-        let mut candidates: HashMap<String, KnowledgeSearchHit> = HashMap::new();
-        for hit in fts_hits.into_iter().chain(sem_hits) {
-            candidates.entry(hit.node.id.clone()).or_insert(hit);
-        }
-
-        let mut results: Vec<KnowledgeSearchHit> = scores
-            .into_iter()
-            .filter_map(|(id, rrf_score)| {
-                candidates.remove(&id).map(|mut h| {
-                    h.score = rrf_score;
-                    h
-                })
-            })
-            .collect();
-
-        results.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        results.truncate(limit);
-        Ok(results)
     }
 
     // ── List & Graph ─────────────────────────────────────────────────────────
@@ -1034,24 +930,27 @@ impl KnowledgeStore {
             ..Default::default()
         }).await?;
         let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
-        let edges = self.get_links_between(&node_ids).await?;
-        Ok(GraphData { nodes, edges })
-    }
 
-    /// Return the graph scoped to a single project (active nodes with project_id + their links).
-    pub async fn get_project_graph(
-        &self,
-        user_id: &str,
-        project_id: &str,
-    ) -> Result<GraphData, MemoryError> {
-        let nodes = self.list_nodes(NodeFilter {
-            user_id: Some(user_id.to_owned()),
-            project_id: Some(project_id.to_owned()),
-            status: Some("active".into()),
-            ..Default::default()
-        }).await?;
-        let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
-        let edges = self.get_links_between(&node_ids).await?;
+        // Real semantic links stored in the links table.
+        let mut edges = self.get_links_between(&node_ids).await?;
+
+        // Virtual structural edges derived from parent_id.
+        // These represent the tree hierarchy without polluting the links table.
+        for node in &nodes {
+            if let Some(ref pid) = node.parent_id {
+                edges.push(KnowledgeLink {
+                    id: format!("virtual:parent:{}:{}", pid, node.id),
+                    from_id: pid.clone(),
+                    to_id: node.id.clone(),
+                    relation_type: "child".to_string(),
+                    created_at: node.created_at.clone(),
+                    metadata: serde_json::Value::Object(Default::default()),
+                    from_title: None,
+                    to_title: None,
+                });
+            }
+        }
+
         Ok(GraphData { nodes, edges })
     }
 
@@ -1254,7 +1153,24 @@ impl KnowledgeStore {
         let nodes: Vec<KnowledgeNode> = records.into_iter().map(NodeRecord::into_node).collect();
         let node_ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
 
-        let edges = self.get_links_between(&node_ids).await?;
+        let mut edges = self.get_links_between(&node_ids).await?;
+
+        // Add virtual structural edges from parent_id.
+        for node in &nodes {
+            if let Some(ref pid) = node.parent_id {
+                edges.push(KnowledgeLink {
+                    id: format!("virtual:parent:{}:{}", pid, node.id),
+                    from_id: pid.clone(),
+                    to_id: node.id.clone(),
+                    relation_type: "child".to_string(),
+                    created_at: node.created_at.clone(),
+                    metadata: serde_json::Value::Object(Default::default()),
+                    from_title: None,
+                    to_title: None,
+                });
+            }
+        }
+
         Ok(GraphData { nodes, edges })
     }
 
@@ -1322,6 +1238,7 @@ impl KnowledgeStore {
             embedding: None,
             user_id: user_id.into(),
             project_id: None,
+            parent_id: None,
             created_by: None,
             created_by_name: None,
             agent_context: None,
@@ -1357,6 +1274,109 @@ impl KnowledgeStore {
             .map_err(|e| MemoryError::Storage(format!("get_links_between deserialize: {e}")))?;
 
         Ok(records.into_iter().map(LinkRecord::into_link).collect())
+    }
+
+    // ── Tree + Inbox ─────────────────────────────────────────────────────────
+
+    /// Return a hierarchical tree rooted at `root_id`, up to `max_depth` levels
+    /// (capped at 6). Uses the `parent_id` field on each node — no link traversal.
+    pub async fn get_tree(&self, root_id: &str, max_depth: u8) -> Result<TreeNode, MemoryError> {
+        use std::collections::HashMap;
+
+        let depth = max_depth.min(6);
+
+        // Fetch root node first.
+        let root = self
+            .get_node(root_id)
+            .await?
+            .ok_or_else(|| MemoryError::Storage(format!("root node '{root_id}' not found")))?;
+
+        // Fetch all nodes for this user that have a non-null parent_id so we can
+        // build the full children map in a single query.
+        let uid = root.user_id.clone();
+        let mut res = self
+            .db
+            .query("SELECT id, title, node_type, parent_id FROM knowledge_node WHERE user_id = $uid AND parent_id != NONE AND status != 'archived'")
+            .bind(("uid", uid))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_tree query failed: {e}")))?;
+
+        #[derive(Debug, Deserialize)]
+        struct ChildRow {
+            id: Thing,
+            title: String,
+            node_type: String,
+            #[serde(default)]
+            parent_id: Option<String>,
+        }
+
+        let rows: Vec<ChildRow> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_tree deserialize: {e}")))?;
+
+        // parent_id → Vec<(child_id, child_title, child_node_type)>
+        let mut children_map: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
+        for row in rows {
+            if let Some(pid) = row.parent_id {
+                children_map
+                    .entry(pid)
+                    .or_default()
+                    .push((thing_to_string(row.id), row.title, row.node_type));
+            }
+        }
+
+        fn build(
+            id: &str,
+            title: &str,
+            node_type: &str,
+            children_map: &HashMap<String, Vec<(String, String, String)>>,
+            depth: u8,
+        ) -> TreeNode {
+            let child_entries = children_map.get(id).map(|v| v.as_slice()).unwrap_or(&[]);
+            let children_count = child_entries.len();
+            let children = if depth > 0 {
+                child_entries
+                    .iter()
+                    .map(|(cid, ctitle, ctype)| {
+                        build(cid, ctitle, ctype, children_map, depth - 1)
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            TreeNode {
+                id: id.to_owned(),
+                title: title.to_owned(),
+                node_type: node_type.to_owned(),
+                children_count,
+                children,
+            }
+        }
+
+        Ok(build(
+            &root.id,
+            &root.title,
+            &root.node_type,
+            &children_map,
+            depth,
+        ))
+    }
+
+    /// Find the inbox node for a user (tagged `__inbox__`).
+    pub async fn get_inbox_node(&self, user_id: &str) -> Result<Option<KnowledgeNode>, MemoryError> {
+        let uid = user_id.to_owned();
+        let mut res = self
+            .db
+            .query("SELECT * FROM knowledge_node WHERE user_id = $uid AND tags CONTAINS '__inbox__' AND status != 'archived' LIMIT 1")
+            .bind(("uid", uid))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_inbox_node failed: {e}")))?;
+
+        let records: Vec<NodeRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_inbox_node deserialize: {e}")))?;
+
+        Ok(records.into_iter().next().map(NodeRecord::into_node))
     }
 
     async fn count_links(&self) -> Result<usize, MemoryError> {

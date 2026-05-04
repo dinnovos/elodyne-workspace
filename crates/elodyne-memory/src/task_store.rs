@@ -255,7 +255,7 @@ impl TaskStore {
         let created_by  = input.created_by.unwrap_or_else(|| "user".to_string());
 
         let mut res = self.db
-            .query("CREATE knowledge_node CONTENT { id: type::thing('knowledge_node', $id), user_id: $uid, project_id: $pid, title: $title, content: $content, node_type: 'task', status: 'active', tags: $tags, aliases: [], properties: { task_status: $ts, priority: $pri, due_date: $due, position: $pos }, embedding: NONE, created_by: $cb, created_by_name: $cbn, agent_context: $ac, created_at: time::now(), updated_at: time::now() } RETURN *")
+            .query("CREATE knowledge_node CONTENT { id: type::thing('knowledge_node', $id), user_id: $uid, project_id: $pid, parent_id: NONE, title: $title, content: $content, node_type: 'task', status: 'active', tags: $tags, aliases: [], properties: { task_status: $ts, priority: $pri, due_date: $due, position: $pos }, embedding: NONE, created_by: $cb, created_by_name: $cbn, agent_context: $ac, created_at: time::now(), updated_at: time::now() } RETURN *")
             .bind(("id",    id))
             .bind(("uid",   input.user_id))
             .bind(("pid",   input.project_id))
@@ -568,6 +568,7 @@ impl TaskStore {
 
     /// Create a `child` edge from a task node to its project's `knowledge_node`.
     /// Silently skips if no project `knowledge_node` exists yet.
+    /// Find the project knowledge_node and set it as parent_id on the task node.
     async fn link_task_to_project(&self, task_id: &str, project_id: &str) -> Result<(), MemoryError> {
         #[derive(Deserialize)]
         struct Row { id: Thing }
@@ -583,32 +584,26 @@ impl TaskStore {
 
         let Some(proj) = rows.into_iter().next() else { return Ok(()); };
 
-        // Use task_id (already a clean UUID from KanbanTask::from) to build the Thing.
-        let task_clean = strip_prefix(task_id).trim_matches('`');
-        let task_thing = surrealdb::sql::thing(&format!("knowledge_node:`{task_clean}`"))
-            .map_err(|e| MemoryError::Storage(format!("invalid task id: {e}")))?;
+        // Format: "knowledge_node:<uuid>"
+        let proj_id_str = format!("{}:{}", proj.id.tb, proj.id.id);
 
-        // Use proj.id directly — it is already a properly-typed Thing deserialized
-        // from SurrealDB, so no string reconstruction or backtick issues.
-        let proj_thing = proj.id;
-
+        let task_clean = strip_prefix(task_id).trim_matches('`').to_owned();
         self.db
-            .query("RELATE $from->links->$to CONTENT { relation_type: $rel, created_at: time::now(), metadata: {} }")
-            .bind(("from", task_thing))
-            .bind(("to",   proj_thing))
-            .bind(("rel",  "child".to_owned()))
+            .query("UPDATE type::thing('knowledge_node', $tid) SET parent_id = $pid, updated_at = time::now()")
+            .bind(("tid", task_clean))
+            .bind(("pid", proj_id_str))
             .await
-            .map_err(|e| MemoryError::Storage(format!("task-project link: {e}")))?;
+            .map_err(|e| MemoryError::Storage(format!("task parent_id update: {e}")))?;
 
         Ok(())
     }
 
-    /// Remove all outgoing `child` edges from a task node (called on delete and project reassignment).
+    /// Clear parent_id on the task node (called on delete and project reassignment).
     async fn unlink_task(&self, task_id: &str) -> Result<(), MemoryError> {
-        let clean = strip_prefix(task_id);
+        let clean = strip_prefix(task_id).trim_matches('`').to_owned();
         self.db
-            .query("DELETE FROM links WHERE in = type::thing('knowledge_node', $id) AND relation_type = 'child'")
-            .bind(("id", clean.to_owned()))
+            .query("UPDATE type::thing('knowledge_node', $id) SET parent_id = NONE, updated_at = time::now()")
+            .bind(("id", clean))
             .await
             .map_err(|e| MemoryError::Storage(format!("task unlink: {e}")))?;
         Ok(())
