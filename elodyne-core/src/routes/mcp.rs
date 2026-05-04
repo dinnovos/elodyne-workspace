@@ -1431,7 +1431,7 @@ async fn dispatch(
                 project_id,
             };
 
-            match state.learnings.update(&id, patch).await.map_err(|e| e.to_string())? {
+            match state.learnings.update(&id, &state.user_id, patch).await.map_err(|e| e.to_string())? {
                 Some(l) => Ok(format!("Updated learning '{}' ({}/{})", l.id, l.scope, l.category)),
                 None    => Err(format!("learning '{id}' not found")),
             }
@@ -1439,7 +1439,7 @@ async fn dispatch(
 
         "learning_delete" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            match state.learnings.delete(&id).await.map_err(|e| e.to_string())? {
+            match state.learnings.delete(&id, &state.user_id).await.map_err(|e| e.to_string())? {
                 true  => Ok(format!("Deleted learning '{id}'")),
                 false => Err(format!("learning '{id}' not found")),
             }

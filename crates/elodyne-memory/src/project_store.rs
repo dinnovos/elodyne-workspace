@@ -417,6 +417,17 @@ impl ProjectStore {
             .map_err(|e| MemoryError::Storage(format!("cascade delete links failed: {e}")))?;
 
         // Remove learnings and sessions tied to this project.
+        // work_session_logs must be deleted before work_sessions (FK-like dependency).
+        self.db
+            .query(
+                "DELETE FROM work_session_logs
+                 WHERE session_id IN (
+                     SELECT VALUE meta::id(id) FROM work_sessions WHERE project_id = $pid
+                 )",
+            )
+            .bind(("pid", id.to_string()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("cascade delete work_session_logs failed: {e}")))?;
         for table in ["agent_learnings", "work_sessions"] {
             self.db
                 .query(format!("DELETE FROM {table} WHERE project_id = $pid"))

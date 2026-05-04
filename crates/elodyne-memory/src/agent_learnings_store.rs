@@ -175,6 +175,9 @@ impl AgentLearningsStore {
     /// When `project_id` is set, returns the union of learnings with that
     /// project_id and learnings with scope="global" for the same user.
     pub async fn list(&self, filter: LearningFilter) -> Result<Vec<AgentLearning>, MemoryError> {
+        if let Some(s) = &filter.scope {
+            validate_scope(s)?;
+        }
         let limit = filter.limit.unwrap_or(20).min(100);
         let uid   = filter.user_id.clone();
 
@@ -287,12 +290,27 @@ impl AgentLearningsStore {
 
     pub async fn update(
         &self,
-        id:    &str,
-        patch: PatchAgentLearning,
+        id:      &str,
+        user_id: &str,
+        patch:   PatchAgentLearning,
     ) -> Result<Option<AgentLearning>, MemoryError> {
         if let Some(c) = &patch.content  { validate_content(c)?; }
         if let Some(c) = &patch.category { validate_category(c)?; }
         if let Some(s) = &patch.scope    { validate_scope(s)?; }
+
+        // Validate scope/project_id consistency when both are changing together.
+        if let Some(scope) = &patch.scope {
+            if scope == "project" && matches!(&patch.project_id, Some(None)) {
+                return Err(MemoryError::Storage(
+                    "project_id is required when scope = \"project\"".into(),
+                ));
+            }
+            if scope == "global" && matches!(&patch.project_id, Some(Some(_))) {
+                return Err(MemoryError::Storage(
+                    "project_id must not be set when scope = \"global\"".into(),
+                ));
+            }
+        }
 
         let mut sets: Vec<&str> = Vec::new();
         if patch.content.is_some()    { sets.push("content = $content"); }
@@ -305,11 +323,13 @@ impl AgentLearningsStore {
         }
 
         let sql = format!(
-            "UPDATE type::thing('agent_learnings', $id) SET {} RETURN AFTER",
+            "UPDATE type::thing('agent_learnings', $id) SET {} WHERE user_id = $uid RETURN AFTER",
             sets.join(", ")
         );
 
-        let mut q = self.db.query(sql).bind(("id", id.to_string()));
+        let mut q = self.db.query(sql)
+            .bind(("id",  id.to_string()))
+            .bind(("uid", user_id.to_string()));
         if let Some(v) = patch.content    { q = q.bind(("content",    v.trim().to_string())); }
         if let Some(v) = patch.category   { q = q.bind(("category",   v)); }
         if let Some(v) = patch.scope      { q = q.bind(("scope",      v)); }
@@ -324,10 +344,11 @@ impl AgentLearningsStore {
         Ok(rows.into_iter().next().map(AgentLearning::from))
     }
 
-    pub async fn delete(&self, id: &str) -> Result<bool, MemoryError> {
+    pub async fn delete(&self, id: &str, user_id: &str) -> Result<bool, MemoryError> {
         let mut res = self.db
-            .query("DELETE type::thing('agent_learnings', $id) RETURN BEFORE")
-            .bind(("id", id.to_string()))
+            .query("DELETE type::thing('agent_learnings', $id) WHERE user_id = $uid RETURN BEFORE")
+            .bind(("id",  id.to_string()))
+            .bind(("uid", user_id.to_string()))
             .await
             .map_err(|e| MemoryError::Storage(format!("agent_learnings delete failed: {e}")))?;
 

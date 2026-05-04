@@ -276,12 +276,13 @@ impl WorkSessionStore {
     }
 
     /// Update last_activity_at to prevent TTL expiry.
+    /// Debounced: only writes to DB if the last activity was more than 30s ago.
     pub async fn touch(&self, id: &str, user_id: &str) -> Result<(), MemoryError> {
         self.db
             .query(
                 "UPDATE type::thing('work_sessions', $id)
                  SET last_activity_at = time::now()
-                 WHERE user_id = $uid",
+                 WHERE user_id = $uid AND last_activity_at < time::now() - 30s",
             )
             .bind(("id",  id.to_string()))
             .bind(("uid", user_id.to_string()))
@@ -447,7 +448,8 @@ impl WorkSessionStore {
             .query(
                 "SELECT * FROM work_session_logs
                  WHERE session_id = $sid AND user_id = $uid
-                 ORDER BY created_at ASC",
+                 ORDER BY created_at ASC
+                 LIMIT 1000",
             )
             .bind(("sid", session_id.to_string()))
             .bind(("uid", user_id.to_string()))
@@ -458,5 +460,21 @@ impl WorkSessionStore {
             .map_err(|e| MemoryError::Storage(format!("work_session_logs list deserialize: {e}")))?;
 
         Ok(rows.into_iter().map(WorkSessionLog::from).collect())
+    }
+
+    /// Delete all work_session_logs for sessions belonging to a project.
+    /// Called by ProjectStore::delete() before deleting the work_sessions themselves.
+    pub async fn delete_logs_by_project(&self, project_id: &str) -> Result<(), MemoryError> {
+        self.db
+            .query(
+                "DELETE FROM work_session_logs
+                 WHERE session_id IN (
+                     SELECT VALUE meta::id(id) FROM work_sessions WHERE project_id = $pid
+                 )",
+            )
+            .bind(("pid", project_id.to_string()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("work_session_logs delete_by_project failed: {e}")))?;
+        Ok(())
     }
 }

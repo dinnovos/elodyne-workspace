@@ -17,6 +17,13 @@ use crate::surreal_db::{SurrealDb, rebuild_span_vector_index};
 use crate::traits::MemoryError;
 
 // ---------------------------------------------------------------------------
+// Limits
+// ---------------------------------------------------------------------------
+
+const MAX_SUMMARY_LEN: usize = 2_000;
+const MAX_CONTENT_LEN: usize = 50_000;
+
+// ---------------------------------------------------------------------------
 // Public types
 // ---------------------------------------------------------------------------
 
@@ -150,6 +157,16 @@ impl SpanBuffer {
                 self.embedding_dim
             )));
         }
+        if topic.summary.len() > MAX_SUMMARY_LEN {
+            return Err(MemoryError::Storage(format!(
+                "summary exceeds {MAX_SUMMARY_LEN} bytes"
+            )));
+        }
+        if topic.content.len() > MAX_CONTENT_LEN {
+            return Err(MemoryError::Storage(format!(
+                "content exceeds {MAX_CONTENT_LEN} bytes"
+            )));
+        }
 
         let span_id = Uuid::new_v4().to_string();
         let sid = span_id.clone();
@@ -226,6 +243,7 @@ impl SpanBuffer {
         scope_filter: &[&str],
         limit: usize,
     ) -> Result<Vec<SearchHit>, MemoryError> {
+        let limit = limit.min(200);
         if query_embedding.len() != self.embedding_dim {
             return Err(MemoryError::Embedding(format!(
                 "query embedding length {} != schema dim {}",
@@ -282,6 +300,7 @@ impl SpanBuffer {
         user_id: &str,
         limit: usize,
     ) -> Result<Vec<BufferEntry>, MemoryError> {
+        let limit = limit.min(500);
         let user_id = user_id.to_owned();
         let mut res = self
             .db

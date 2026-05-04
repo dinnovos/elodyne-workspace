@@ -174,7 +174,7 @@ pub fn build_context_file(
     ));
 
     // Project metadata
-    let meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", project.name, project.id);
+    let meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", sanitize_md(&project.name), project.id);
     sections.push(meta);
 
     // Learnings from agent sessions
@@ -461,7 +461,7 @@ fn build_agents_md(project: &Project, learnings: &[AgentLearning], server_url: &
         server_url = server_url,
     ));
 
-    let meta = format!("## Project\n- **project_id**: `{}`", project.id);
+    let meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", sanitize_md(&project.name), project.id);
     sections.push(meta);
 
     let learning_sections = format_learnings(learnings, false);
@@ -486,6 +486,9 @@ fn build_agents_md(project: &Project, learnings: &[AgentLearning], server_url: &
 // Helpers
 // ---------------------------------------------------------------------------
 
+const MAX_LEARNINGS_PER_CATEGORY: usize = 10;
+const MAX_FORMAT_LEARNINGS_CHARS: usize = 20_000;
+
 fn format_learnings(learnings: &[AgentLearning], skip_conventions: bool) -> String {
     let categories: &[(&str, &str)] = &[
         ("convention", "## Learned Conventions"),
@@ -505,11 +508,24 @@ fn format_learnings(learnings: &[AgentLearning], skip_conventions: bool) -> Stri
         if group.is_empty() {
             continue;
         }
-        let items: Vec<String> = group.iter().map(|l| format!("- {}", l.content)).collect();
+        let items: Vec<String> = group
+            .iter()
+            .take(MAX_LEARNINGS_PER_CATEGORY)
+            .map(|l| format!("- {}", l.content))
+            .collect();
         sections.push(format!("{header}\n\n{}", items.join("\n")));
     }
 
-    sections.join("\n\n")
+    let out = sections.join("\n\n");
+    if out.len() > MAX_FORMAT_LEARNINGS_CHARS {
+        out.chars().take(MAX_FORMAT_LEARNINGS_CHARS).collect()
+    } else {
+        out
+    }
+}
+
+fn sanitize_md(name: &str) -> String {
+    name.replace('`', "'").replace('[', "(").replace(']', ")")
 }
 
 fn slugify(name: &str) -> String {

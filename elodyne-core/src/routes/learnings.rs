@@ -226,7 +226,7 @@ pub async fn update(
         project_id: body.project_id,
     };
 
-    match state.learnings.update(&id, patch).await {
+    match state.learnings.update(&id, &state.user_id, patch).await {
         Ok(Some(l)) => {
             broadcast_data_changed(&state.canvas_channel, "learnings");
             (StatusCode::OK, Json(serde_json::json!(l))).into_response()
@@ -244,7 +244,7 @@ pub async fn delete(
     State(state): State<AppState>,
     Path(id):     Path<String>,
 ) -> impl IntoResponse {
-    match state.learnings.delete(&id).await {
+    match state.learnings.delete(&id, &state.user_id).await {
         Ok(true) => {
             broadcast_data_changed(&state.canvas_channel, "learnings");
             (StatusCode::NO_CONTENT, "").into_response()

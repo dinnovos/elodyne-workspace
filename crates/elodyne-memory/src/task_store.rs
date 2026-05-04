@@ -193,11 +193,11 @@ impl TaskStore {
             conditions.push("tags CONTAINSANY $tags".to_string());
         }
 
-        let limit_clause = limit.map(|l| format!(" LIMIT {l}")).unwrap_or_default();
+        let effective_limit = limit.unwrap_or(500).min(1000);
         let sql = format!(
-            "SELECT * FROM knowledge_node WHERE {} ORDER BY properties.task_status, properties.position ASC{}",
+            "SELECT * FROM knowledge_node WHERE {} ORDER BY properties.task_status, properties.position ASC LIMIT {}",
             conditions.join(" AND "),
-            limit_clause,
+            effective_limit,
         );
 
         let mut q = self.db.query(sql).bind(("uid", user_id.to_string()));

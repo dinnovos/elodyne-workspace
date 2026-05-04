@@ -186,9 +186,10 @@ impl MemoryFilter {
 
 /// Abstract interface for memory storage and retrieval.
 ///
-/// Implemented by `SemanticStore` for vector-based semantic memory.
-/// Each method is async to support embedding operations and future
-/// persistent backends.
+/// Design-forward trait: defined for future implementors (e.g. a cloud-backed
+/// semantic store, a hybrid graph+vector store). Currently has no production
+/// implementors — callers use concrete store types directly. Kept here as a
+/// stable contract so new backends can be wired in without API changes.
 pub trait Memory: Send + Sync {
     /// Store a memory entry. Returns the entry ID.
     fn store(
