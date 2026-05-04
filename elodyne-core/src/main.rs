@@ -31,7 +31,7 @@ mod agent_config;
 mod routes;
 mod state;
 
-use routes::{admin, canvas, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, terminal, users, work_sessions};
+use routes::{admin, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -87,6 +87,7 @@ async fn main() -> anyhow::Result<()> {
         canvas_state:   canvas::new_canvas_state(),
         pending_layout: canvas::new_pending_layout(),
         tool_semaphore: Arc::new(Semaphore::new(8)),
+        port,
     };
 
     let cors = CorsLayer::new()
@@ -121,6 +122,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/knowledge/graph",                 get(knowledge::get_full_graph))
         .route("/api/v1/knowledge/graph/{id}/local",       get(knowledge::get_local_graph))
         .route("/api/v1/knowledge/stats",                 get(knowledge::get_stats))
+        .route("/api/v1/knowledge/tree",                  get(knowledge::get_tree))
+        .route("/api/v1/knowledge/inbox",                 get(knowledge::get_inbox))
         .route("/api/v1/knowledge/daily/{date}",           get(knowledge::get_or_create_daily))
         // Projects (master)
         .route("/api/v1/projects",                 get(projects::list).post(projects::create))
@@ -156,6 +159,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/work-sessions/{id}/logs",  get(work_sessions::get_logs))
         // User profile + onboarding
         .route("/api/v1/user",                            get(users::get_user).post(users::create_user).patch(users::update_user))
+        // Claude Code integration (MCP + skill registration)
+        .route("/api/v1/claude/status",                   get(claude_integration::get_status))
+        .route("/api/v1/claude/connect",                  post(claude_integration::connect))
         // Admin / dev tools
         .route("/api/v1/admin/reset",                     post(admin::reset))
         // MCP REST (debug)
@@ -251,3 +257,4 @@ fn write_mcp_config(port: u16) {
         Err(e) => tracing::warn!("mcp-config: serialize failed: {e}"),
     }
 }
+

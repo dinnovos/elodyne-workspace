@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod canvas;
+pub mod claude_integration;
 pub mod hooks;
 pub mod kanban;
 pub mod knowledge;

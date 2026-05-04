@@ -1,0 +1,213 @@
+/* ── Claude connection badge (titlebar pill) ─────────────────────────────── */
+
+.claude-badge-wrapper {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.claude-badge {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  font-size: 10px;
+  font-weight: 500;
+  flex-shrink: 0;
+  cursor: default;
+  background: transparent;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.claude-badge-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.claude-badge-label {
+  pointer-events: none;
+}
+
+/* Connected: subtle green, non-interactive */
+.claude-badge--connected {
+  color: var(--color-green, #10b981);
+  border-color: color-mix(in srgb, var(--color-green, #10b981) 30%, transparent);
+  background: color-mix(in srgb, var(--color-green, #10b981) 7%, transparent);
+}
+
+.claude-badge--connected .claude-badge-dot {
+  animation: claude-dot-pulse 2.4s ease-in-out infinite;
+}
+
+/* Disconnected: amber, clickable button */
+.claude-badge--disconnected {
+  color: var(--color-amber, #f59e0b);
+  border-color: color-mix(in srgb, var(--color-amber, #f59e0b) 30%, transparent);
+  background: color-mix(in srgb, var(--color-amber, #f59e0b) 7%, transparent);
+  cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+
+.claude-badge--disconnected:hover {
+  background: color-mix(in srgb, var(--color-amber, #f59e0b) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-amber, #f59e0b) 50%, transparent);
+}
+
+@keyframes claude-dot-pulse {
+  0%, 100% { opacity: 1;    transform: scale(1);    }
+  50%       { opacity: 0.4; transform: scale(0.75); }
+}
+
+/* ── Popover ─────────────────────────────────────────────────────────────── */
+
+.claude-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  width: 300px;
+  background: var(--bg-surface, #1e1e2e);
+  border: 1px solid var(--border-default, rgba(255,255,255,0.08));
+  border-radius: var(--radius-lg, 10px);
+  padding: 14px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.claude-popover-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.claude-popover-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* Status checklist */
+.claude-popover-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.claude-popover-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.claude-popover-check span {
+  font-size: 12px;
+  color: var(--text-muted);
+  width: 14px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.claude-popover-check.ok {
+  color: var(--color-green, #10b981);
+}
+
+.claude-popover-check.ok span {
+  color: var(--color-green, #10b981);
+}
+
+.claude-popover-check code {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  background: var(--bg-overlay, rgba(255,255,255,0.06));
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+/* Connect button */
+.claude-popover-connect-btn {
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-radius: var(--radius-md, 6px);
+  background: var(--accent, #6366f1);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity var(--dur-fast);
+}
+
+.claude-popover-connect-btn:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.claude-popover-connect-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Manual toggle */
+.claude-popover-manual-toggle {
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font-size: 10px;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  transition: color var(--dur-fast);
+}
+
+.claude-popover-manual-toggle:hover {
+  color: var(--text-primary);
+}
+
+/* Manual instructions */
+.claude-popover-manual {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--border-default, rgba(255,255,255,0.08));
+  padding-top: 10px;
+}
+
+.claude-popover-manual p {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.4;
+}
+
+.claude-popover-manual pre {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  background: var(--bg-overlay, rgba(255,255,255,0.06));
+  border: 1px solid var(--border-default, rgba(255,255,255,0.08));
+  border-radius: var(--radius-sm, 4px);
+  padding: 8px;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-secondary, rgba(255,255,255,0.7));
+}
+
+.claude-popover-manual code {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  background: var(--bg-overlay, rgba(255,255,255,0.06));
+  padding: 1px 4px;
+  border-radius: 3px;
+}

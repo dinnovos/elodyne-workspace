@@ -3,6 +3,7 @@ import { useVoice } from "../voice/VoiceContext";
 import { useTitleBar } from "./useTitleBar";
 import { useAgentPresence } from "../canvas/sync/agentPresenceStore";
 import type { AgentSlot } from "../canvas/sync/agentPresenceStore";
+import { ClaudeStatusBadge } from "./ClaudeStatus";
 import "./TitleBar.css";
 
 const SESSION_ID = "titlebar-voice";
@@ -169,6 +170,7 @@ export function TitleBar() {
       </div>
 
       <AgentIndicatorGroup />
+      <ClaudeStatusBadge />
       <VoiceButton />
 
       <div className="app-titlebar-controls">
