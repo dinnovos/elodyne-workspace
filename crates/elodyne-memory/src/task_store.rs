@@ -393,11 +393,12 @@ impl TaskStore {
     ///
     /// IDs must be valid UUIDs; statuses must be one of "todo"/"doing"/"done".
     /// Uses string interpolation inside the transaction (`SurrealDB` bind variables
-    /// are not supported inside BEGIN/COMMIT blocks) — safe because both values
+    /// are not supported inside BEGIN/COMMIT blocks) — safe because all values
     /// are validated against strict allowlists before reaching this code.
-    pub async fn reorder_tasks(&self, items: &[(String, i64, String)]) -> Result<(), MemoryError> {
+    pub async fn reorder_tasks(&self, user_id: &str, items: &[(String, i64, String)]) -> Result<(), MemoryError> {
         if items.is_empty() { return Ok(()); }
 
+        parse_uuid(user_id)?;
         for (id, _pos, status) in items {
             parse_uuid(id)?;
             validate_task_status(status)?;
@@ -407,7 +408,7 @@ impl TaskStore {
         for (id, position, status) in items {
             writeln!(
                 sql,
-                "UPDATE type::thing('knowledge_node', '{id}') SET properties.task_status = '{status}', properties.position = {position}, updated_at = time::now();"
+                "UPDATE type::thing('knowledge_node', '{id}') SET properties.task_status = '{status}', properties.position = {position}, updated_at = time::now() WHERE user_id = '{user_id}';"
             ).expect("write to String is infallible");
         }
         sql.push_str("COMMIT TRANSACTION;");
@@ -835,7 +836,7 @@ mod tests {
         let t2 = store.create_task(new_task("T2")).await.unwrap();
 
         // Swap positions.
-        store.reorder_tasks(&[
+        store.reorder_tasks(USER, &[
             (t1.id.clone(), 1, "todo".into()),
             (t2.id.clone(), 0, "todo".into()),
         ]).await.unwrap();

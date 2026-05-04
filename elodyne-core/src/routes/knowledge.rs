@@ -21,7 +21,8 @@ use axum::response::{IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
-    KnowledgeNode, NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType, TreeNode,
+    KnowledgeNode, MemoryError, NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType,
+    TreeNode,
 };
 
 use crate::state::AppState;
@@ -58,6 +59,14 @@ fn bad_request(msg: impl ToString) -> (StatusCode, Json<serde_json::Value>) {
 /// kept for callers that already use the named function.
 pub fn broadcast_knowledge_changed(channel: &crate::routes::canvas::CanvasChannel) {
     crate::routes::canvas::broadcast_data_changed(channel, "knowledge");
+}
+
+/// Returns the node only when it belongs to the current user; treats other-user nodes as 404.
+async fn get_node_for_user(state: &AppState, id: &str) -> Result<Option<KnowledgeNode>, MemoryError> {
+    match state.store.get_node(id).await? {
+        Some(node) if node.user_id == state.user_id => Ok(Some(node)),
+        _ => Ok(None),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -143,6 +152,7 @@ pub async fn list_nodes(
     Query(q): Query<ListNodesQuery>,
 ) -> impl IntoResponse {
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
+    let limit = Some(q.limit.unwrap_or(200).min(1000));
     let filter = NodeFilter {
         user_id: Some(uid),
         node_type: q.node_type,
@@ -150,7 +160,7 @@ pub async fn list_nodes(
         status: q.status,
         title_contains: q.title_contains,
         project_id: q.project_id,
-        limit: q.limit,
+        limit,
         offset: q.offset,
     };
     match state.store.list_nodes(filter).await {
@@ -177,6 +187,9 @@ pub async fn create_node(
         Ok(t) => t,
         Err(e) => return bad_request(e).into_response(),
     };
+    if node_type == NodeType::Project {
+        return bad_request("use POST /api/v1/projects to create project nodes").into_response();
+    }
     let user_id = body.user_id.unwrap_or_else(|| state.user_id.clone());
     let new_node = NewKnowledgeNode {
         title: body.title,
@@ -207,7 +220,7 @@ pub async fn create_node(
 
 /// GET /api/v1/knowledge/nodes/:id
 pub async fn get_node(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
-    match state.store.get_node(&id).await {
+    match get_node_for_user(&state, &id).await {
         Ok(Some(node)) => match serde_json::to_value(node) {
             Ok(v) => (StatusCode::OK, Json(v)).into_response(),
             Err(e) => internal_error(e).into_response(),
@@ -275,6 +288,11 @@ pub async fn archive_node(State(state): State<AppState>, Path(id): Path<String>)
 
 /// GET /api/v1/knowledge/nodes/:id/edges
 pub async fn get_edges(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    match get_node_for_user(&state, &id).await {
+        Ok(None)    => return not_found(format!("node {id} not found")).into_response(),
+        Err(e)      => return internal_error(e).into_response(),
+        Ok(Some(_)) => {}
+    }
     match state.store.get_edges(&id).await {
         Ok(edges) => {
             let count = edges.len();
@@ -286,6 +304,11 @@ pub async fn get_edges(State(state): State<AppState>, Path(id): Path<String>) ->
 
 /// GET /api/v1/knowledge/nodes/:id/backlinks
 pub async fn get_backlinks(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    match get_node_for_user(&state, &id).await {
+        Ok(None)    => return not_found(format!("node {id} not found")).into_response(),
+        Err(e)      => return internal_error(e).into_response(),
+        Ok(Some(_)) => {}
+    }
     match state.store.get_backlinks(&id).await {
         Ok(links) => {
             let count = links.len();
@@ -304,6 +327,21 @@ pub async fn create_link(
         Ok(r) => r,
         Err(e) => return bad_request(e).into_response(),
     };
+    // Verify both endpoint nodes belong to the current user.
+    let (from_check, to_check) = tokio::join!(
+        get_node_for_user(&state, &body.from_id),
+        get_node_for_user(&state, &body.to_id),
+    );
+    match from_check {
+        Ok(None)    => return not_found(format!("node {} not found", body.from_id)).into_response(),
+        Err(e)      => return internal_error(e).into_response(),
+        Ok(Some(_)) => {}
+    }
+    match to_check {
+        Ok(None)    => return not_found(format!("node {} not found", body.to_id)).into_response(),
+        Err(e)      => return internal_error(e).into_response(),
+        Ok(Some(_)) => {}
+    }
     match state.store.create_link(&body.from_id, &body.to_id, relation, None).await {
         Ok(link) => {
             broadcast_knowledge_changed(&state.canvas_channel);
@@ -318,6 +356,18 @@ pub async fn create_link(
 
 /// DELETE /api/v1/knowledge/links/:id
 pub async fn delete_link(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    // Verify the link's source node belongs to the current user before deleting.
+    match state.store.get_link_by_id(&id).await {
+        Err(e) => return internal_error(e).into_response(),
+        Ok(None) => return not_found(format!("link {id} not found")).into_response(),
+        Ok(Some(link)) => {
+            match get_node_for_user(&state, &link.from_id).await {
+                Ok(None) => return not_found(format!("link {id} not found")).into_response(),
+                Err(e)   => return internal_error(e).into_response(),
+                Ok(Some(_)) => {}
+            }
+        }
+    }
     match state.store.delete_link(&id).await {
         Ok(true) => {
             broadcast_knowledge_changed(&state.canvas_channel);
@@ -379,6 +429,11 @@ pub async fn get_local_graph(
     Path(id): Path<String>,
     Query(q): Query<LocalGraphQuery>,
 ) -> impl IntoResponse {
+    match get_node_for_user(&state, &id).await {
+        Ok(None)    => return not_found(format!("node {id} not found")).into_response(),
+        Err(e)      => return internal_error(e).into_response(),
+        Ok(Some(_)) => {}
+    }
     let depth = q.depth.unwrap_or(2);
     match state.store.get_local_graph(&id, depth).await {
         Ok(graph) => match serde_json::to_value(graph) {

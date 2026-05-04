@@ -17,6 +17,7 @@ use serde::Deserialize;
 
 use elodyne_memory::{NewKanbanTask, PatchKanbanTask};
 
+use crate::routes::canvas::broadcast_data_changed;
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -177,7 +178,10 @@ pub async fn create_task(
     };
 
     match state.tasks.create_task(input).await {
-        Ok(t)  => (StatusCode::CREATED, Json(serde_json::json!(t))).into_response(),
+        Ok(t)  => {
+            broadcast_data_changed(&state.canvas_channel, "kanban");
+            (StatusCode::CREATED, Json(serde_json::json!(t))).into_response()
+        }
         Err(e) => store_err(e).into_response(),
     }
 }
@@ -200,7 +204,10 @@ pub async fn update_task(
     match state.tasks.update_task(&id, &state.user_id, patch).await {
         Err(e)         => store_err(e).into_response(),
         Ok(None)       => not_found().into_response(),
-        Ok(Some(task)) => (StatusCode::OK, Json(serde_json::json!(task))).into_response(),
+        Ok(Some(task)) => {
+            broadcast_data_changed(&state.canvas_channel, "kanban");
+            (StatusCode::OK, Json(serde_json::json!(task))).into_response()
+        }
     }
 }
 
@@ -217,7 +224,10 @@ pub async fn move_task(
     match state.tasks.move_task(&id, &state.user_id, &body.task_status).await {
         Err(e)         => store_err(e).into_response(),
         Ok(None)       => not_found().into_response(),
-        Ok(Some(task)) => (StatusCode::OK, Json(serde_json::json!(task))).into_response(),
+        Ok(Some(task)) => {
+            broadcast_data_changed(&state.canvas_channel, "kanban");
+            (StatusCode::OK, Json(serde_json::json!(task))).into_response()
+        }
     }
 }
 
@@ -234,8 +244,11 @@ pub async fn reorder_tasks(
         .map(|i| (i.id, i.position, i.task_status))
         .collect();
 
-    match state.tasks.reorder_tasks(&items).await {
-        Ok(())  => StatusCode::NO_CONTENT.into_response(),
+    match state.tasks.reorder_tasks(&state.user_id, &items).await {
+        Ok(())  => {
+            broadcast_data_changed(&state.canvas_channel, "kanban");
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(e)  => store_err(e).into_response(),
     }
 }
@@ -245,9 +258,12 @@ pub async fn delete_task(
     Path(id): Path<String>,
 ) -> impl IntoResponse {
     match state.tasks.delete_task(&id, &state.user_id).await {
-        Err(e)       => store_err(e).into_response(),
-        Ok(false)    => not_found().into_response(),
-        Ok(true)     => StatusCode::NO_CONTENT.into_response(),
+        Err(e)    => store_err(e).into_response(),
+        Ok(false) => not_found().into_response(),
+        Ok(true)  => {
+            broadcast_data_changed(&state.canvas_channel, "kanban");
+            StatusCode::NO_CONTENT.into_response()
+        }
     }
 }
 

@@ -448,8 +448,10 @@ pub async fn session_end(
         }
     };
 
+    const MAX_SUMMARY_CHARS: usize = 50_000;
+    let summary_str: Option<String> = req.summary.map(|s| s.chars().take(MAX_SUMMARY_CHARS).collect());
     if let Err(e) = state.work_sessions
-        .complete(&ws.id, &state.user_id, "completed", req.summary.as_deref())
+        .complete(&ws.id, &state.user_id, "completed", summary_str.as_deref())
         .await
     {
         tracing::warn!(error = %e, "session-end: failed to complete WorkSession");

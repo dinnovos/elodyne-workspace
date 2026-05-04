@@ -777,6 +777,23 @@ impl KnowledgeStore {
         Ok(!records.is_empty())
     }
 
+    /// Fetch a single link by ID. Returns None when the link does not exist.
+    pub async fn get_link_by_id(&self, id: &str) -> Result<Option<KnowledgeLink>, MemoryError> {
+        let clean = strip_table_prefix(id).to_owned();
+        let mut res = self
+            .db
+            .query("SELECT * FROM type::thing('links', $id)")
+            .bind(("id", clean))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("get_link_by_id failed: {e}")))?;
+
+        let records: Vec<LinkRecord> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("get_link_by_id deserialize: {e}")))?;
+
+        Ok(records.into_iter().next().map(LinkRecord::into_link))
+    }
+
     /// Get outgoing links from a node.
     pub async fn get_edges(&self, node_id: &str) -> Result<Vec<KnowledgeLink>, MemoryError> {
         let clean = strip_table_prefix(node_id).to_owned();

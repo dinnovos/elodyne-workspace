@@ -21,6 +21,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 const TOOL_CALL_TIMEOUT_SECS: u64 = 30;
+const MAX_CONCURRENT_SESSIONS: usize = 50;
+const ALLOWED_METHODS: &[&str] = &["initialize", "tools/list", "tools/call", "notifications/initialized"];
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -83,7 +85,6 @@ pub fn new_sessions() -> McpSessions {
 
 #[derive(Debug, Deserialize)]
 struct McpRequest {
-    #[allow(dead_code)]
     jsonrpc: String,
     id: Option<Value>,
     method: String,
@@ -137,7 +138,28 @@ pub async fn mcp_sse_handler(
     let session_id = Uuid::new_v4().to_string();
     let (tx, rx) = mpsc::unbounded_channel::<String>();
 
-    state.mcp_sessions.lock().await.insert(session_id.clone(), tx);
+    {
+        let mut sessions = state.mcp_sessions.lock().await;
+        if sessions.len() >= MAX_CONCURRENT_SESSIONS {
+            tracing::warn!(
+                limit = MAX_CONCURRENT_SESSIONS,
+                "MCP SSE: max concurrent sessions reached, rejecting new connection"
+            );
+            // Return an SSE stream that immediately sends an error and closes.
+            let error_event = futures::stream::once(async {
+                Ok::<Event, Infallible>(
+                    Event::default().event("error").data("max connections reached"),
+                )
+            });
+            let dummy_guard = CleanupStream {
+                inner:      Box::pin(error_event),
+                session_id: session_id.clone(),
+                sessions:   state.mcp_sessions.clone(),
+            };
+            return Sse::new(dummy_guard).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)));
+        }
+        sessions.insert(session_id.clone(), tx);
+    }
     tracing::info!(session_id = %session_id, "MCP SSE session opened");
 
     let endpoint_url = format!("/api/v1/mcp/messages?sessionId={session_id}");
@@ -176,8 +198,28 @@ pub async fn mcp_messages_handler(
         }
     };
 
+    if req.jsonrpc != "2.0" {
+        tracing::warn!(version = %req.jsonrpc, "mcp_sse: unsupported JSON-RPC version");
+        return StatusCode::BAD_REQUEST;
+    }
+
     // Notifications (no id) — no response needed.
     if req.id.is_none() {
+        return StatusCode::ACCEPTED;
+    }
+
+    if !ALLOWED_METHODS.contains(&req.method.as_str()) {
+        tracing::debug!(method = %req.method, "mcp_sse: method not in whitelist");
+        let id = req.id.clone().unwrap_or(Value::Null);
+        let resp = McpResponse::err(id, -32601, format!("method not found: {}", req.method));
+        let json_str = serde_json::to_string(&resp).unwrap_or_default();
+        let send_result = {
+            let sessions = state.mcp_sessions.lock().await;
+            sessions.get(&query.session_id).map(|tx| tx.send(json_str))
+        };
+        if let Some(Err(_)) = send_result {
+            state.mcp_sessions.lock().await.remove(&query.session_id);
+        }
         return StatusCode::ACCEPTED;
     }
 

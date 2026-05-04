@@ -81,14 +81,14 @@ DEFINE FIELD agent_context   ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD created_at    ON TABLE knowledge_node TYPE datetime;
 DEFINE FIELD updated_at    ON TABLE knowledge_node TYPE datetime;
 
-DEFINE INDEX kn_user_idx           ON TABLE knowledge_node FIELDS user_id;
-DEFINE INDEX kn_status_idx         ON TABLE knowledge_node FIELDS status;
-DEFINE INDEX kn_type_idx           ON TABLE knowledge_node FIELDS node_type;
-DEFINE INDEX kn_user_type_idx      ON TABLE knowledge_node FIELDS user_id, node_type;
-DEFINE INDEX kn_user_stat_idx      ON TABLE knowledge_node FIELDS user_id, status;
-DEFINE INDEX kn_tags_idx           ON TABLE knowledge_node FIELDS tags;
-DEFINE INDEX kn_task_group_proj_idx ON TABLE knowledge_node FIELDS node_type, project_id;
-DEFINE INDEX kn_parent_idx         ON TABLE knowledge_node FIELDS parent_id;
+DEFINE INDEX kn_user_idx      ON TABLE knowledge_node FIELDS user_id;
+DEFINE INDEX kn_status_idx    ON TABLE knowledge_node FIELDS status;
+DEFINE INDEX kn_type_idx      ON TABLE knowledge_node FIELDS node_type;
+DEFINE INDEX kn_user_type_idx ON TABLE knowledge_node FIELDS user_id, node_type;
+DEFINE INDEX kn_user_stat_idx ON TABLE knowledge_node FIELDS user_id, status;
+DEFINE INDEX kn_tags_idx      ON TABLE knowledge_node FIELDS tags;
+DEFINE INDEX kn_project_idx   ON TABLE knowledge_node FIELDS project_id;
+DEFINE INDEX kn_parent_idx    ON TABLE knowledge_node FIELDS parent_id;
 
 DEFINE ANALYZER kn_analyzer TOKENIZERS class FILTERS lowercase, ascii;
 DEFINE INDEX kn_title_fts   ON TABLE knowledge_node
@@ -529,9 +529,17 @@ async fn run_migration_004_drop_projects(db: &Surreal<Db>) -> Result<(), MemoryE
 // HNSW vector index helpers
 // ---------------------------------------------------------------------------
 
+const HNSW_MIN_DIM: usize = 32;
+const HNSW_MAX_DIM: usize = 4096;
+
 /// (Re)create the HNSW vector index on span_buffer for the given embedding
 /// dimension. Called by SpanBuffer when it detects a dimension change.
 pub async fn rebuild_span_vector_index(db: &Surreal<Db>, dim: usize) -> Result<(), MemoryError> {
+    if !(HNSW_MIN_DIM..=HNSW_MAX_DIM).contains(&dim) {
+        return Err(MemoryError::Storage(format!(
+            "invalid HNSW dimension {dim}: must be {HNSW_MIN_DIM}..={HNSW_MAX_DIM}"
+        )));
+    }
     let sql = format!(
         "REMOVE INDEX IF EXISTS span_vector_idx ON TABLE span_buffer;
          DEFINE INDEX span_vector_idx ON TABLE span_buffer FIELDS embedding
@@ -549,6 +557,11 @@ pub async fn rebuild_knowledge_vector_index(
     db: &Surreal<Db>,
     dim: usize,
 ) -> Result<(), MemoryError> {
+    if !(HNSW_MIN_DIM..=HNSW_MAX_DIM).contains(&dim) {
+        return Err(MemoryError::Storage(format!(
+            "invalid HNSW dimension {dim}: must be {HNSW_MIN_DIM}..={HNSW_MAX_DIM}"
+        )));
+    }
     let sql = format!(
         "REMOVE INDEX IF EXISTS kn_vector_idx ON TABLE knowledge_node;
          DEFINE INDEX kn_vector_idx ON TABLE knowledge_node FIELDS embedding
