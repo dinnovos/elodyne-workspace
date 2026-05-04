@@ -584,8 +584,10 @@ impl TaskStore {
 
         let Some(proj) = rows.into_iter().next() else { return Ok(()); };
 
-        // Format: "knowledge_node:<uuid>"
-        let proj_id_str = format!("{}:{}", proj.id.tb, proj.id.id);
+        // Strip backticks that SurrealDB Id::String Display adds around UUIDs with hyphens.
+        let raw_id = proj.id.id.to_string();
+        let clean_id = raw_id.trim_matches('`');
+        let proj_id_str = format!("knowledge_node:{}", clean_id);
 
         let task_clean = strip_prefix(task_id).trim_matches('`').to_owned();
         self.db
