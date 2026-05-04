@@ -25,7 +25,7 @@ import { PROJECT_COLORS, type KanbanProject } from "../../lib/types/project";
 import { ProjectGraphTab } from "./ProjectGraphTab";
 import { ProjectHubTab }   from "./ProjectHubTab";
 import { SessionsTab }     from "./SessionsTab";
-import { listNodes, createNode, createLink } from "../knowledge/api";
+import { listNodes, createNode } from "../knowledge/api";
 import type { KnowledgeNode } from "../knowledge/types";
 import { NODE_TYPE_CONFIG } from "../knowledge/nodeTypeConfig";
 import "./KanbanWidget.css";
@@ -1429,12 +1429,16 @@ export function KanbanWidget({ id, config }: WidgetProps) {
               if (parentNodeId) {
                 try {
                   // The backend already created a project node synchronously.
-                  // Find it instead of creating a duplicate.
+                  // Find it and set parent_id instead of creating a child link.
                   const res = await fetch(`${SERVER_URL}/api/v1/knowledge/nodes?project_id=${encodeURIComponent(project.id)}&node_type=project&limit=1`);
                   const data = await res.json() as { nodes?: { id: string }[] };
                   const nodeId = data.nodes?.[0]?.id
                     ?? (await createNode({ title: name, node_type: "project", project_id: project.id })).id;
-                  await createLink({ from_id: parentNodeId, to_id: nodeId, relation: "parent" });
+                  await fetch(`${SERVER_URL}/api/v1/knowledge/nodes/${nodeId}`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ parent_id: parentNodeId }),
+                  });
                 } catch { /* non-fatal */ }
               }
               kanban.selectProject(project.id);

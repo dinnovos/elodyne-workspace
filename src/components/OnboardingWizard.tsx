@@ -72,6 +72,9 @@ export function OnboardingWizard({ onComplete }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  // ── Step 4: Claude Code integration consent ──
+  const [claudeConsent, setClaudeConsent] = useState(true);
+
   // ── Guard against double-click on finish ──
   const finishCalled  = useRef(false);
 
@@ -120,6 +123,20 @@ export function OnboardingWizard({ onComplete }: Props) {
     setLoading(true);
     setError("");
     try {
+      // Structural MOC nodes always created — parent_id links them to root
+      const structuralNodes = [
+        { title: "Conocimiento", content: "Todo lo que aprendo y descubro.", node_type: "moc", tags: ["estructura"] },
+        { title: "Personas",     content: "Contactos, colaboradores y relaciones.", node_type: "moc", tags: ["estructura"] },
+        { title: "Inbox",        content: "Nodos sin clasificar. Revisa y mueve al lugar correcto.", node_type: "concept", tags: ["__inbox__"] },
+      ];
+
+      for (const s of structuralNodes) {
+        await apiPost<KnowledgeNode>("/api/v1/knowledge/nodes", {
+          ...s, user_id: "local-user", parent_id: rootNodeId.current,
+        });
+      }
+
+      // User-selected area nodes
       const allAreas = [
         ...PRESET_AREAS.filter(a => selectedAreas.includes(a.label)),
         ...customAreas.filter(a => selectedAreas.includes(a.label)),
@@ -131,14 +148,10 @@ export function OnboardingWizard({ onComplete }: Props) {
         const node = await apiPost<KnowledgeNode>("/api/v1/knowledge/nodes", {
           title:     area.label,
           content:   `Área de vida: ${area.label}`,
-          node_type: "concept",
+          node_type: "moc",
           tags:      ["área-de-vida"],
           user_id:   "local-user",
-        });
-        await apiPost("/api/v1/knowledge/links", {
-          from_id:       rootNodeId.current,
-          to_id:         node.id,
-          relation_type: "child",
+          parent_id: rootNodeId.current,
         });
         created.push({ label: area.label, id: node.id });
       }
@@ -185,12 +198,15 @@ export function OnboardingWizard({ onComplete }: Props) {
     }
   }
 
-  async function handleFinish() {
+  async function handleFinish(connectClaude: boolean) {
     if (finishCalled.current) return;
     finishCalled.current = true;
     setLoading(true);
     try {
       await updateUser({ onboarding_completed: true });
+      if (connectClaude) {
+        await apiPost("/api/v1/claude/connect", {});
+      }
       addWidget("knowledge", [60, 60], [860, 580]);
       addWidget("kanban",    [960, 60], [700, 580],
         createdProjectId.current ? { initialProjectId: createdProjectId.current } : {},
@@ -396,13 +412,47 @@ export function OnboardingWizard({ onComplete }: Props) {
               ])}
             </div>
           </div>
-          <div className="onboarding-footer" style={{ justifyContent: "flex-end" }}>
+
+          <div className="onboarding-claude-section">
+            <label className="onboarding-claude-toggle">
+              <input
+                type="checkbox"
+                checked={claudeConsent}
+                onChange={e => setClaudeConsent(e.target.checked)}
+              />
+              <span className="onboarding-claude-toggle-text">
+                Configurar Claude Code automáticamente
+              </span>
+            </label>
+            <ul className="onboarding-claude-items">
+              <li>Registrar Elodyne como MCP global (disponible en todos los proyectos)</li>
+              <li>Instalar el skill <code>/elodyne</code> en Claude Code</li>
+            </ul>
+            {!claudeConsent && (
+              <p className="onboarding-claude-manual">
+                Puedes conectarlo después desde la barra de título, o manualmente:<br />
+                <code>claude mcp add --scope user --transport sse elodyne http://localhost:3335/api/v1/mcp/sse</code>
+              </p>
+            )}
+          </div>
+
+          <div className="onboarding-footer">
             <button
-              className="onboarding-btn-primary"
-              onClick={handleFinish}
+              className="onboarding-btn-ghost"
+              onClick={() => void handleFinish(false)}
               disabled={loading}
             >
-              {loading ? <><span className="onboarding-spinner" />Abriendo...</> : "Explorar mi grafo →"}
+              Omitir
+            </button>
+            <button
+              className="onboarding-btn-primary"
+              onClick={() => void handleFinish(claudeConsent)}
+              disabled={loading}
+            >
+              {loading
+                ? <><span className="onboarding-spinner" />{claudeConsent ? "Conectando..." : "Abriendo..."}</>
+                : claudeConsent ? "Autorizar y explorar →" : "Explorar mi grafo →"
+              }
             </button>
           </div>
         </>
