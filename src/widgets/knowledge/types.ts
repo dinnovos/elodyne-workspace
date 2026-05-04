@@ -22,7 +22,15 @@ export type RelationType =
 
 export type NodeStatus = "active" | "draft" | "archived";
 
-export type KnowledgeView = "graph" | "list" | "node";
+export type KnowledgeView = "graph" | "list" | "tree" | "explorer" | "node";
+
+export interface KnowledgeTreeNode {
+  id:             string;
+  title:          string;
+  node_type:      string;
+  children_count: number;
+  children:       KnowledgeTreeNode[];
+}
 
 export interface KnowledgeNode {
   id: string;
@@ -34,6 +42,7 @@ export interface KnowledgeNode {
   aliases: string[];
   properties: Record<string, string>;
   project_id?:      string;
+  parent_id?:       string;
   created_by:       "user" | "agent";
   created_by_name?: string;
   agent_context?:   string;

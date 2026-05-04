@@ -1,7 +1,7 @@
 import { apiGet, apiPost, apiPatch, apiDelete } from "../../lib/api/client";
 import type {
   KnowledgeNode, KnowledgeLink, KnowledgeStats, GraphData,
-  NodeType, NodeStatus, RelationType,
+  KnowledgeTreeNode, NodeType, NodeStatus, RelationType,
 } from "./types";
 
 const BASE = "/api/v1/knowledge";
@@ -27,6 +27,7 @@ export interface CreateNodeBody {
   status?: NodeStatus;
   tags?: string[];
   project_id?: string;
+  parent_id?: string;
 }
 
 export interface UpdateNodeBody {
@@ -38,6 +39,7 @@ export interface UpdateNodeBody {
   aliases?: string[];
   properties?: Record<string, string>;
   project_id?: string;
+  parent_id?: string;
 }
 
 export interface CreateLinkBody {
@@ -107,3 +109,14 @@ export const getStats = () =>
 
 export const getDailyNote = (date: string) =>
   apiGet<KnowledgeNode>(`${BASE}/daily/${date}`);
+
+// ── Tree + Inbox ───────────────────────────────────────────────────────────
+
+export const getTree = (depth = 3) =>
+  apiGet<KnowledgeTreeNode>(`${BASE}/tree`, { depth });
+
+export const getSubtree = (rootId: string, depth = 3) =>
+  apiGet<KnowledgeTreeNode>(`${BASE}/tree`, { root_id: rootId, depth });
+
+export const getInboxNode = () =>
+  apiGet<KnowledgeNode>(`${BASE}/inbox`);

@@ -6,6 +6,8 @@ import { useKnowledge } from "./useKnowledge";
 import { GraphView } from "./views/GraphView";
 import { ListView } from "./views/ListView";
 import { NodeView } from "./views/NodeView";
+import { TreeView } from "./views/TreeView";
+import { ExplorerView } from "./views/ExplorerView";
 import { CommandPalette } from "./components/CommandPalette";
 import { apiGet } from "../../lib/api/client";
 import { updateNode } from "./api";
@@ -192,9 +194,11 @@ export function KnowledgeWidget({ id, config }: WidgetProps) {
     selected_id:  state.selectedNode?.id ?? null,
   });
 
-  const isGraph = state.view === "graph";
-  const isList  = state.view === "list";
-  const isNode  = state.view === "node";
+  const isGraph    = state.view === "graph";
+  const isList     = state.view === "list";
+  const isTree     = state.view === "tree";
+  const isExplorer = state.view === "explorer";
+  const isNode     = state.view === "node";
 
   // Command palette handlers
   const handlePaletteSelect = useCallback((nodeId: string) => {
@@ -247,6 +251,20 @@ export function KnowledgeWidget({ id, config }: WidgetProps) {
             title="Vista de lista"
           >
             ☰
+          </button>
+          <button
+            className={`kg-tab ${isTree ? "kg-tab--active" : ""}`}
+            onClick={() => { setGraphModal(false); kg.setView("tree"); }}
+            title="Vista de árbol"
+          >
+            🌳
+          </button>
+          <button
+            className={`kg-tab ${isExplorer ? "kg-tab--active" : ""}`}
+            onClick={() => { setGraphModal(false); kg.setView("explorer"); }}
+            title="Explorador"
+          >
+            🗂
           </button>
           <button
             className={`kg-tab${canGoBack ? "" : " kg-tab--disabled"}`}
@@ -315,6 +333,26 @@ export function KnowledgeWidget({ id, config }: WidgetProps) {
             isLoading={state.isLoading && !graphModal}
             onSelectNode={handleGraphExpand}
             onGraphChanged={() => void kg.loadGraph()}
+          />
+        )}
+
+        {isTree && (
+          <TreeView
+            onSelectNode={(id) => { kg.setView("node"); kg.selectNode(id); }}
+            onCreateNode={(parentId) => {
+              kg.setView("list");
+              setRequestCreate(true);
+              void parentId; // parent_id wiring can be added later via CommandPalette
+            }}
+          />
+        )}
+
+        {isExplorer && (
+          <ExplorerView
+            onOpenNode={(nodeId) => {
+              setGraphModal(false);
+              kg.selectNode(nodeId);
+            }}
           />
         )}
 
