@@ -5,16 +5,11 @@
   bottom: 28px;
   left: 50%;
   transform: translateX(-50%);
-  /* Leave room for the Dock FAB (48px + 28px margin + gap) */
-  max-width: min(640px, calc(100% - 108px));
-  min-width: 280px;
-  width: 100%;
   z-index: var(--z-launcher);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  /* Shift slightly left so it doesn't crowd the dock FAB */
   margin-right: 40px;
 }
 
@@ -22,21 +17,21 @@
 
 .qb-menu-anchor {
   position: relative;
-  width: 100%;
 }
 
 /* ── Inner pill ────────────────────────────────────────────────────────────── */
 
 .quickbar-inner {
   position: relative;
-  display: flex;
-  align-items: center;        /* vertical center for placeholder alignment */
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
-  width: 100%;
+  max-width: min(620px, calc(100vw - 120px));
+  overflow: hidden;
   background: var(--bg-raised);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
-  padding: 6px 6px 6px 6px;
+  padding: 6px;
   backdrop-filter: var(--widget-blur);
   -webkit-backdrop-filter: var(--widget-blur);
   box-shadow: var(--widget-shadow-lift);
@@ -45,70 +40,7 @@
     box-shadow var(--dur-fast);
 }
 
-.quickbar-inner:focus-within {
-  border-color: var(--accent-border-soft);
-  box-shadow: 0 0 0 1px var(--accent-border-soft), var(--widget-shadow-lift);
-}
-
-.quickbar-inner--live {
-  border-color: var(--accent-border-soft);
-}
-
-.quickbar-inner--speaking {
-  animation: qb-pulse 1.8s ease-in-out infinite;
-}
-
-@keyframes qb-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 var(--accent-glow), var(--widget-shadow-lift); }
-  50%       { box-shadow: 0 0 0 6px transparent, var(--widget-shadow-lift); }
-}
-
-/* Pending / thinking state — border breathes with accent glow */
-.quickbar-inner--pending {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border-default));
-  animation: qb-thinking 1.6s ease-in-out infinite;
-  overflow: hidden;
-}
-
-@keyframes qb-thinking {
-  0%, 100% {
-    border-color: color-mix(in srgb, var(--accent) 30%, var(--border-default));
-    box-shadow: 0 0 0 0 transparent, var(--widget-shadow-lift);
-  }
-  50% {
-    border-color: color-mix(in srgb, var(--accent) 70%, var(--border-default));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent), var(--widget-shadow-lift);
-  }
-}
-
-/* Moving shimmer line inside the pill (clipped by overflow:hidden + border-radius) */
-.quickbar-inner--pending::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1.5px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--accent) 60%, transparent) 30%,
-    var(--accent-bright) 50%,
-    color-mix(in srgb, var(--accent) 60%, transparent) 70%,
-    transparent 100%
-  );
-  background-size: 60% 100%;
-  background-repeat: no-repeat;
-  animation: qb-shimmer 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-  border-radius: inherit;
-}
-
-@keyframes qb-shimmer {
-  0%   { background-position: -80% center; }
-  100% { background-position: 180% center; }
-}
-
-/* ── Thin separator between menu btn and textarea ─────────────────────────── */
+/* ── Thin separator between action buttons and canvas tabs ────────────────── */
 
 .qb-separator {
   width: 1px;
@@ -116,36 +48,6 @@
   background: var(--border-default);
   flex-shrink: 0;
   margin: 0 2px;
-}
-
-/* ── Textarea ──────────────────────────────────────────────────────────────── */
-
-.quickbar-input {
-  flex: 1;
-  background: transparent;
-  border: none;
-  outline: none;
-  resize: none;
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-  line-height: 1.5;
-  /* Single-line height matches the button height for vertical centering */
-  min-height: 20px;
-  max-height: 120px;
-  overflow-y: auto;
-  /* No extra vertical padding so the text sits naturally centered */
-  padding: 0 4px;
-  scrollbar-width: none;
-  /* Align to the center of the flex container */
-  align-self: center;
-}
-
-.quickbar-input::-webkit-scrollbar { display: none; }
-
-.quickbar-input::placeholder {
-  color: var(--text-muted);
-  /* Placeholder inherits vertical alignment from the textarea itself */
 }
 
 /* ── Shared button base ────────────────────────────────────────────────────── */
@@ -192,88 +94,6 @@
 .quickbar-btn--active {
   background: var(--bg-hover);
   color: var(--text-primary);
-}
-
-/* ── STT button states ─────────────────────────────────────────────────────── */
-
-.quickbar-btn--recording {
-  background: color-mix(in srgb, var(--color-red, #ef4444) 18%, transparent);
-  color: var(--color-red, #ef4444);
-  border-color: color-mix(in srgb, var(--color-red, #ef4444) 35%, transparent);
-  animation: qb-recording-pulse 1s ease-in-out infinite;
-}
-
-@keyframes qb-recording-pulse {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0.65; }
-}
-
-.quickbar-btn--transcribing {
-  color: var(--accent-bright);
-  cursor: wait;
-}
-
-.quickbar-btn--error {
-  color: var(--color-red, #ef4444);
-}
-
-/* ── STT spinner ───────────────────────────────────────────────────────────── */
-
-.quickbar-spinner {
-  display: inline-block;
-  width: 13px;
-  height: 13px;
-  border: 2px solid color-mix(in srgb, var(--accent-bright) 30%, transparent);
-  border-top-color: var(--accent-bright);
-  border-radius: 50%;
-  animation: qb-spin 0.7s linear infinite;
-}
-
-@keyframes qb-spin {
-  to { transform: rotate(360deg); }
-}
-
-/* ── Live button states ────────────────────────────────────────────────────── */
-
-.quickbar-btn--live-on {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-  color: var(--accent-bright);
-  border-color: var(--accent-border-soft);
-}
-
-.quickbar-btn--live-on:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
-.quickbar-btn--live-speaking {
-  color: var(--accent-bright);
-  animation: qb-waveform 1.2s ease-in-out infinite;
-}
-
-@keyframes qb-waveform {
-  0%, 100% { opacity: 1;    transform: scaleY(1);    }
-  50%       { opacity: 0.7; transform: scaleY(0.85); }
-}
-
-.quickbar-live-spin {
-  animation: qb-spin 1s linear infinite;
-}
-
-/* ── Live status label ─────────────────────────────────────────────────────── */
-
-.quickbar-live-status {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--accent-bright);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  opacity: 0.85;
-  animation: qb-fade-in var(--dur-fast) var(--ease-out) both;
-}
-
-@keyframes qb-fade-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to   { opacity: 0.85; transform: none; }
 }
 
 /* ── Settings menu panel (opens upward) ───────────────────────────────────── */
@@ -440,65 +260,6 @@
   box-shadow: 0 0 10px var(--accent-glow);
 }
 
-/* ── Background picker ─────────────────────────────────────────────────────── */
-
-.qb-menu-backgrounds {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.qb-bg-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition:
-    background var(--dur-fast),
-    border-color var(--dur-fast),
-    transform var(--dur-fast) var(--ease-spring);
-}
-
-.qb-bg-card:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-default);
-  transform: translateY(-2px);
-}
-
-.qb-bg-card--active {
-  background: var(--accent-dim);
-  border-color: var(--accent);
-}
-
-.qb-bg-preview {
-  width: 32px;
-  height: 20px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default);
-  display: block;
-}
-
-.qb-bg-card--active .qb-bg-preview {
-  border-color: var(--accent);
-  box-shadow: 0 0 8px var(--accent-glow);
-}
-
-.qb-bg-label {
-  font-size: 9px;
-  font-family: var(--font-ui);
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.qb-bg-card--active .qb-bg-label {
-  color: var(--accent-bright);
-}
-
 /* ── SFX toggle ─────────────────────────────────────────────────────────────── */
 
 .qb-sfx-toggle {
@@ -638,116 +399,3 @@
   cursor: not-allowed;
 }
 
-/* ── Widget list panel ─────────────────────────────────────────────────────── */
-
-.qb-widget-list {
-  min-width: 200px;
-  max-width: 240px;
-}
-
-.qbwl-empty {
-  display: block;
-  padding: 8px 2px;
-  font-size: 11px;
-  color: var(--text-muted);
-  text-align: center;
-}
-
-.qbwl-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.qbwl-item {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 5px 6px;
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-family: var(--font-ui);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--dur-fast), color var(--dur-fast);
-}
-
-.qbwl-item:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.qbwl-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  color: var(--text-muted);
-}
-
-.qbwl-icon svg {
-  width: 14px;
-  height: 14px;
-}
-
-.qbwl-label {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.qbwl-item--minimized {
-  opacity: 0.65;
-}
-
-.qbwl-item--minimized:hover {
-  opacity: 1;
-}
-
-.qbwl-badge {
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-muted);
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  padding: 1px 4px;
-  flex-shrink: 0;
-  text-transform: uppercase;
-}
-
-/* ── Activity feed button + unread badge ──────────────────────────────────── */
-
-.quickbar-btn--feed {
-  position: relative;
-}
-
-.qb-feed-badge {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: var(--radius-full);
-  background: var(--accent-bright);
-  color: var(--color-black, #000);
-  font-size: 8px;
-  font-weight: 700;
-  line-height: 14px;
-  text-align: center;
-  pointer-events: none;
-  /* Crisp appearance */
-  font-variant-numeric: tabular-nums;
-}

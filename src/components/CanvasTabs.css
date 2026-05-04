@@ -3,12 +3,11 @@
 .canvas-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 4px;
-  margin-bottom: 2px;
-  max-width: 100%;
+  gap: 3px;
   overflow-x: auto;
   scrollbar-width: none;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .canvas-tabs::-webkit-scrollbar { display: none; }
@@ -18,9 +17,9 @@
 .ct-tab {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
-  border-radius: var(--radius-full);
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
@@ -29,7 +28,7 @@
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  max-width: 150px;
+  max-width: 130px;
   transition:
     background  var(--dur-fast),
     color       var(--dur-fast),
