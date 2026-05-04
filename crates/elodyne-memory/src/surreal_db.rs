@@ -513,7 +513,7 @@ async fn run_migration_004_drop_projects(db: &Surreal<Db>) -> Result<(), MemoryE
 
     tracing::info!("running migration 004_drop_projects");
 
-    db.query("REMOVE TABLE projects IF EXISTS;")
+    db.query("REMOVE TABLE IF EXISTS projects;")
         .await
         .map_err(|e| MemoryError::Storage(format!("migration 004 — remove projects failed: {e}")))?;
 
