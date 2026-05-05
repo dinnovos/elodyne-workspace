@@ -214,10 +214,9 @@ export function OrbBackground() {
 
     const animate = () => {
       animId = requestAnimationFrame(animate);
-      const _dt = clock.getDelta();
-      const t   = clock.getElapsedTime();
+      clock.getDelta();
+      const t = clock.getElapsedTime();
 
-      const state = 0; // voice removed — orb stays in idle mode
       smoothAudio += (0 - smoothAudio) * 0.10;
 
       const breathe = (Math.sin(t * 0.78) + 1) * 0.5;
@@ -225,7 +224,7 @@ export function OrbBackground() {
       orbMat.uniforms.uTime.value    = t;
       orbMat.uniforms.uAudio.value   = smoothAudio;
       orbMat.uniforms.uBreathe.value = breathe;
-      orbMat.uniforms.uState.value   = state;
+      orbMat.uniforms.uState.value   = 0;
 
       const lightBase = 2.5 + breathe * 0.8;
       coreLight.intensity = lightBase + smoothAudio * 5.0;
@@ -272,10 +271,8 @@ export function OrbBackground() {
         (a.material as THREE.PointsMaterial).opacity = 0.18 + breathe * 0.08;
       });
 
-      bloom.strength = state === 3 ? bloomBase + 0.4 + smoothAudio * 1.2
-                     : state === 2 ? bloomBase - 0.1 + Math.sin(t * 5) * 0.25
-                     :               bloomBase + smoothAudio * 0.4;
-      (afterimage as any).uniforms["damp"].value = state === 3 ? 0.91 : 0.86;
+      bloom.strength = bloomBase + smoothAudio * 0.4;
+      (afterimage as any).uniforms["damp"].value = 0.86;
 
       composer.render();
     };

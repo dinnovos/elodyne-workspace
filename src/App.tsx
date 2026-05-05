@@ -20,7 +20,7 @@ async function revealWindow() {
 }
 
 export default function App() {
-  const { loadLayout: applyLayout, addWidget } = useDesktopStore();
+  const { loadLayout: applyLayout } = useDesktopStore();
   const [ready, setReady] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const initialized = useRef(false);

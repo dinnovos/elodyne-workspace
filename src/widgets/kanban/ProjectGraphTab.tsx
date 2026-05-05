@@ -317,7 +317,7 @@ interface Props {
 }
 
 export function ProjectGraphTab({ projectId }: Props) {
-  const { projectNode, graph, loading, addNode, refreshGraph } = useProjectKnowledge(projectId);
+  const { projectNode, graph, loading, refreshGraph } = useProjectKnowledge(projectId);
   const colors = useCanvasColors();
 
   const containerRef = useRef<HTMLDivElement>(null);

@@ -197,7 +197,7 @@ export function useKanban(initialProjectId?: string) {
   }) => {
     try {
       await apiPatch(`/api/v1/projects/${id}`, patch);
-      dispatch({ type: "UPDATE_PROJECT", id, patch });
+      dispatch({ type: "UPDATE_PROJECT", id, patch: { ...patch, path: patch.path ?? undefined } });
     } catch (e) {
       dispatch({ type: "SET_ERROR", error: String(e) });
     }
@@ -258,7 +258,11 @@ export function useKanban(initialProjectId?: string) {
     if (!task) return;
 
     const snapshot = { ...task };
-    dispatch({ type: "UPDATE_TASK", id, patch });
+    // Strip null values for local state dispatch (null → undefined); API call keeps nulls to clear fields.
+    const localPatch = Object.fromEntries(
+      Object.entries(patch).map(([k, v]) => [k, v ?? undefined])
+    ) as Partial<KanbanTask>;
+    dispatch({ type: "UPDATE_TASK", id, patch: localPatch });
 
     try {
       const updated = await apiPatch<KanbanTask>(`/api/v1/tasks/${id}`, patch);

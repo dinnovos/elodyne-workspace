@@ -163,32 +163,6 @@ Opacity of glass panels is adjustable (0–100 %) via the QuickBar settings.
 
 ---
 
-## Voice
-
-### Push-to-talk (STT)
-
-1. User holds the microphone button in the QuickBar
-2. Audio is captured as WebM via `MediaRecorder`
-3. `POST /api/v1/voice/transcribe` — Rust backend pipes to Whisper / LLM transcription
-4. Transcribed text is appended to the QuickBar input
-
-### Live voice session
-
-Full-duplex real-time voice between user and agent:
-
-- **Uplink:** microphone → `ScriptProcessor` → PCM 16 kHz → WebSocket
-- **Downlink:** WebSocket → PCM 24 kHz → `AudioContext` → speaker
-- Auto-close after 8 s of silence
-- Status labels: *Escuchando…* / *Elodyne hablando…* / *Sesión activa*
-
-### Wake word detection
-
-- Continuous listening via Web Speech API (`SpeechRecognition`)
-- Configurable trigger phrase
-- 500 ms cooldown between detections, auto-restart after silence
-
----
-
 ## MCP tools
 
 Connect any MCP-compatible agent to `http://localhost:3335/api/v1/mcp/sse`.
@@ -313,13 +287,6 @@ POST /event   — broadcast event
 WS   /ws      — bidirectional canvas sync
 ```
 
-### Voice — `/api/v1/voice`
-
-```text
-POST /transcribe   — transcribe WebM audio → text
-POST /session/start — start a live voice session
-```
-
 ### MCP — `/api/v1/mcp`
 
 ```text
@@ -388,6 +355,86 @@ projects, and full canvas control.
 
 ---
 
+## Releasing a new version
+
+Elodyne uses GitHub Actions to build and publish releases automatically.
+Pushing a version tag triggers the pipeline; the result is a signed Windows installer
+and a `latest.json` file that the in-app auto-updater consumes.
+
+### One-time setup (do this once per machine)
+
+#### 1. Generate the signing key pair
+
+```powershell
+npx tauri signer generate -w ~/.tauri/elodyne.key
+```
+
+This creates two files:
+
+- `~/.tauri/elodyne.key` — private key (keep secret, never commit)
+- `~/.tauri/elodyne.key.pub` — public key (already embedded in `tauri.conf.json`)
+
+#### 2. Add secrets to GitHub
+
+Go to your repository → **Settings → Secrets and variables → Actions** and create:
+
+| Secret name                          | Value                                  |
+|--------------------------------------|----------------------------------------|
+| `TAURI_SIGNING_PRIVATE_KEY`          | Contents of `~/.tauri/elodyne.key`     |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password entered during key generation |
+
+> The public key is already committed in `src-tauri/tauri.conf.json` under
+> `plugins.updater.pubkey`. Do not change it unless you regenerate the key pair.
+
+---
+
+### Publishing a release
+
+#### Step 1 — Bump the version
+
+```powershell
+.\scripts\bump-version.ps1 0.2.0
+# or for a pre-release:
+.\scripts\bump-version.ps1 0.2.0-beta.1
+```
+
+This updates the version in three files simultaneously:
+
+- `src-tauri/Cargo.toml` (source of truth for the installer)
+- `Cargo.toml` (workspace)
+- `package.json` (cosmetic sync)
+
+#### Step 2 — Commit, tag, and push
+
+```powershell
+git add src-tauri/Cargo.toml Cargo.toml package.json
+git commit -m "chore: bump version to 0.2.0"
+git tag v0.2.0
+git push origin main --tags
+```
+
+Pushing the tag starts the GitHub Actions release pipeline automatically.
+
+#### Step 3 — Wait for the build (~10 min)
+
+The workflow (`.github/workflows/release.yml`) will:
+
+1. Build the `elodyne-core` sidecar (Rust)
+2. Build and sign the Tauri app (Windows installer `.msi` + `.exe`)
+3. Create a **draft** GitHub Release with the installer and `latest.json`
+
+Tags containing `beta`, `alpha`, or `rc` are automatically marked as pre-releases.
+
+#### Step 4 — Publish the draft release
+
+Go to **GitHub → Releases**, review the draft, edit the release notes if needed,
+and click **Publish release**.
+
+Once published, users who already have Elodyne installed will see an update prompt
+the next time the app checks (on startup or via the updater plugin).
+
+---
+
 ## Environment variables
 
 | Variable | Default | Description |
@@ -424,7 +471,6 @@ src/                      — React + Vite frontend
     renderer/             — Backgrounds, world renderer
   components/             — QuickBar, LayoutPicker, ConfirmDialog, Dock, Toast
   hooks/                  — Theme, opacity, SFX, STT, click-outside, toast
-  voice/                  — VoiceContext, live voice session, wake word
   widgets/                — All widget components (chat, knowledge, kanban, …)
 
 src-tauri/                — Tauri shell
