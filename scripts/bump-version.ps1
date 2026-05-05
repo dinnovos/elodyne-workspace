@@ -2,7 +2,11 @@
 #
 # Usage:
 #   .\scripts\bump-version.ps1 0.2.0
-#   .\scripts\bump-version.ps1 0.2.0-beta.1
+#   .\scripts\bump-version.ps1 0.2.0-3
+#
+# ⚠  MSI CONSTRAINT: The Windows installer (WiX) only accepts numeric pre-release
+#    identifiers. Use "0.2.0-3" (not "0.2.0-beta.3").
+#    The git tag and GitHub release title can still say "v0.2.0-beta.3".
 #
 # Files updated:
 #   src-tauri/Cargo.toml   ← Tauri app version (source of truth for installer)
@@ -12,7 +16,7 @@
 # After running, commit and tag:
 #   git add -A
 #   git commit -m "chore: bump version to $version"
-#   git tag v$version
+#   git tag v$version          # tag can use the friendly name, e.g. v0.2.0-beta.3
 #   git push && git push --tags
 
 param(
@@ -23,9 +27,9 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 
-# Validate semver format (loose: major.minor.patch[-prerelease])
-if ($Version -notmatch '^\d+\.\d+\.\d+(-[\w\.]+)?$') {
-    Write-Error "Invalid version format. Expected: 1.2.3 or 1.2.3-beta.1"
+# Validate semver format; pre-release must be numeric-only (WiX MSI requirement)
+if ($Version -notmatch '^\d+\.\d+\.\d+(-\d+)?$') {
+    Write-Error "Invalid version format. Expected: 1.2.3 or 1.2.3-3 (numeric pre-release only — WiX MSI constraint)"
     exit 1
 }
 

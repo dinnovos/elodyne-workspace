@@ -394,9 +394,13 @@ Go to your repository → **Settings → Secrets and variables → Actions** and
 
 ```powershell
 .\scripts\bump-version.ps1 0.2.0
-# or for a pre-release:
-.\scripts\bump-version.ps1 0.2.0-beta.1
+# or for a pre-release (use numeric-only suffix — WiX MSI requirement):
+.\scripts\bump-version.ps1 0.2.0-1
 ```
+
+> The Windows MSI bundler (WiX) only accepts numeric pre-release identifiers.
+> Use `0.2.0-1` instead of `0.2.0-beta.1`. The git tag and GitHub release
+> title can still use the friendly name (e.g. tag `v0.2.0-beta.1`).
 
 This updates the version in three files simultaneously:
 
