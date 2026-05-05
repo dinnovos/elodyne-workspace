@@ -1,6 +1,5 @@
 {
   "productName": "Elodyne",
-  "version": "0.1.0",
   "identifier": "com.dinnovos.elodyne",
   "build": {
     "frontendDist": "../dist",
@@ -49,6 +48,15 @@
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
       "timestampUrl": ""
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/dinnovos/elodyne/releases/latest/download/latest.json"
+      ],
+      "dialog": true,
+      "pubkey": "REPLACE_WITH_YOUR_PUBLIC_KEY_FROM_tauri_signer_generate"
     }
   }
 }

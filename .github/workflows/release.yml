@@ -1,0 +1,97 @@
+# Elodyne release pipeline.
+#
+# Triggers on version tags: v0.1.0-beta.1, v1.0.0, etc.
+#
+# Steps:
+#   1. Build elodyne-core sidecar (Rust)
+#   2. Copy sidecar to src-tauri/binaries/ with the target triple suffix
+#   3. Build & bundle the Tauri app (frontend + Rust shell)
+#   4. Create a GitHub Release (draft) with:
+#      - Windows installer (.msi / .exe)
+#      - latest.json  ← consumed by the in-app auto-updater
+#
+# Required GitHub Secrets:
+#   TAURI_SIGNING_PRIVATE_KEY          — private key from `npx tauri signer generate`
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD — password chosen during key generation
+#
+# How to trigger a release:
+#   git tag v0.1.0-beta.1
+#   git push origin v0.1.0-beta.1
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+
+    steps:
+      # ── Checkout ────────────────────────────────────────────────────────────
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── Node setup ──────────────────────────────────────────────────────────
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      # ── Rust setup ──────────────────────────────────────────────────────────
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+
+      # ── Install frontend deps ────────────────────────────────────────────────
+      - name: Install Node dependencies
+        run: npm ci
+
+      # ── Build elodyne-core sidecar ───────────────────────────────────────────
+      # The sidecar must be compiled BEFORE the Tauri bundler runs, because
+      # Tauri copies it from src-tauri/binaries/ into the installer.
+      - name: Build elodyne-core sidecar
+        run: cargo build --release -p elodyne-core
+
+      - name: Copy sidecar to Tauri binaries folder
+        shell: pwsh
+        run: |
+          $triple = "x86_64-pc-windows-msvc"
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+          Copy-Item "target/release/elodyne-core.exe" `
+                    "src-tauri/binaries/elodyne-core-$triple.exe" -Force
+          Write-Host "Sidecar copied: elodyne-core-$triple.exe"
+
+      # ── Build Tauri app + create GitHub Release ──────────────────────────────
+      - name: Build and release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Elodyne ${{ github.ref_name }}'
+          releaseBody: |
+            ## Elodyne ${{ github.ref_name }}
+
+            ### Instalación
+            Descarga el archivo `.msi` (recomendado) o `.exe` de abajo.
+
+            ### Actualización automática
+            Si ya tienes Elodyne instalado, la app detectará esta versión y te
+            ofrecerá actualizar automáticamente.
+
+            ---
+            Ver historial de cambios en [CHANGELOG.md](https://github.com/dinnovos/elodyne/blob/main/CHANGELOG.md).
+          releaseDraft: true
+          prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') || contains(github.ref_name, 'rc') }}
