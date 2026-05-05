@@ -1,6 +1,6 @@
 [package]
 name = "elodyne"
-version = "0.1.0-beta.1"
+version = "0.1.0-beta.3"
 edition = "2021"
 
 [lib]
