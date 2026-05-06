@@ -159,7 +159,9 @@ export function useKnowledge(userId: string) {
     setState(s => ({ ...s, isSaving: true, error: null }));
     try {
       const updated = await api.updateNode(selectedNode.id, {
-        title: editTitle, content: editContent, node_type: editType, status: editStatus, tags: editTags,
+        title: editTitle, content: editContent,
+        ...(editType !== "project" ? { node_type: editType } : {}),
+        status: editStatus, tags: editTags,
       });
       setState(s => ({
         ...s, selectedNode: updated, isSaving: false,

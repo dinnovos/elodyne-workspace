@@ -561,7 +561,13 @@ export function NodeView({
         <div className="nv-meta">
           {isEditMode ? (
             <>
-              <select className="nv-select" value={editType} onChange={e => onEditType(e.target.value as NodeType)}>
+              <select
+                className="nv-select"
+                value={editType}
+                onChange={e => onEditType(e.target.value as NodeType)}
+                disabled={editType === "project"}
+              >
+                {editType === "project" && <option value="project">{NODE_TYPE_LABELS["project"]}</option>}
                 {ALL_NODE_TYPES.filter(t => t !== "project").map(t => <option key={t} value={t}>{NODE_TYPE_LABELS[t]}</option>)}
               </select>
               <select className="nv-select" value={editStatus} onChange={e => onEditStatus(e.target.value as NodeStatus)}>
