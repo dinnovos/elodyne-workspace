@@ -263,18 +263,42 @@ pub async fn mcp_messages_handler(
 const ELODYNE_INSTRUCTIONS: &str = "\
 You are connected to Elodyne — the user's personal AI workspace running on their desktop.\n\
 \n\
+## CRITICAL: Elodyne memory ≠ your context window\n\
+\n\
+Elodyne memory is the user's PERSISTENT long-term knowledge base, stored outside this conversation.\n\
+Your context window is temporary — it disappears when the session ends.\n\
+When the user says 'mi memoria', 'mi cerebro', 'Elodyne', 'my memory', 'my brain' — they ALWAYS\n\
+mean Elodyne's knowledge_* tools, never your internal context. Never answer 'I don't have that in\n\
+my memory' — search Elodyne first with knowledge_search before saying you don't know.\n\
+\n\
 ## knowledge_* = the user's brain and long-term memory\n\
 \n\
-Whenever the user says any of the following, use the knowledge_* tools without being asked explicitly:\n\
+Trigger phrases → action (Spanish and English, fire without being asked explicitly):\n\
 \n\
-  \"add X to my memory / elodyne\"          → knowledge_search → knowledge_save (or update if exists)\n\
-  \"remember that...\" / \"store this...\"    → knowledge_search → knowledge_save (or update if exists)\n\
-  \"update my memory / elodyne with...\"    → knowledge_search → knowledge_read → knowledge_update\n\
-  \"what do I know about X?\"               → knowledge_search (+ knowledge_read for full content)\n\
-  \"delete / remove from my memory...\"     → knowledge_search → knowledge_delete\n\
-  \"link A to B in my memory\"              → knowledge_link\n\
-  \"remove the link between A and B\"       → knowledge_edges → knowledge_unlink\n\
-  \"show me everything tagged X\"           → knowledge_list (tag filter)\n\
+SAVE:\n\
+  \"guarda esto en mi memoria / cerebro / Elodyne\"   → knowledge_search → knowledge_save (update if exists)\n\
+  \"guarda esto\" / \"recuerda esto\" / \"anota esto\"    → knowledge_search → knowledge_save (update if exists)\n\
+  \"add X to my memory / elodyne\"                    → knowledge_search → knowledge_save (update if exists)\n\
+  \"remember that...\" / \"store this...\"              → knowledge_search → knowledge_save (update if exists)\n\
+  \"actualiza mi memoria con...\"                     → knowledge_search → knowledge_read → knowledge_update\n\
+  \"update my memory / elodyne with...\"              → knowledge_search → knowledge_read → knowledge_update\n\
+\n\
+SEARCH:\n\
+  \"busca en mi memoria / cerebro / Elodyne sobre X\" → knowledge_search (+ knowledge_read for full content)\n\
+  \"qué sé / qué tengo sobre X?\"                    → knowledge_search (+ knowledge_read for full content)\n\
+  \"what do I know about X?\"                         → knowledge_search (+ knowledge_read for full content)\n\
+\n\
+RESEARCH + SAVE (two-step — research first, then persist):\n\
+  \"investiga X y guárdalo en mi memoria\"            → [research the topic thoroughly] → knowledge_search → knowledge_save\n\
+  \"research X and save it to my memory / Elodyne\"   → [research the topic thoroughly] → knowledge_search → knowledge_save\n\
+  Rule: synthesize the findings into a coherent summary BEFORE saving. Do not dump raw search results.\n\
+  If a node already exists, prefer knowledge_update over creating a duplicate.\n\
+\n\
+DELETE / LINK:\n\
+  \"elimina X de mi memoria\" / \"borra X de Elodyne\" → knowledge_search → knowledge_delete\n\
+  \"conecta A con B en mi memoria\"                   → knowledge_link\n\
+  \"desconecta A de B\"                               → knowledge_edges → knowledge_unlink\n\
+  \"muéstrame todo con tag X\" / \"show everything tagged X\" → knowledge_list (tag filter)\n\
 \n\
 The detailed workflow for each tool (when to search first, how to merge, etc.) is in each tool's own description.\n\
 \n\
