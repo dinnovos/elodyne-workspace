@@ -4,6 +4,7 @@ import { initResize } from "../engine/resize";
 import { useDesktopStore } from "../layout/store";
 import { registry } from "../registry/registry";
 import { sfx } from "../../hooks/sfx";
+import { getOppositeZone } from "../engine/snap";
 import type { WidgetRecord } from "../layout/types";
 import "./WidgetHost.css";
 
@@ -20,7 +21,7 @@ export function WidgetHost({ record, startupDelay = 0 }: Props) {
   const resizeRef = useRef<HTMLDivElement>(null);
   const {
     removeWidget, setMinimized, setMaximized,
-    updatePosition, updateSize, bringToFront,
+    updatePosition, updateSize, bringToFront, setSnapZone, setSnapAssist,
   } = useDesktopStore();
   const maxZ = useDesktopStore(s => s.maxZ);
   const isActive = record.zIndex === maxZ;
@@ -73,13 +74,34 @@ export function WidgetHost({ record, startupDelay = 0 }: Props) {
       () => bringToFront(record.id),
       title,
       undefined,
-      (pos) => {
+      (pos, snapSize) => {
         updatePosition(record.id, [pos.x, pos.y]);
+        if (snapSize) {
+          updateSize(record.id, [
+            Math.max(snapSize.w, minSize[0]),
+            Math.max(snapSize.h, minSize[1]),
+          ]);
+          // Trigger snap assist only for left/right half-snaps
+          const oppositeZone = getOppositeZone(snapSize.zone);
+          if (oppositeZone) {
+            const others = useDesktopStore.getState().widgets.filter(
+              w => w.id !== record.id && !w.minimized,
+            );
+            if (others.length > 0) {
+              setSnapAssist({ zone: oppositeZone, excludeId: record.id });
+            }
+          }
+        }
         sfx.snap();
       },
-      () => sfx.grab(),
+      () => {
+        sfx.grab();
+        // Dismiss snap assist when any widget starts dragging
+        setSnapAssist(null);
+      },
+      (zone) => setSnapZone(zone),
     );
-  }, [record.id, record.maximized, bringToFront, updatePosition]);
+  }, [record.id, record.maximized, bringToFront, updatePosition, updateSize, setSnapZone, setSnapAssist]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Resize — SE handle, disabled when minimized or maximized ─────────────
   useEffect(() => {

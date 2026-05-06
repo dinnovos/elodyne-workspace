@@ -11,6 +11,8 @@ import { TitleBar }              from "../../components/TitleBar";
 import { useBackground }         from "../../hooks/useBackground";
 import { useCanvasSync }         from "../sync/useCanvasSync";
 import { ToastContainer }        from "../../components/Toast";
+import { SnapOverlay }           from "./SnapOverlay";
+import { SnapAssistPanel }       from "./SnapAssistPanel";
 import {
   JarvisBackground,
   AuroraBackground,
@@ -58,6 +60,8 @@ export function CanvasRoot() {
       <ToastContainer />
       <Background />
       <div ref={worldRef} className="ed-world" data-canvas-world>
+        <SnapOverlay />
+        <SnapAssistPanel />
         <BackgroundWidgetHost />
         {widgets.map((record, index) => (
           <WidgetHost

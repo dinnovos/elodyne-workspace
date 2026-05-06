@@ -5,6 +5,15 @@ import { LAYOUT_VERSION } from "./types";
 import { saveLayout } from "./persistence";
 import { PAN_ENABLED } from "../engine/viewport";
 import { registry } from "../registry/registry";
+import type { SnapZone } from "../engine/snap";
+import { computeSnapRect } from "../engine/snap";
+
+export interface SnapAssistState {
+  /** The empty half-zone where the user will pick a widget to fill. */
+  zone: "left" | "right";
+  /** ID of the widget that just snapped — excluded from the candidates list. */
+  excludeId: string;
+}
 
 function uid(): string {
   return `w-${crypto.randomUUID()}`;
@@ -80,6 +89,14 @@ export interface DesktopStore {
   loadLayout: (layout: DesktopLayout) => void;
   snapshot: () => DesktopLayout;
   canvasSnapshot: () => DesktopLayout & { widget_states: Record<string, Record<string, unknown>> };
+
+  // Ephemeral snap state — not persisted, cleared when drag ends
+  snapZone: SnapZone;
+  setSnapZone: (zone: SnapZone) => void;
+
+  // Ephemeral snap-assist state — shown after a left/right snap to fill the other half
+  snapAssist: SnapAssistState | null;
+  setSnapAssist: (state: SnapAssistState | null) => void;
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -109,6 +126,10 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   viewport: { x: 0, y: 0, zoom: 1 },
   maxZ: 10,
   widgetStates: {},
+  snapZone: null,
+  setSnapZone(zone) { set({ snapZone: zone }); },
+  snapAssist: null,
+  setSnapAssist(state) { set({ snapAssist: state }); },
 
   // ── Canvas management ───────────────────────────────────────────────────────
 
@@ -274,17 +295,15 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
         if (w.id !== id) return w;
         if (value) {
           const stage = stageSize ?? [window.innerWidth, window.innerHeight];
-          const w80 = Math.round(stage[0] * 0.8);
-          const h80 = Math.round(stage[1] * 0.8);
-          const x   = Math.round((stage[0] - w80) / 2);
-          const y   = Math.round((stage[1] - h80) / 2);
+          // Use the same rect as the drag-to-snap "maximize" zone for consistency
+          const { pos, size } = computeSnapRect("maximize", stage[0], stage[1]);
           return {
             ...w,
             maximized: true,
             minimized: false,
             savedRect: w.savedRect ?? { pos: w.pos, size: w.size },
-            pos:  [x, y] as Vec2,
-            size: [w80, h80] as Vec2,
+            pos,
+            size,
           };
         }
         return {
