@@ -398,7 +398,7 @@ impl TaskStore {
     pub async fn reorder_tasks(&self, user_id: &str, items: &[(String, i64, String)]) -> Result<(), MemoryError> {
         if items.is_empty() { return Ok(()); }
 
-        parse_uuid(user_id)?;
+        validate_user_id(user_id)?;
         for (id, _pos, status) in items {
             parse_uuid(id)?;
             validate_task_status(status)?;
@@ -619,6 +619,19 @@ impl TaskStore {
 
 fn parse_uuid(id: &str) -> Result<(), MemoryError> {
     Uuid::parse_str(id).map_err(|_| MemoryError::Storage(format!("invalid id: '{id}'")))?;
+    Ok(())
+}
+
+/// Validates a user_id string that will be interpolated into SQL.
+/// Accepts UUIDs and simple identifiers like "local-user".
+/// Rejects any character that could enable SQL injection.
+fn validate_user_id(user_id: &str) -> Result<(), MemoryError> {
+    if user_id.is_empty() {
+        return Err(MemoryError::Storage("user_id must not be empty".into()));
+    }
+    if !user_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(MemoryError::Storage(format!("invalid user_id: '{user_id}'")));
+    }
     Ok(())
 }
 

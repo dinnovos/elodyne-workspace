@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { apiDelete, apiGet, apiPatch, apiPost } from "../../lib/api/client";
+import { apiDelete, apiGet, apiPatch, apiPost, apiPostVoid } from "../../lib/api/client";
 import type { KanbanProject } from "../../lib/types/project";
 import type { KanbanTask, TaskPriority, TaskStatus } from "./types";
 
@@ -308,7 +308,7 @@ export function useKanban(initialProjectId?: string) {
       dispatch({ type: "UPDATE_TASK", id, patch: { position, task_status } }),
     );
     try {
-      await apiPost("/api/v1/tasks/reorder", { items });
+      await apiPostVoid("/api/v1/tasks/reorder", { items });
     } catch (e) {
       // Restore original positions on failure
       snapshots.forEach(({ id, position, task_status }) =>
