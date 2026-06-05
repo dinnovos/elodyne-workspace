@@ -484,3 +484,19 @@ src-tauri/                — Tauri shell
     lib.rs                — Sidecar launch, tray icon, Tauri commands
     tasks.rs              — Local SQLite tasks DB
 ```
+
+---
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions, code conventions, and how to submit a PR.
+
+---
+
+## License
+
+This project is licensed under the **MIT License** — see [LICENSE](LICENSE) for details.
+
+**Dependency note:** The embedded database [SurrealDB](https://surrealdb.com) is licensed under the
+[Server Side Public License (SSPL)](https://surrealdb.com/license). This applies to SurrealDB itself,
+not to this project's source code.
