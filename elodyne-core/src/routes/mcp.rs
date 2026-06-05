@@ -1587,8 +1587,6 @@ async fn dispatch(
 
                     let fmt: String = get(&args, "format").unwrap_or_else(|| "claude".to_string());
                     let agent = match fmt.as_str() {
-                        "gemini" => crate::agent_config::Agent::Gemini,
-                        "codex"  => crate::agent_config::Agent::Codex,
                         "agents" => return Ok(crate::agent_config::build_agents_md_pub(&proj, &learnings, &server_url)),
                         _        => crate::agent_config::Agent::Claude,
                     };
@@ -1628,7 +1626,7 @@ async fn dispatch(
                             for n in &names {
                                 match crate::agent_config::Agent::from_str(n) {
                                     Some(a) => out.push(a),
-                                    None    => return Err(format!("unknown agent '{n}'; valid: claude, gemini, codex")),
+                                    None    => return Err(format!("unknown agent '{n}'; valid: claude")),
                                 }
                             }
                             out

@@ -1,11 +1,10 @@
 // Agent configuration generator.
 //
-// Generates ready-to-use config files for Claude Code, Gemini CLI, and Codex CLI
+// Generates ready-to-use hook config files for Claude Code, Gemini CLI, and Codex CLI
 // so any agent can connect to Elodyne with zero manual setup.
 //
-// Each agent gets:
-//   - A hook config file (settings.json / hooks.json) that calls /hooks/session-start
-//   - A context file (CLAUDE.md / GEMINI.md / codex.md / AGENTS.md) with project conventions
+// Each agent gets a hook config file (settings.json / hooks.json) that calls
+// /hooks/session-start, /hooks/post-tool-use, and /hooks/session-end.
 //
 // Files are written to project.path when available.
 
@@ -20,29 +19,23 @@ use elodyne_memory::{AgentLearning, Project};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Agent {
     Claude,
-    Gemini,
-    Codex,
 }
 
 impl Agent {
     pub fn from_str(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "claude" => Some(Self::Claude),
-            "gemini" => Some(Self::Gemini),
-            "codex"  => Some(Self::Codex),
             _        => None,
         }
     }
 
     pub fn all() -> &'static [Agent] {
-        &[Agent::Claude, Agent::Gemini, Agent::Codex]
+        &[Agent::Claude]
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "claude",
-            Self::Gemini => "gemini",
-            Self::Codex  => "codex",
         }
     }
 
@@ -50,17 +43,6 @@ impl Agent {
     pub fn hook_config_path(self) -> &'static str {
         match self {
             Self::Claude => ".claude/settings.json",
-            Self::Gemini => ".gemini/settings.json",
-            Self::Codex  => ".codex/hooks.json",
-        }
-    }
-
-    /// Relative path of the context file (CLAUDE.md / GEMINI.md / codex.md).
-    pub fn context_file_path(self) -> &'static str {
-        match self {
-            Self::Claude => "CLAUDE.md",
-            Self::Gemini => "GEMINI.md",
-            Self::Codex  => "codex.md",
         }
     }
 }
@@ -88,7 +70,7 @@ pub struct SetupResult {
 /// If `project.path` is set, also write them to disk.
 pub async fn setup_agents(
     project:    &Project,
-    learnings:  &[AgentLearning],
+    _learnings: &[AgentLearning],
     agents:     &[Agent],
     server_url: &str,
 ) -> SetupResult {
@@ -98,18 +80,6 @@ pub async fn setup_agents(
         generated.push(GeneratedFile {
             relative_path: agent.hook_config_path().to_string(),
             content:       build_hook_config(agent, project, server_url),
-        });
-        generated.push(GeneratedFile {
-            relative_path: agent.context_file_path().to_string(),
-            content:       build_context_file(agent, project, learnings, server_url),
-        });
-    }
-
-    // Also generate AGENTS.md (universal format, used by Crush and others)
-    if !agents.is_empty() {
-        generated.push(GeneratedFile {
-            relative_path: "AGENTS.md".to_string(),
-            content:       build_agents_md(project, learnings, server_url),
         });
     }
 
@@ -136,17 +106,12 @@ pub async fn setup_agents(
     SetupResult { generated, written, write_errors }
 }
 
-/// Generate the hook config for a single agent (returns JSON content as String).
-pub fn build_hook_config(agent: Agent, project: &Project, server_url: &str) -> String {
+/// Generate the hook config for Claude Code (returns JSON content as String).
+pub fn build_hook_config(_agent: Agent, project: &Project, server_url: &str) -> String {
     let start_cmd = build_session_start_cmd(project, server_url);
     let tool_cmd  = build_post_tool_use_cmd(server_url);
     let end_cmd   = build_session_end_cmd(server_url);
-
-    match agent {
-        Agent::Claude => build_claude_settings(server_url, &start_cmd, &tool_cmd, &end_cmd),
-        Agent::Gemini => build_gemini_settings(server_url, &start_cmd, &tool_cmd, &end_cmd),
-        Agent::Codex  => build_codex_hooks(&start_cmd, &tool_cmd, &end_cmd),
-    }
+    build_claude_settings(server_url, &start_cmd, &tool_cmd, &end_cmd)
 }
 
 /// Generate the context file (CLAUDE.md / GEMINI.md / codex.md) for a single agent.
@@ -161,11 +126,8 @@ pub fn build_context_file(
     let mut sections: Vec<String> = Vec::new();
 
     // Header
-    let agent_label = match agent {
-        Agent::Claude => "Claude Code",
-        Agent::Gemini => "Gemini CLI",
-        Agent::Codex  => "Codex CLI",
-    };
+    let agent_label = "Claude Code";
+    let _ = agent;
     sections.push(format!(
         "# Elodyne Integration — {}\n\n\
          This project is connected to **Elodyne** (AI workspace at `{server_url}`).\n\
@@ -376,70 +338,6 @@ fn build_claude_settings(server_url: &str, start_cmd: &str, tool_cmd: &str, end_
     )
 }
 
-fn build_gemini_settings(server_url: &str, start_cmd: &str, tool_cmd: &str, end_cmd: &str) -> String {
-    let esc_start = start_cmd.replace('"', "\\\"");
-    let esc_tool  = tool_cmd.replace('"', "\\\"");
-    let esc_end   = end_cmd.replace('"', "\\\"");
-    format!(
-        r#"{{
-  "mcpServers": [
-    {{
-      "name": "elodyne",
-      "transport": "sse",
-      "url": "{server_url}/api/v1/mcp/sse"
-    }}
-  ],
-  "hooks": {{
-    "SessionStart": [
-      {{
-        "command": "{esc_start}"
-      }}
-    ],
-    "PostToolUse": [
-      {{
-        "command": "{esc_tool}"
-      }}
-    ],
-    "SessionEnd": [
-      {{
-        "command": "{esc_end}"
-      }}
-    ]
-  }}
-}}"#,
-        server_url = server_url,
-        esc_start  = esc_start,
-        esc_tool   = esc_tool,
-        esc_end    = esc_end,
-    )
-}
-
-fn build_codex_hooks(start_cmd: &str, tool_cmd: &str, end_cmd: &str) -> String {
-    let esc_start = start_cmd.replace('"', "\\\"");
-    let esc_tool  = tool_cmd.replace('"', "\\\"");
-    let esc_end   = end_cmd.replace('"', "\\\"");
-    format!(
-        r#"{{
-  "hooks": [
-    {{
-      "event": "SessionStart",
-      "command": "{esc_start}"
-    }},
-    {{
-      "event": "PostToolUse",
-      "command": "{esc_tool}"
-    }},
-    {{
-      "event": "SessionEnd",
-      "command": "{esc_end}"
-    }}
-  ]
-}}"#,
-        esc_start = esc_start,
-        esc_tool  = esc_tool,
-        esc_end   = esc_end,
-    )
-}
 
 // ---------------------------------------------------------------------------
 // AGENTS.md (universal format)
