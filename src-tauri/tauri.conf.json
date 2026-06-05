@@ -1,6 +1,6 @@
 {
-  "productName": "Elodyne",
-  "identifier": "com.dinnovos.elodyne",
+  "productName": "Elodyne Workspace",
+  "identifier": "com.dinnovos.elodyne-workspace",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5180",
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Elodyne",
+        "title": "Elodyne Workspace",
         "width": 1100,
         "height": 760,
         "minWidth": 800,
@@ -53,7 +53,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/dinnovos/elodyne/releases/latest/download/latest.json"
+        "https://github.com/dinnovos/elodyne-workspace/releases/latest/download/latest.json"
       ],
       "dialog": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ1MTFCMEQ4QUE2NTMxOTkKUldTWk1XV3EyTEFSUlpJNHhHVjdFUzlwcmZ1K05aOUUxNlFaV1ZkNnllVWJZdEwwd2paQXpWcS8K"
