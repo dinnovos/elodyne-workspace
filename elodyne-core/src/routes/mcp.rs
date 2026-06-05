@@ -204,7 +204,7 @@ struct ProjectGetContextArgs {
     project_path: Option<String>,
     #[schemars(default)]
     project_name: Option<String>,
-    /// Output format. Valid: "claude" (default), "gemini", "codex", "agents".
+    /// Output format. Valid: "claude" (default), "agents".
     #[schemars(default)]
     format: Option<String>,
 }
@@ -218,8 +218,8 @@ struct ProjectSetupAgentsArgs {
     project_path: Option<String>,
     #[schemars(default)]
     project_name: Option<String>,
-    /// Which agents to configure. Valid values: "claude", "gemini", "codex".
-    /// Omit or pass null to configure all three.
+    /// Which agents to configure. Valid values: "claude".
+    /// Omit or pass null to configure all.
     #[schemars(default)]
     agents: Option<Vec<String>>,
 }
@@ -722,16 +722,15 @@ const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "project_get_claude_md",
         description: "Generate a context file for a project. \
-                      format: claude (default)→CLAUDE.md | gemini→GEMINI.md | codex→codex.md | agents→AGENTS.md. \
+                      format: claude (default)→CLAUDE.md | agents→AGENTS.md. \
                       Returns file content as string — save to project root.",
         schema_fn: || schema::<ProjectGetContextArgs>(),
     },
     ToolDef {
         name: "project_setup_agents",
         description: "Generate AND write agent config files to project.path in one call. \
-                      Writes: .claude/settings.json, .gemini/settings.json, .codex/hooks.json, \
-                      CLAUDE.md, GEMINI.md, codex.md, AGENTS.md. \
-                      agents: [claude|gemini|codex] or omit for all. Requires project.path set.",
+                      Writes: .claude/settings.json and CLAUDE.md. \
+                      agents: [claude] or omit. Requires project.path set.",
         schema_fn: || schema::<ProjectSetupAgentsArgs>(),
     },
     // ── Kanban ────────────────────────────────────────────────────────────────

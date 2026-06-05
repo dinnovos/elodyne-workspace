@@ -92,6 +92,6 @@ jobs:
             ofrecerá actualizar automáticamente.
 
             ---
-            Ver historial de cambios en [CHANGELOG.md](https://github.com/dinnovos/elodyne/blob/main/CHANGELOG.md).
+            Ver historial de cambios en el [repositorio](https://github.com/dinnovos/elodyne-workspace).
           releaseDraft: true
           prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') || contains(github.ref_name, 'rc') }}
