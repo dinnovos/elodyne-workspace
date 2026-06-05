@@ -6,3 +6,8 @@
 src-tauri/target/
 /target
 .claude
+.codex
+.gemini
+AGENTS.md
+GEMINI.md
+codex.md
