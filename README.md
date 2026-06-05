@@ -7,6 +7,8 @@ projects, terminal — live as floating widgets on a canvas. What makes it diffe
 canvas is not just for the user. Any AI agent connected via MCP can see it, organize it,
 and control it completely.
 
+![Elodyne Workspace](screen.PNG)
+
 ---
 
 ## The idea
