@@ -8,7 +8,8 @@ export type NodeType =
   | "concept"
   | "workflow"
   | "idea"
-  | "task";
+  | "task"
+  | "decision";
 
 export type RelationType =
   | "wikilink"
@@ -18,9 +19,10 @@ export type RelationType =
   | "cites"
   | "tagged_with"
   | "supports"
-  | "contradicts";
+  | "contradicts"
+  | "supersedes";
 
-export type NodeStatus = "active" | "draft" | "archived";
+export type NodeStatus = "active" | "draft" | "archived" | "superseded";
 
 export type KnowledgeView = "graph" | "explorer" | "node";
 
@@ -40,7 +42,7 @@ export interface KnowledgeNode {
   status: NodeStatus;
   tags: string[];
   aliases: string[];
-  properties: Record<string, string>;
+  properties: Record<string, unknown>;
   project_id?:      string;
   parent_id?:       string;
   created_by:       "user" | "agent";
@@ -84,14 +86,15 @@ export const RELATION_TYPE_LABELS: Record<RelationType, string> = {
   tagged_with: "Tagged With",
   supports:    "Supports",
   contradicts: "Contradicts",
+  supersedes:  "Supersedes",
 };
 
 export const ALL_NODE_TYPES: NodeType[] = [
-  "atomic", "research", "project", "daily", "moc", "person", "concept", "workflow", "idea", "task",
+  "atomic", "research", "project", "daily", "moc", "person", "concept", "workflow", "idea", "task", "decision",
 ];
 
 export const ALL_RELATION_TYPES: RelationType[] = [
-  "wikilink", "parent", "child", "related", "cites", "tagged_with", "supports", "contradicts",
+  "wikilink", "parent", "child", "related", "cites", "tagged_with", "supports", "contradicts", "supersedes",
 ];
 
 export { NODE_TYPE_COLORS } from "./nodeTypeConfig";

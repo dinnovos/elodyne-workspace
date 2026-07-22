@@ -1,8 +1,11 @@
 // Agent learnings — technical knowledge saved by AI agents about projects.
 //
 // Distinct from user_learnings (interaction preferences) — these are
-// project-scoped technical learnings: conventions, patterns, errors,
-// decisions, and gotchas.
+// project-scoped technical learnings: conventions, patterns, errors, and
+// gotchas. Project *decisions* are NOT stored here — they live in the
+// knowledge graph as knowledge_node records with node_type='decision', so
+// they can be linked to their context and superseded without losing history
+// (see NodeType::Decision / RelationType::Supersedes in knowledge_store.rs).
 //
 // Any agent (Claude, Gemini, Codex, etc.) can save and query learnings via
 // MCP. Claude Code additionally injects them at session start via the hooks
@@ -24,7 +27,7 @@ use crate::traits::MemoryError;
 // ---------------------------------------------------------------------------
 
 pub const VALID_CATEGORIES: &[&str] = &[
-    "convention", "error", "decision", "pattern", "gotcha",
+    "convention", "error", "pattern", "gotcha",
 ];
 pub const VALID_SCOPES: &[&str] = &["global", "project"];
 pub const MAX_CONTENT_LEN: usize = 4096;
@@ -379,6 +382,12 @@ impl AgentLearningsStore {
 fn validate_category(cat: &str) -> Result<(), MemoryError> {
     if VALID_CATEGORIES.contains(&cat) {
         Ok(())
+    } else if cat == "decision" {
+        Err(MemoryError::Storage(
+            "category 'decision' is no longer valid here — project decisions are tracked in the \
+             knowledge graph now. Use knowledge_save with node_type=\"decision\" (properties.rationale, \
+             properties.alternatives_considered) instead of learning_save.".to_string(),
+        ))
     } else {
         Err(MemoryError::Storage(format!(
             "invalid category '{cat}'; valid: {}",
@@ -409,4 +418,30 @@ fn validate_content(content: &str) -> Result<(), MemoryError> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_category_is_no_longer_valid() {
+        assert!(!VALID_CATEGORIES.contains(&"decision"));
+    }
+
+    #[test]
+    fn decision_category_error_redirects_to_knowledge_save() {
+        let err = validate_category("decision").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("knowledge_save"), "error should redirect to knowledge_save: {msg}");
+        assert!(msg.contains("node_type"), "error should mention node_type=\"decision\": {msg}");
+    }
+
+    #[test]
+    fn other_invalid_category_lists_valid_options() {
+        let err = validate_category("not-a-category").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("convention"), "error should list valid categories: {msg}");
+        assert!(!msg.contains("knowledge_save"), "unrelated invalid input shouldn't mention knowledge_save: {msg}");
+    }
 }

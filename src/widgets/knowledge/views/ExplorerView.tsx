@@ -14,7 +14,7 @@ import "./ExplorerView.css";
 const NODE_ICONS: Record<string, string> = {
   person: "👤", moc: "📁", project: "🗂️", concept: "💡",
   atomic: "📄", research: "🔬", workflow: "⚙️", daily: "📅",
-  task: "✅", idea: "✨",
+  task: "✅", idea: "✨", decision: "⚖️",
 };
 function icon(type: string) { return NODE_ICONS[type] ?? "●"; }
 
@@ -29,11 +29,12 @@ const CREATABLE_TYPES: { type: NodeType; label: string }[] = [
   { type: "project",  label: "Proyecto" },
   { type: "task",     label: "Tarea" },
   { type: "daily",    label: "Daily" },
+  { type: "decision", label: "Decisión" },
 ];
 
 // Types shown in the edit panel type selector (daily excluded — managed by the daily note flow)
 const EDITABLE_TYPES: NodeType[] = [
-  "atomic", "moc", "concept", "research", "idea", "workflow", "person", "project", "task",
+  "atomic", "moc", "concept", "research", "idea", "workflow", "person", "project", "task", "decision",
 ];
 const READONLY_TYPES = new Set<NodeType>(["daily"]);
 

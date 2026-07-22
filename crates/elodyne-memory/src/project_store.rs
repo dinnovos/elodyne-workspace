@@ -437,7 +437,7 @@ impl ProjectStore {
         }
 
         // Cascade: remove all child nodes belonging to this project.
-        for node_type in ["task", "task_group"] {
+        for node_type in ["task", "task_group", "decision"] {
             self.db
                 .query("DELETE FROM knowledge_node WHERE project_id = $pid AND node_type = $nt")
                 .bind(("pid", id.to_string()))

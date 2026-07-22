@@ -14,6 +14,7 @@ import {
   GitBranch,
   Sparkles,
   CheckSquare,
+  Scale,
   type LucideIcon,
 } from "lucide-react";
 
@@ -110,6 +111,13 @@ export const NODE_TYPE_CONFIG: Record<NodeType, NodeTypeConfig> = {
     symbol:   "✓",
     icon:     CheckSquare,
     svgPaths: `<path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>`,
+  },
+  decision: {
+    label:    "Decision",
+    color:    "#9575cd",
+    symbol:   "⚖",
+    icon:     Scale,
+    svgPaths: `<path d="M12 3v18"/><path d="m19 8 3 8a5 5 0 0 1-6 0zV7"/><path d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1"/><path d="m5 8 3 8a5 5 0 0 1-6 0zV7"/><path d="M7 21h10"/>`,
   },
 };
 

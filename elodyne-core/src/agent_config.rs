@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use elodyne_memory::{AgentLearning, Project};
+use elodyne_memory::{AgentLearning, KnowledgeNode, Project};
 
 // ---------------------------------------------------------------------------
 // Agent variants
@@ -119,6 +119,7 @@ pub fn build_context_file(
     agent:      Agent,
     project:    &Project,
     learnings:  &[AgentLearning],
+    decisions:  &[KnowledgeNode],
     server_url: &str,
 ) -> String {
     let slug = slugify(&project.name);
@@ -139,8 +140,8 @@ pub fn build_context_file(
     let meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", sanitize_md(&project.name), project.id);
     sections.push(meta);
 
-    // Learnings from agent sessions
-    let learning_sections = format_learnings(learnings, false);
+    // Learnings from agent sessions + active project decisions
+    let learning_sections = format_learnings(learnings, decisions, false);
     if !learning_sections.is_empty() {
         sections.push(learning_sections);
     }
@@ -344,11 +345,21 @@ fn build_claude_settings(server_url: &str, start_cmd: &str, tool_cmd: &str, end_
 // ---------------------------------------------------------------------------
 
 /// Public alias used by mcp.rs dispatch.
-pub fn build_agents_md_pub(project: &Project, learnings: &[AgentLearning], server_url: &str) -> String {
-    build_agents_md(project, learnings, server_url)
+pub fn build_agents_md_pub(
+    project:    &Project,
+    learnings:  &[AgentLearning],
+    decisions:  &[KnowledgeNode],
+    server_url: &str,
+) -> String {
+    build_agents_md(project, learnings, decisions, server_url)
 }
 
-fn build_agents_md(project: &Project, learnings: &[AgentLearning], server_url: &str) -> String {
+fn build_agents_md(
+    project:    &Project,
+    learnings:  &[AgentLearning],
+    decisions:  &[KnowledgeNode],
+    server_url: &str,
+) -> String {
     let mut sections: Vec<String> = Vec::new();
 
     sections.push(format!(
@@ -362,7 +373,7 @@ fn build_agents_md(project: &Project, learnings: &[AgentLearning], server_url: &
     let meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", sanitize_md(&project.name), project.id);
     sections.push(meta);
 
-    let learning_sections = format_learnings(learnings, false);
+    let learning_sections = format_learnings(learnings, decisions, false);
     if !learning_sections.is_empty() {
         sections.push(learning_sections);
     }
@@ -387,11 +398,10 @@ fn build_agents_md(project: &Project, learnings: &[AgentLearning], server_url: &
 const MAX_LEARNINGS_PER_CATEGORY: usize = 10;
 const MAX_FORMAT_LEARNINGS_CHARS: usize = 20_000;
 
-fn format_learnings(learnings: &[AgentLearning], skip_conventions: bool) -> String {
+fn format_learnings(learnings: &[AgentLearning], decisions: &[KnowledgeNode], skip_conventions: bool) -> String {
     let categories: &[(&str, &str)] = &[
         ("convention", "## Learned Conventions"),
         ("pattern",    "## Patterns"),
-        ("decision",   "## Key Decisions"),
         ("error",      "## Known Errors"),
         ("gotcha",     "## Gotchas"),
     ];
@@ -412,6 +422,18 @@ fn format_learnings(learnings: &[AgentLearning], skip_conventions: bool) -> Stri
             .map(|l| format!("- {}", l.content))
             .collect();
         sections.push(format!("{header}\n\n{}", items.join("\n")));
+    }
+
+    if !decisions.is_empty() {
+        let items: Vec<String> = decisions
+            .iter()
+            .take(MAX_LEARNINGS_PER_CATEGORY)
+            .map(|d| match d.properties.get("rationale").and_then(|v| v.as_str()) {
+                Some(rationale) => format!("- {}: {}", d.title, rationale),
+                None            => format!("- {}", d.title),
+            })
+            .collect();
+        sections.push(format!("## Key Decisions\n\n{}", items.join("\n")));
     }
 
     let out = sections.join("\n\n");

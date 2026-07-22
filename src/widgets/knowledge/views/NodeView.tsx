@@ -710,6 +710,34 @@ export function NodeView({
           </div>
         )}
 
+        {/* ── Decision details (rationale + alternatives considered) ────────── */}
+        {node.node_type === "decision" && (
+          <div className="nv-decision-panel">
+            {node.status === "superseded" && (
+              <p className="nv-decision-superseded">
+                ⚠ Superseded — see this node's outgoing "Supersedes" link for the current decision.
+              </p>
+            )}
+            {typeof node.properties.rationale === "string" && node.properties.rationale && (
+              <div className="nv-decision-block">
+                <span className="nv-decision-label">Rationale</span>
+                <p className="nv-decision-text">{node.properties.rationale}</p>
+              </div>
+            )}
+            {Array.isArray(node.properties.alternatives_considered) &&
+              node.properties.alternatives_considered.length > 0 && (
+                <div className="nv-decision-block">
+                  <span className="nv-decision-label">Alternatives considered</span>
+                  <ul className="nv-decision-list">
+                    {(node.properties.alternatives_considered as unknown[]).map((alt, i) => (
+                      <li key={i}>{String(alt)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+          </div>
+        )}
+
         {/* ── Content ─────────────────────────────────────────────────────── */}
         <div className="nv-section">
           {/* Toolbar — only in edit mode */}

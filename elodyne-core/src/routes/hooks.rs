@@ -125,8 +125,8 @@ pub async fn session_start(
 
     let scope = project_id.as_ref().map(|_| "project".to_string());
 
-    // Fetch project details, task counts, learnings, knowledge node and recent sessions in parallel.
-    let (project_result, learnings_result, knowledge_node_result, sessions_result) = tokio::join!(
+    // Fetch project details, task counts, learnings, knowledge node, decisions and recent sessions in parallel.
+    let (project_result, learnings_result, knowledge_node_result, decisions, sessions_result) = tokio::join!(
         fetch_project(&state, project_id.as_deref()),
         state.learnings.list(LearningFilter {
             user_id:    state.user_id.clone(),
@@ -136,6 +136,7 @@ pub async fn session_start(
             limit:      Some(50),
         }),
         fetch_project_node(&state, project_id.as_deref()),
+        fetch_active_decisions(&state, project_id.as_deref()),
         state.work_sessions.list(&state.user_id, SessionFilter {
             project_id: project_id.clone(),
             status:     Some("completed".into()),
@@ -177,7 +178,7 @@ pub async fn session_start(
         }
     };
 
-    let context = build_briefing(agent, &project, &counts, &learnings, knowledge_node.as_ref(), &recent_sessions);
+    let context = build_briefing(agent, &project, &counts, &learnings, &decisions, knowledge_node.as_ref(), &recent_sessions);
 
     if context.is_empty() {
         return Ok(Json(SessionStartResponse { additional_context: None, server_session_id }));
@@ -490,11 +491,25 @@ async fn fetch_project_node(state: &AppState, project_id: Option<&str>) -> Optio
     nodes.into_iter().next()
 }
 
+/// Active (non-superseded) decisions for the resolved project, newest first.
+async fn fetch_active_decisions(state: &AppState, project_id: Option<&str>) -> Vec<KnowledgeNode> {
+    let Some(pid) = project_id else { return Vec::new() };
+    state.store.list_nodes(NodeFilter {
+        user_id:    Some(state.user_id.clone()),
+        project_id: Some(pid.to_string()),
+        node_type:  Some(NodeType::Decision.as_str().to_string()),
+        status:     Some("active".to_string()),
+        limit:      Some(50),
+        ..Default::default()
+    }).await.unwrap_or_default()
+}
+
 fn build_briefing(
     agent:           &str,
     project:         &Option<Project>,
     counts:          &TaskCounts,
     learnings:       &[elodyne_memory::AgentLearning],
+    decisions:       &[KnowledgeNode],
     knowledge_node:  Option<&KnowledgeNode>,
     recent_sessions: &[WorkSession],
 ) -> String {
@@ -538,7 +553,6 @@ fn build_briefing(
     let categories = [
         ("convention", "[LEARNED CONVENTIONS]"),
         ("pattern",    "[PATTERNS]"),
-        ("decision",   "[DECISIONS]"),
         ("error",      "[KNOWN ERRORS]"),
         ("gotcha",     "[GOTCHAS]"),
     ];
@@ -555,6 +569,16 @@ fn build_briefing(
         }
         let items: Vec<String> = group.iter().map(|l| format!("- {}", l.content)).collect();
         sections.push(format!("{header}\n{}", items.join("\n")));
+    }
+
+    if !decisions.is_empty() {
+        let items: Vec<String> = decisions.iter().map(|d| {
+            match d.properties.get("rationale").and_then(|v| v.as_str()) {
+                Some(rationale) => format!("- {}: {}", d.title, rationale),
+                None            => format!("- {}", d.title),
+            }
+        }).collect();
+        sections.push(format!("[DECISIONS]\n{}", items.join("\n")));
     }
 
     // Recent completed sessions — gives the agent memory continuity across restarts.
@@ -614,7 +638,7 @@ fn build_briefing(
             .to_string(),
     );
 
-    if sections.len() <= 3 && learnings.is_empty() && project.is_none() {
+    if sections.len() <= 3 && learnings.is_empty() && decisions.is_empty() && project.is_none() {
         return String::new();
     }
 

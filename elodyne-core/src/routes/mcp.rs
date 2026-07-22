@@ -39,6 +39,15 @@ struct SearchArgs {
     query: String,
     #[schemars(default)]
     limit: Option<u32>,
+    /// Restrict results to this project. Preferred when known.
+    #[schemars(default)]
+    project_id: Option<String>,
+    /// Absolute filesystem path — resolves to a project. Alternative to project_id.
+    #[schemars(default)]
+    project_path: Option<String>,
+    /// Human-readable project name (case-insensitive). Alternative to project_id.
+    #[schemars(default)]
+    project_name: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -72,6 +81,23 @@ struct SaveArgs {
     /// If unsure, use the Inbox node id (from GET /api/v1/knowledge/inbox).
     #[schemars(default)]
     parent_id: Option<String>,
+    /// Extra structured fields for this node_type. For node_type="decision":
+    /// { "rationale": "...", "alternatives_considered": ["...", "..."] }.
+    /// Must be a JSON object, max 20,000 bytes serialized.
+    #[schemars(default)]
+    properties: Option<serde_json::Value>,
+    /// Project UUID to scope this node to (recommended for node_type="decision"
+    /// so it can be found/injected per-project). Preferred when known.
+    #[schemars(default)]
+    project_id: Option<String>,
+    /// Absolute filesystem path — resolves to a project, auto-creating a
+    /// kind="code" project if no match. Alternative to project_id.
+    #[schemars(default)]
+    project_path: Option<String>,
+    /// Human-readable project name (case-insensitive). Fails if ambiguous.
+    /// Alternative to project_id.
+    #[schemars(default)]
+    project_name: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -118,6 +144,15 @@ struct ListArgs {
     limit: Option<u32>,
     #[schemars(default)]
     offset: Option<u32>,
+    /// Restrict results to this project. Preferred when known.
+    #[schemars(default)]
+    project_id: Option<String>,
+    /// Absolute filesystem path — resolves to a project. Alternative to project_id.
+    #[schemars(default)]
+    project_path: Option<String>,
+    /// Human-readable project name (case-insensitive). Alternative to project_id.
+    #[schemars(default)]
+    project_name: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -363,7 +398,8 @@ struct KanbanNextTaskArgs {
 struct LearningSaveArgs {
     /// The learning to save — a concrete, actionable statement (max 4096 chars).
     content: String,
-    /// "convention" | "error" | "decision" | "pattern" | "gotcha"
+    /// "convention" | "error" | "pattern" | "gotcha" — for project decisions,
+    /// use knowledge_save with node_type="decision" instead.
     category: String,
     /// "global" (applies to all projects) or "project" (scoped to a project).
     /// Defaults to "global".
@@ -397,7 +433,7 @@ struct LearningListArgs {
     project_path: Option<String>,
     #[schemars(default)]
     project_name: Option<String>,
-    /// Filter by category: "convention", "error", "decision", "pattern", "gotcha".
+    /// Filter by category: "convention", "error", "pattern", "gotcha".
     #[schemars(default)]
     category: Option<String>,
     /// Maximum results to return. Defaults to 20, max 100.
@@ -627,7 +663,9 @@ const TOOL_DEFS: &[ToolDef] = &[
         name: "knowledge_search",
         description: "BM25 search over the knowledge graph. Returns id/title/type/tags/snippet ranked \
                       by relevance. Call BEFORE knowledge_save (dedup) and knowledge_update (find id). \
-                      node_type='workflow' finds project procedures. Default limit 10, max 50.",
+                      node_type='workflow' finds project procedures. Default limit 10, max 50. \
+                      Set project_id/project_path/project_name to scope results to one project — \
+                      recommended when asked about a project decision, to avoid cross-project noise.",
         schema_fn: || schema::<SearchArgs>(),
     },
     ToolDef {
@@ -639,23 +677,35 @@ const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "knowledge_save",
         description: "Create a node in the knowledge graph. Call knowledge_search first (dedup). \
-                      node_type: atomic (default)|concept|research|project|person|moc|daily|workflow. \
+                      node_type: atomic (default)|concept|research|project|person|moc|daily|workflow|idea|decision \
+                      ('task' is also valid here but prefer kanban_create_task instead — it also \
+                      positions the task on the board and links it to its project correctly). \
                       Always set parent_id (use knowledge_get_tree or knowledge_search to choose). \
                       If unsure where to place the node, set parent_id to the Inbox node id. \
                       'daily' requires links[]. Set created_by_name (your model) and agent_context (why). \
-                      For session learnings (conventions, errors, decisions), use learning_save instead.",
+                      For session learnings (conventions, errors, patterns, gotchas), use learning_save instead. \
+                      For 'decision': set project_id/project_path/project_name so it is scoped to the right \
+                      project (auto-creates the project from project_path if no match) — otherwise it will \
+                      not appear in that project's session-start briefing or generated CLAUDE.md. Put the \
+                      rationale in properties.rationale and rejected options in \
+                      properties.alternatives_considered (array). Never edit a decision's substance with \
+                      knowledge_update — instead create a new decision node, link it to the old one with \
+                      knowledge_link(relation_type=\"supersedes\"), and set the old node's status to \
+                      \"superseded\" via knowledge_update (it stays searchable, unlike \"archived\").",
         schema_fn: || schema::<SaveArgs>(),
     },
     ToolDef {
         name: "knowledge_update",
         description: "Update title, content, tags, status, or type of an existing node. \
-                      search → read → update only changed fields. status: active|archived|draft.",
+                      search → read → update only changed fields. status: active|archived|draft|superseded \
+                      (\"superseded\" applies to decision nodes replaced by a newer one — see knowledge_save).",
         schema_fn: || schema::<UpdateArgs>(),
     },
     ToolDef {
         name: "knowledge_link",
         description: "Create a directed link (from_id → to_id). \
-                      relation_type: related (default)|supports|contradicts|parent|child|cites|tagged_with. \
+                      relation_type: related (default)|supports|contradicts|parent|child|cites|tagged_with|supersedes. \
+                      Use \"supersedes\" from a new decision node to the decision it replaces. \
                       Check knowledge_edges first to avoid duplicates.",
         schema_fn: || schema::<LinkArgs>(),
     },
@@ -668,7 +718,9 @@ const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "knowledge_list",
         description: "List nodes with optional filters: node_type, tag, status, title_contains. \
-                      node_type='workflow' lists all project procedures. Default status=active, limit=20.",
+                      node_type='workflow' lists all project procedures. Default status=active, limit=20. \
+                      Set project_id/project_path/project_name to scope results to one project — \
+                      e.g. node_type='decision' + project_id to list a project's active decisions.",
         schema_fn: || schema::<ListArgs>(),
     },
     ToolDef {
@@ -788,9 +840,10 @@ const TOOL_DEFS: &[ToolDef] = &[
     // ── Agent learnings ───────────────────────────────────────────────────────
     ToolDef {
         name: "learning_save",
-        description: "Persist an agent-session learning (convention, error, decision, pattern, gotcha) across sessions. \
-                      For user-visible semantic knowledge, use knowledge_save instead. \
-                      category: convention|error|decision|pattern|gotcha. \
+        description: "Persist an agent-session learning (convention, error, pattern, gotcha) across sessions. \
+                      For project decisions (with rationale, alternatives, and history), use knowledge_save \
+                      with node_type=\"decision\" instead — do not save decisions here. \
+                      category: convention|error|pattern|gotcha. \
                       scope: global (default) or project. \
                       Project resolution priority: project_id > project_path > project_name. \
                       If project_path is provided and no project matches, a project is auto-created. \
@@ -801,7 +854,7 @@ const TOOL_DEFS: &[ToolDef] = &[
         name: "learning_list",
         description: "List learnings. scope=project returns project + global combined. \
                       Project resolution priority: project_id > project_path > project_name. \
-                      Filter by category: convention|error|decision|pattern|gotcha. \
+                      Filter by category: convention|error|pattern|gotcha. \
                       Call at session start to load context. Default limit 20, max 100.",
         schema_fn: || schema::<LearningListArgs>(),
     },
@@ -1065,7 +1118,8 @@ async fn resolve_project_arg(
 
 /// Same as `resolve_project_arg` but auto-creates a kind=code project when
 /// the input is a path that matches no row. Used by tools where path-based
-/// resolution is the common path (learning_save, kanban_create_task).
+/// resolution is the common path (learning_save, kanban_create_task,
+/// knowledge_save when node_type="decision").
 ///
 /// Returns `(project_id, project_was_created)` so callers can broadcast
 /// a `projects` data-changed event when a new project row was inserted.
@@ -1135,7 +1189,9 @@ async fn dispatch(
         "knowledge_search" => {
             let query: String = get(&args, "query").ok_or("missing 'query'")?;
             let limit: usize = get::<u32>(&args, "limit").unwrap_or(10).min(50) as usize;
-            let hits = store.search_text(&query, user_id, limit).await.map_err(|e| e.to_string())?;
+            let project_id = resolve_project_arg(&args, state).await?;
+            let hits = store.search_text(&query, user_id, limit, project_id.as_deref())
+                .await.map_err(|e| e.to_string())?;
             if hits.is_empty() {
                 return Ok("No results found.".to_string());
             }
@@ -1187,6 +1243,9 @@ async fn dispatch(
             let created_by_name: Option<String> = get(&args, "created_by_name");
             let agent_context: Option<String> = get(&args, "agent_context");
             let parent_id: Option<String> = get(&args, "parent_id");
+            let properties_arg: Option<serde_json::Value> = get(&args, "properties");
+            crate::routes::knowledge::validate_properties(&properties_arg)?;
+            let properties = properties_arg.unwrap_or_else(|| serde_json::Value::Object(Default::default()));
 
             let node_type = elodyne_memory::NodeType::try_from(node_type_str.as_str())
                 .map_err(|e| e.to_string())?;
@@ -1199,16 +1258,27 @@ async fn dispatch(
                 );
             }
 
+            // Only 'decision' auto-creates a project from project_path — mirrors learning_save's
+            // scope="project" gate. Other node_types may still scope to an *existing* project,
+            // but a stray project_path on an unrelated note (e.g. node_type="person") should not
+            // silently spawn a new project.
+            let project_id = if node_type == elodyne_memory::NodeType::Decision {
+                resolve_project_arg_or_auto_create(&args, state).await?
+                    .map(|(id, _auto_created)| id)
+            } else {
+                resolve_project_arg(&args, state).await?
+            };
+
             let new_node = elodyne_memory::NewKnowledgeNode {
                 title: title.clone(),
                 content,
                 node_type,
                 tags,
                 aliases: vec![],
-                properties: serde_json::Value::Object(Default::default()),
+                properties,
                 embedding: None,
                 user_id: user_id.to_string(),
-                project_id: None,
+                project_id,
                 parent_id: parent_id.clone(),
                 created_by: Some("agent".to_string()),
                 created_by_name,
@@ -1271,13 +1341,14 @@ async fn dispatch(
         }
 
         "knowledge_list" => {
+            let project_id = resolve_project_arg(&args, state).await?;
             let filter = elodyne_memory::NodeFilter {
                 user_id: Some(user_id.to_string()),
                 node_type: get(&args, "node_type"),
                 tag: get(&args, "tag"),
                 status: get(&args, "status").or(Some("active".to_string())),
                 title_contains: get(&args, "title_contains"),
-                project_id: None,
+                project_id,
                 limit: get::<u32>(&args, "limit").map(|v| v as usize).or(Some(20)),
                 offset: get::<u32>(&args, "offset").map(|v| v as usize),
             };
@@ -1581,16 +1652,25 @@ async fn dispatch(
                         limit:      Some(50),
                     }).await.map_err(|e| e.to_string())?;
 
+                    let decisions = state.store.list_nodes(elodyne_memory::NodeFilter {
+                        user_id:    Some(user_id.to_string()),
+                        project_id: Some(id.clone()),
+                        node_type:  Some(elodyne_memory::NodeType::Decision.as_str().to_string()),
+                        status:     Some("active".to_string()),
+                        limit:      Some(50),
+                        ..Default::default()
+                    }).await.map_err(|e| e.to_string())?;
+
                     let server_url = std::env::var("ELODYNE_SERVER_URL")
                         .unwrap_or_else(|_| "http://localhost:3335".to_string());
 
                     let fmt: String = get(&args, "format").unwrap_or_else(|| "claude".to_string());
                     let agent = match fmt.as_str() {
-                        "agents" => return Ok(crate::agent_config::build_agents_md_pub(&proj, &learnings, &server_url)),
+                        "agents" => return Ok(crate::agent_config::build_agents_md_pub(&proj, &learnings, &decisions, &server_url)),
                         _        => crate::agent_config::Agent::Claude,
                     };
 
-                    Ok(crate::agent_config::build_context_file(agent, &proj, &learnings, &server_url))
+                    Ok(crate::agent_config::build_context_file(agent, &proj, &learnings, &decisions, &server_url))
                 }
             }
         }

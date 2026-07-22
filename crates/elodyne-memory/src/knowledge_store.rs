@@ -2,7 +2,8 @@
 //
 // Stores notes, projects, research, concepts and their relationships.
 // Designed to replicate the core capabilities of Obsidian as a backend:
-//   - Typed nodes (atomic, research, project, daily, moc, person, concept)
+//   - Typed nodes (atomic, research, project, daily, moc, person, concept,
+//     workflow, idea, task, decision)
 //   - Bidirectional links between nodes with typed relations
 //   - Full-text search (BM25) on title + content
 //   - Semantic search (HNSW vector index) on embeddings
@@ -44,6 +45,11 @@ pub enum NodeType {
     Idea,
     /// Kanban task — stored as knowledge_node with node_type='task'.
     Task,
+    /// A decision made about a project, with rationale and alternatives in
+    /// `properties`. Superseded by a newer decision via a `supersedes` link
+    /// instead of being overwritten — the node's top-level `status` becomes
+    /// "superseded" (still searchable, unlike "archived").
+    Decision,
 }
 
 impl NodeType {
@@ -59,6 +65,7 @@ impl NodeType {
             Self::Workflow  => "workflow",
             Self::Idea      => "idea",
             Self::Task      => "task",
+            Self::Decision  => "decision",
         }
     }
 }
@@ -84,8 +91,9 @@ impl TryFrom<&str> for NodeType {
             "workflow" => Ok(Self::Workflow),
             "idea"     => Ok(Self::Idea),
             "task"     => Ok(Self::Task),
+            "decision" => Ok(Self::Decision),
             other => Err(format!(
-                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea, task"
+                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea, task, decision"
             )),
         }
     }
@@ -106,6 +114,8 @@ pub enum RelationType {
     TaggedWith,
     Supports,
     Contradicts,
+    /// From a decision node to the decision it replaces.
+    Supersedes,
 }
 
 impl RelationType {
@@ -119,6 +129,7 @@ impl RelationType {
             Self::TaggedWith => "tagged_with",
             Self::Supports => "supports",
             Self::Contradicts => "contradicts",
+            Self::Supersedes => "supersedes",
         }
     }
 }
@@ -142,8 +153,9 @@ impl TryFrom<&str> for RelationType {
             "tagged_with" => Ok(Self::TaggedWith),
             "supports" => Ok(Self::Supports),
             "contradicts" => Ok(Self::Contradicts),
+            "supersedes" => Ok(Self::Supersedes),
             other => Err(format!(
-                "invalid relation '{other}'; valid: wikilink, parent, child, related, cites, tagged_with, supports, contradicts"
+                "invalid relation '{other}'; valid: wikilink, parent, child, related, cites, tagged_with, supports, contradicts, supersedes"
             )),
         }
     }
@@ -710,7 +722,16 @@ impl KnowledgeStore {
             .await
             .map_err(|e| MemoryError::Storage(format!("create_link existence check: {e}")))?;
 
-        let from_found: Vec<serde_json::Value> = check
+        // `id` is a native SurrealDB record id (Thing), not a self-describing value —
+        // deserializing rows shaped `{ id }` into `serde_json::Value` fails with
+        // "invalid type: enum, expected any valid JSON value". Use a typed row instead.
+        #[derive(Deserialize)]
+        struct IdRow {
+            #[allow(dead_code)]
+            id: Thing,
+        }
+
+        let from_found: Vec<IdRow> = check
             .take(0)
             .map_err(|e| MemoryError::Storage(format!("create_link check deser: {e}")))?;
         if from_found.is_empty() {
@@ -719,7 +740,7 @@ impl KnowledgeStore {
             )));
         }
 
-        let to_found: Vec<serde_json::Value> = check
+        let to_found: Vec<IdRow> = check
             .take(1)
             .map_err(|e| MemoryError::Storage(format!("create_link check deser: {e}")))?;
         if to_found.is_empty() {
@@ -836,30 +857,37 @@ impl KnowledgeStore {
     // ── Search ───────────────────────────────────────────────────────────────
 
     /// Full-text search on title + content using BM25.
+    /// `project_id`, when set, restricts results to that project's nodes.
     pub async fn search_text(
         &self,
         query: &str,
         user_id: &str,
         limit: usize,
+        project_id: Option<&str>,
     ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
         let query = query.to_owned();
         let user_id = user_id.to_owned();
-        let mut res = self
-            .db
-            .query(
-                "SELECT *,
-                        search::score(1) + search::score(2) AS _score,
-                        search::highlight('<mark>', '</mark>', 2) AS _hl
-                 FROM knowledge_node
-                 WHERE (title @1@ $q OR content @2@ $q)
-                   AND user_id = $uid
-                   AND status != 'archived'
-                 ORDER BY _score DESC
-                 LIMIT $limit",
-            )
+        let project_clause = if project_id.is_some() { "AND project_id = $pid" } else { "" };
+        let sql = format!(
+            "SELECT *,
+                    search::score(1) + search::score(2) AS _score,
+                    search::highlight('<mark>', '</mark>', 2) AS _hl
+             FROM knowledge_node
+             WHERE (title @1@ $q OR content @2@ $q)
+               AND user_id = $uid
+               AND status != 'archived'
+               {project_clause}
+             ORDER BY _score DESC
+             LIMIT $limit"
+        );
+        let mut q = self.db.query(sql)
             .bind(("q", query))
             .bind(("uid", user_id))
-            .bind(("limit", limit))
+            .bind(("limit", limit));
+        if let Some(pid) = project_id {
+            q = q.bind(("pid", pid.to_owned()));
+        }
+        let mut res = q
             .await
             .map_err(|e| MemoryError::Storage(format!("search_text failed: {e}")))?;
 
@@ -1496,4 +1524,33 @@ pub struct GraphStats {
 fn strip_table_prefix(id: &str) -> &str {
     // "knowledge_node:abc" → "abc", "links:abc" → "abc", "abc" → "abc"
     id.find(':').map(|i| &id[i + 1..]).unwrap_or(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn node_type_decision_round_trips() {
+        assert_eq!(NodeType::Decision.as_str(), "decision");
+        assert_eq!(NodeType::try_from("decision"), Ok(NodeType::Decision));
+    }
+
+    #[test]
+    fn relation_type_supersedes_round_trips() {
+        assert_eq!(RelationType::Supersedes.as_str(), "supersedes");
+        assert_eq!(RelationType::try_from("supersedes"), Ok(RelationType::Supersedes));
+    }
+
+    #[test]
+    fn invalid_node_type_lists_decision_as_valid() {
+        let err = NodeType::try_from("not-a-type").unwrap_err();
+        assert!(err.contains("decision"), "error should list 'decision' as a valid node_type: {err}");
+    }
+
+    #[test]
+    fn invalid_relation_type_lists_supersedes_as_valid() {
+        let err = RelationType::try_from("not-a-relation").unwrap_err();
+        assert!(err.contains("supersedes"), "error should list 'supersedes' as a valid relation_type: {err}");
+    }
 }

@@ -31,8 +31,21 @@ use crate::state::AppState;
 // Helpers
 // ---------------------------------------------------------------------------
 
-const MAX_TITLE_LEN:   usize = 500;
-const MAX_CONTENT_LEN: usize = 200_000;
+const MAX_TITLE_LEN:      usize = 500;
+const MAX_CONTENT_LEN:    usize = 200_000;
+const MAX_PROPERTIES_LEN: usize = 20_000;
+
+/// Shared by the REST `knowledge_node` boundary and the `knowledge_save` MCP tool.
+pub(crate) fn validate_properties(properties: &Option<serde_json::Value>) -> Result<(), String> {
+    let Some(v) = properties else { return Ok(()) };
+    if !v.is_object() {
+        return Err("'properties' must be a JSON object".to_string());
+    }
+    if serde_json::to_string(v).map(|s| s.len()).unwrap_or(0) > MAX_PROPERTIES_LEN {
+        return Err(format!("'properties' exceeds {MAX_PROPERTIES_LEN} bytes serialized"));
+    }
+    Ok(())
+}
 
 fn internal_error(msg: impl ToString) -> (StatusCode, Json<serde_json::Value>) {
     (
@@ -110,6 +123,7 @@ pub struct CreateNodeRequest {
     pub node_type: Option<String>,
     pub tags: Option<Vec<String>>,
     pub aliases: Option<Vec<String>>,
+    pub properties: Option<serde_json::Value>,
     pub user_id: Option<String>,
     pub project_id: Option<String>,
     pub parent_id: Option<String>,
@@ -123,6 +137,7 @@ pub struct UpdateNodeRequest {
     pub status: Option<String>,
     pub tags: Option<Vec<String>>,
     pub aliases: Option<Vec<String>>,
+    pub properties: Option<serde_json::Value>,
     pub project_id: Option<String>,
     pub parent_id: Option<String>,
 }
@@ -183,6 +198,9 @@ pub async fn create_node(
     if body.content.as_deref().unwrap_or("").len() > MAX_CONTENT_LEN {
         return bad_request(format!("content exceeds {MAX_CONTENT_LEN} characters")).into_response();
     }
+    if let Err(e) = validate_properties(&body.properties) {
+        return bad_request(e).into_response();
+    }
     let node_type = match NodeType::try_from(body.node_type.as_deref().unwrap_or("atomic")) {
         Ok(t) => t,
         Err(e) => return bad_request(e).into_response(),
@@ -197,7 +215,7 @@ pub async fn create_node(
         node_type,
         tags: body.tags.unwrap_or_default(),
         aliases: body.aliases.unwrap_or_default(),
-        properties: serde_json::Value::Object(Default::default()),
+        properties: body.properties.unwrap_or_else(|| serde_json::Value::Object(Default::default())),
         embedding: None,
         user_id,
         project_id: body.project_id,
@@ -242,6 +260,9 @@ pub async fn update_node(
     if body.content.as_deref().unwrap_or("").len() > MAX_CONTENT_LEN {
         return bad_request(format!("content exceeds {MAX_CONTENT_LEN} characters")).into_response();
     }
+    if let Err(e) = validate_properties(&body.properties) {
+        return bad_request(e).into_response();
+    }
     if let Some(nt) = &body.node_type {
         if nt == "project" {
             return bad_request("node_type 'project' cannot be set via this endpoint; use the projects API").into_response();
@@ -260,7 +281,7 @@ pub async fn update_node(
         status: body.status,
         tags: body.tags,
         aliases: body.aliases,
-        properties: None,
+        properties: body.properties,
         embedding: None,
         project_id: body.project_id,
         parent_id: body.parent_id,
@@ -392,7 +413,7 @@ pub async fn search_nodes(
     }
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
     let limit = q.limit.unwrap_or(10).clamp(1, 50);
-    match state.store.search_text(&query, &uid, limit).await {
+    match state.store.search_text(&query, &uid, limit, None).await {
         Ok(hits) => {
             let results: Vec<SearchHitResponse> = hits
                 .into_iter()
