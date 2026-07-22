@@ -1126,7 +1126,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
   function handleAddConfirm(status: TaskStatus, title: string) {
     if (!title.trim()) { setAddingCol(null); setNewTitle(""); return; }
-    void kanban.createTask(title, status);
+    void kanban.createTask(title, status, kanban.selectedProjectId ?? undefined);
     setAddingCol(null);
     setNewTitle("");
   }
