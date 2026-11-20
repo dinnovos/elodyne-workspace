@@ -381,6 +381,44 @@ projects, and full canvas control.
 
 ---
 
+## Building a local production `.exe`
+
+For a one-off production build (no CI, no signing) — useful to test a real
+installer or a standalone `.exe` before pushing a release tag.
+
+Tauri bundles `elodyne-core` as an external binary ("sidecar"), so it must be
+compiled and placed in `src-tauri/binaries/` *before* running the Tauri build.
+
+```bash
+# 1. Build the sidecar in release mode
+cargo build --release -p elodyne-core
+```
+
+```powershell
+# 2. Copy it into src-tauri/binaries/ with the target-triple suffix Tauri expects
+Copy-Item "target/release/elodyne-core.exe" `
+          "src-tauri/binaries/elodyne-core-x86_64-pc-windows-msvc.exe" -Force
+```
+
+```bash
+# 3. Build and bundle the desktop app (runs `npm run build` first automatically)
+npm run tauri:build
+```
+
+Output:
+
+| Artifact | Path |
+|----------|------|
+| Standalone `.exe` (no installer) | `src-tauri/target/release/elodyne.exe` |
+| NSIS installer | `src-tauri/target/release/bundle/nsis/Elodyne Workspace_<version>_x64-setup.exe` |
+| MSI installer | `src-tauri/target/release/bundle/msi/Elodyne Workspace_<version>_x64_en-US.msi` |
+
+No signing keys required for a local build — `TAURI_SIGNING_PRIVATE_KEY` /
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are only needed to produce a signed
+`latest.json` for the auto-updater (see *Releasing a new version* below).
+
+---
+
 ## Releasing a new version
 
 Elodyne uses GitHub Actions to build and publish releases automatically.
