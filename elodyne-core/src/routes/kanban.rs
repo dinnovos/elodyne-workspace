@@ -15,7 +15,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde::Deserialize;
 
-use elodyne_memory::{NewKanbanTask, PatchKanbanTask};
+use elodyne_memory::{NewKanbanTask, PatchKanbanTask, TaskFilter};
 
 use crate::routes::canvas::broadcast_data_changed;
 use crate::state::AppState;
@@ -31,6 +31,8 @@ pub struct ListTasksQuery {
     pub priority:    Option<String>,
     /// Comma-separated tag list: "backend,urgent"
     pub tags:        Option<String>,
+    /// Only tasks belonging to this module (`knowledge_node:<uuid>`).
+    pub module_id:   Option<String>,
     pub limit:       Option<usize>,
 }
 
@@ -51,6 +53,9 @@ pub struct CreateTaskBody {
     pub created_by:      Option<String>,
     pub created_by_name: Option<String>,
     pub agent_context:   Option<String>,
+    /// Modules of the task's project, by id or name.
+    #[serde(default)]
+    pub module_ids:      Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,6 +67,8 @@ pub struct UpdateTaskBody {
     pub task_status: Option<String>,
     pub due_date:    Option<Option<String>>,
     pub project_id:  Option<Option<String>>,
+    /// Replaces the task's modules (ids or names of modules in the task's project).
+    pub module_ids:  Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,14 +138,15 @@ pub async fn list_tasks(
         .map(|s| s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect())
         .unwrap_or_default();
 
-    match state.tasks.list_tasks_filtered(
-        &state.user_id,
-        q.project_id.as_deref(),
-        q.task_status.as_deref(),
-        q.priority.as_deref(),
-        if tags.is_empty() { None } else { Some(&tags) },
-        q.limit,
-    ).await {
+    let filter = TaskFilter {
+        project_id:  q.project_id.as_deref(),
+        task_status: q.task_status.as_deref(),
+        priority:    q.priority.as_deref(),
+        tags:        if tags.is_empty() { None } else { Some(&tags) },
+        module_id:   q.module_id.as_deref(),
+        limit:       q.limit,
+    };
+    match state.tasks.list_tasks_filtered(&state.user_id, filter).await {
         Ok(tasks) => (StatusCode::OK, Json(serde_json::json!(tasks))).into_response(),
         Err(e)    => store_err(e).into_response(),
     }
@@ -163,6 +171,14 @@ pub async fn create_task(
         return unprocessable("title is required").into_response();
     }
 
+    let module_ids = match state.modules
+        .resolve_module_refs(&state.user_id, body.project_id.as_deref(), &body.module_ids)
+        .await
+    {
+        Ok(ids) => ids,
+        Err(e) => return unprocessable(&e.to_string()).into_response(),
+    };
+
     let input = NewKanbanTask {
         user_id:         state.user_id.clone(),
         project_id:      body.project_id,
@@ -172,6 +188,7 @@ pub async fn create_task(
         task_status:     body.task_status,
         priority:        body.priority,
         due_date:        body.due_date,
+        module_ids,
         created_by:      body.created_by,
         created_by_name: body.created_by_name,
         agent_context:   body.agent_context,
@@ -191,6 +208,24 @@ pub async fn update_task(
     Path(id): Path<String>,
     Json(body): Json<UpdateTaskBody>,
 ) -> impl IntoResponse {
+    let module_ids = match body.module_ids {
+        None => None,
+        Some(refs) => {
+            let project_id = match &body.project_id {
+                Some(new_project) => new_project.clone(),
+                None => match state.tasks.get_task(&id, &state.user_id).await {
+                    Ok(Some(task)) => task.project_id,
+                    Ok(None)       => return not_found().into_response(),
+                    Err(e)         => return store_err(e).into_response(),
+                },
+            };
+            match state.modules.resolve_module_refs(&state.user_id, project_id.as_deref(), &refs).await {
+                Ok(ids) => Some(ids),
+                Err(e)  => return unprocessable(&e.to_string()).into_response(),
+            }
+        }
+    };
+
     let patch = PatchKanbanTask {
         title:       body.title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         description: body.description,
@@ -199,6 +234,7 @@ pub async fn update_task(
         priority:    body.priority,
         due_date:    body.due_date,
         project_id:  body.project_id,
+        module_ids,
     };
 
     match state.tasks.update_task(&id, &state.user_id, patch).await {

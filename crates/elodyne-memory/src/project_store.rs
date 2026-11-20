@@ -7,7 +7,8 @@
 //
 // Resolution: callers identify a project via one of three alternative
 // inputs — `project_id`, `project_path`, or `project_name`. The resolver
-// picks the right one according to a fixed priority.
+// picks the right one according to a fixed priority. A path matches against
+// every root (folder) of every project — see `project_roots`.
 
 use std::path::{Component, Path};
 
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use surrealdb::sql::Datetime as SurrealDatetime;
 use uuid::Uuid;
 
+use crate::project_roots::{self, NewProjectRoot, ProjectRoot, ProjectRootPatch, RootRole};
 use crate::surreal_db::SurrealDb;
 use crate::traits::MemoryError;
 
@@ -36,7 +38,10 @@ pub struct Project {
     pub user_id:    String,
     pub name:       String,
     pub color:      String,
+    /// Path of the primary root (kept for backward compatibility).
     pub path:       Option<String>,
+    /// Every folder of the project; at most one has `role = primary`.
+    pub roots:      Vec<ProjectRoot>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -124,19 +129,36 @@ impl TryFrom<ProjectRow> for Project {
             .and_then(|v| v.as_str())
             .unwrap_or("#6366f1")
             .to_string();
-        let path = r.properties.get("path")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+        let roots = roots_from_properties(&r.properties, &r.title);
+        let path = roots.iter()
+            .find(|root| root.role == RootRole::Primary)
+            .map(|root| root.path.clone());
         Ok(Self {
             id,
             user_id:    r.user_id,
             name:       r.title,
             color,
             path,
+            roots,
             created_at: r.created_at.0.to_rfc3339(),
             updated_at: r.updated_at.0.to_rfc3339(),
         })
     }
+}
+
+/// Reads `properties.roots`, falling back to a primary root built from the legacy
+/// `properties.path` (projects written before migration 006).
+fn roots_from_properties(props: &serde_json::Value, project_name: &str) -> Vec<ProjectRoot> {
+    if let Some(raw) = props.get("roots").filter(|v| !v.is_null()) {
+        match serde_json::from_value::<Vec<ProjectRoot>>(raw.clone()) {
+            Ok(roots) => return roots,
+            Err(e) => tracing::error!("corrupt properties.roots ignored for project '{project_name}': {e}"),
+        }
+    }
+    props.get("path")
+        .and_then(|v| v.as_str())
+        .map(|p| vec![project_roots::primary_root_from_path(p, project_name)])
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +245,7 @@ fn validate_color(color: &str) -> Result<(), String> {
 }
 
 fn map_validation(e: String) -> MemoryError {
-    MemoryError::Storage(e)
+    MemoryError::Invalid(e)
 }
 
 // ---------------------------------------------------------------------------
@@ -284,10 +306,14 @@ impl ProjectStore {
         let color = input.color.unwrap_or_else(|| "#6366f1".to_string());
         validate_color(&color).map_err(map_validation)?;
 
+        let home = project_roots::home_dir_from_env();
         let normalized_path = match input.path {
-            Some(p) => Some(normalize_path(&p).map_err(map_validation)?),
+            Some(p) => Some(project_roots::validate_root_path(&p, home.as_deref()).map_err(map_validation)?),
             None    => None,
         };
+        let roots: Vec<ProjectRoot> = normalized_path.iter()
+            .map(|p| project_roots::primary_root_from_path(p, &input.name))
+            .collect();
 
         let count = self.count_for_user(&input.user_id).await?;
         if count >= MAX_PROJECTS_PER_USER {
@@ -299,7 +325,7 @@ impl ProjectStore {
         let project_id = Uuid::new_v4().to_string();
         let node_id    = Uuid::new_v4().to_string();
 
-        let mut props = serde_json::json!({ "color": color });
+        let mut props = serde_json::json!({ "color": color, "roots": roots });
         if let Some(p) = &normalized_path    { props["path"]        = serde_json::json!(p); }
         if let Some(d) = &input.description  { props["description"] = serde_json::json!(d); }
         if let Some(s) = &input.stack        { props["stack"]       = serde_json::json!(s); }
@@ -364,16 +390,16 @@ impl ProjectStore {
         if let Some(n) = &patch.name  { validate_name(n).map_err(map_validation)?; }
         if let Some(c) = &patch.color { validate_color(c).map_err(map_validation)?; }
 
-        let normalized_path = match &patch.path {
-            None             => None,
-            Some(None)       => Some(None),
-            Some(Some(p))    => Some(Some(normalize_path(p).map_err(map_validation)?)),
-        };
+        // The project path is the primary root: changing it rewrites the root list.
+        if let Some(path) = &patch.path {
+            let Some(current) = self.get(id).await? else { return Ok(None) };
+            let roots = roots_with_primary_path(current.roots, path.as_deref(), &current.name)?;
+            self.write_roots(id, &roots).await?;
+        }
 
         let mut sets: Vec<&str> = Vec::new();
         if patch.name.is_some()      { sets.push("title = $name"); }
         if patch.color.is_some()     { sets.push("properties.color = $color"); }
-        if normalized_path.is_some() { sets.push("properties.path = $path"); }
 
         if sets.is_empty() {
             return self.get(id).await;
@@ -391,7 +417,6 @@ impl ProjectStore {
         let mut q = self.db.query(sql).bind(("pid", id.to_string()));
         if let Some(v) = patch.name  { q = q.bind(("name",  v.trim().to_string())); }
         if let Some(v) = patch.color { q = q.bind(("color", v)); }
-        if let Some(v) = normalized_path { q = q.bind(("path", v)); }
 
         let mut res = q.await
             .map_err(|e| MemoryError::Storage(format!("projects update failed: {e}")))?;
@@ -462,6 +487,116 @@ impl ProjectStore {
         Ok(!deleted.is_empty())
     }
 
+    // ── Roots ─────────────────────────────────────────────────────────────────
+
+    /// Adds a folder to a project. Returns the updated project and non-blocking warnings
+    /// (folder missing right now, documents folder that looks like a code repo), or `None`
+    /// when the project doesn't exist.
+    pub async fn add_root(
+        &self,
+        project_id: &str,
+        input:      NewProjectRoot,
+    ) -> Result<Option<(Project, Vec<String>)>, MemoryError> {
+        let Some(current) = self.get(project_id).await? else { return Ok(None) };
+        let home = project_roots::home_dir_from_env();
+        let path = project_roots::validate_root_path(&input.path, home.as_deref()).map_err(map_validation)?;
+
+        let label = match input.label {
+            Some(l) => l.trim().to_string(),
+            None    => derive_project_name(&path),
+        };
+        let taken: Vec<&str> = current.roots.iter().map(|r| r.id.as_str()).collect();
+        let id = match input.id {
+            Some(id) => {
+                project_roots::validate_root_id(&id).map_err(map_validation)?;
+                if taken.contains(&id.as_str()) {
+                    return Err(map_validation(format!("root id '{id}' already exists in this project")));
+                }
+                id
+            }
+            None => project_roots::unique_root_id(&project_roots::slugify_root_id(&label), &taken),
+        };
+
+        let root = ProjectRoot {
+            id,
+            path,
+            label,
+            role:            input.role,
+            index_documents: input.index_documents,
+            exclude:         input.exclude,
+        };
+        let warnings = project_roots::root_warnings(&root);
+        let mut roots = current.roots;
+        roots.push(root);
+        project_roots::validate_root_set(&roots).map_err(map_validation)?;
+
+        Ok(self.write_roots(project_id, &roots).await?.map(|p| (p, warnings)))
+    }
+
+    /// Updates one folder of a project. Returns `None` when the project or root doesn't exist.
+    pub async fn update_root(
+        &self,
+        project_id: &str,
+        root_id:    &str,
+        patch:      ProjectRootPatch,
+    ) -> Result<Option<(Project, Vec<String>)>, MemoryError> {
+        let Some(current) = self.get(project_id).await? else { return Ok(None) };
+        let mut roots = current.roots;
+        let Some(root) = roots.iter_mut().find(|r| r.id == root_id) else { return Ok(None) };
+
+        let path_changed = patch.path.is_some();
+        if let Some(path) = patch.path {
+            let home = project_roots::home_dir_from_env();
+            root.path = project_roots::validate_root_path(&path, home.as_deref()).map_err(map_validation)?;
+        }
+        if let Some(label) = patch.label           { root.label = label.trim().to_string(); }
+        if let Some(index) = patch.index_documents { root.index_documents = index; }
+        if let Some(exclude) = patch.exclude       { root.exclude = exclude; }
+        let warnings = if path_changed { project_roots::root_warnings(root) } else { Vec::new() };
+
+        project_roots::validate_root_set(&roots).map_err(map_validation)?;
+        Ok(self.write_roots(project_id, &roots).await?.map(|p| (p, warnings)))
+    }
+
+    /// Removes a folder from a project. Its indexed documents are kept (marked missing by
+    /// the indexer), never deleted. Returns `None` when the project or root doesn't exist.
+    pub async fn remove_root(&self, project_id: &str, root_id: &str) -> Result<Option<Project>, MemoryError> {
+        let Some(current) = self.get(project_id).await? else { return Ok(None) };
+        let before = current.roots.len();
+        let roots: Vec<ProjectRoot> = current.roots.into_iter().filter(|r| r.id != root_id).collect();
+        if roots.len() == before {
+            return Ok(None);
+        }
+        self.write_roots(project_id, &roots).await
+    }
+
+    /// Persists the root list and keeps the legacy `properties.path` in sync with the
+    /// primary root. Callers validate the list first.
+    async fn write_roots(&self, project_id: &str, roots: &[ProjectRoot]) -> Result<Option<Project>, MemoryError> {
+        let primary_path = roots.iter()
+            .find(|r| r.role == RootRole::Primary)
+            .map_or(serde_json::Value::Null, |r| serde_json::Value::String(r.path.clone()));
+        let roots_val = serde_json::to_value(roots)
+            .map_err(|e| MemoryError::Storage(format!("serialize roots: {e}")))?;
+
+        let mut res = self.db
+            .query(
+                "UPDATE knowledge_node
+                 SET properties.roots = $roots, properties.path = $path, updated_at = time::now()
+                 WHERE project_id = $pid AND node_type = 'project'
+                 RETURN AFTER",
+            )
+            .bind(("pid",   project_id.to_string()))
+            .bind(("roots", roots_val))
+            .bind(("path",  primary_path))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("projects roots update failed: {e}")))?;
+
+        let rows: Vec<ProjectRow> = res.take(0)
+            .map_err(|e| MemoryError::Storage(format!("projects roots update deserialize: {e}")))?;
+        rows.into_iter().next().map(Project::try_from).transpose()
+    }
+
     // ── Resolver ──────────────────────────────────────────────────────────────
 
     pub async fn resolve(
@@ -511,18 +646,35 @@ impl ProjectStore {
         let rows: Vec<ProjectRow> = res.take(0)
             .map_err(|e| ResolveError::Storage(e.to_string()))?;
 
-        let mut best: Option<(usize, ProjectRow)> = None;
+        // Longest matching root wins, across every root of every project. Projects sharing
+        // exactly the same folder are reported as ambiguous instead of guessed.
+        let mut best_len = 0;
+        let mut best: Vec<ProjectRow> = Vec::new();
         for row in rows {
-            let Some(p) = row.properties.get("path").and_then(|v| v.as_str()) else { continue };
-            if !is_path_prefix(&target, p) { continue }
-            let len = p.len();
-            if best.as_ref().map_or(true, |(b, _)| len > *b) {
-                best = Some((len, row));
+            let longest = roots_from_properties(&row.properties, &row.title).iter()
+                .filter(|root| is_path_prefix(&target, &root.path))
+                .map(|root| root.path.len())
+                .max();
+            let Some(len) = longest else { continue };
+            if len > best_len {
+                best_len = len;
+                best = vec![row];
+            } else if len == best_len {
+                best.push(row);
             }
         }
 
-        match best {
-            Some((_, row)) => row.project_id.ok_or_else(|| ResolveError::Storage(
+        if best.len() > 1 {
+            let candidates = best.into_iter().filter_map(|r| {
+                let path = roots_from_properties(&r.properties, &r.title).into_iter()
+                    .find(|root| root.role == RootRole::Primary)
+                    .map(|root| root.path);
+                Some(ProjectCandidate { id: r.project_id?, name: r.title, path })
+            }).collect();
+            return Err(ResolveError::Ambiguous { value: target, candidates });
+        }
+        match best.into_iter().next() {
+            Some(row) => row.project_id.ok_or_else(|| ResolveError::Storage(
                 "project node missing project_id".into()
             )),
             None => Err(ResolveError::NotFound { kind: "path", value: target }),
@@ -607,6 +759,32 @@ impl ProjectStore {
     }
 }
 
+/// Returns `roots` with the primary root re-pointed to `path`, created when missing, or
+/// removed when `path` is `None`. Validates the resulting set.
+fn roots_with_primary_path(
+    mut roots:    Vec<ProjectRoot>,
+    path:         Option<&str>,
+    project_name: &str,
+) -> Result<Vec<ProjectRoot>, MemoryError> {
+    match path {
+        None => roots.retain(|r| r.role != RootRole::Primary),
+        Some(raw) => {
+            let home = project_roots::home_dir_from_env();
+            let normalized = project_roots::validate_root_path(raw, home.as_deref()).map_err(map_validation)?;
+            if let Some(primary) = roots.iter_mut().find(|r| r.role == RootRole::Primary) {
+                primary.path = normalized;
+            } else {
+                let mut primary = project_roots::primary_root_from_path(&normalized, project_name);
+                let taken: Vec<&str> = roots.iter().map(|r| r.id.as_str()).collect();
+                primary.id = project_roots::unique_root_id(&primary.id, &taken);
+                roots.insert(0, primary);
+            }
+        }
+    }
+    project_roots::validate_root_set(&roots).map_err(map_validation)?;
+    Ok(roots)
+}
+
 /// Derive a human-friendly project name from a normalized path.
 fn derive_project_name(path: &str) -> String {
     path.rsplit('/')
@@ -662,6 +840,109 @@ mod tests {
         assert!(validate_name("   ").is_err());
         assert!(validate_name(&"x".repeat(MAX_NAME_LEN + 1)).is_err());
         assert!(validate_name("Klaave Web").is_ok());
+    }
+
+    // ── Roots (DB-backed) ────────────────────────────────────────────────────
+
+    const UID: &str = "test-user";
+
+    async fn store() -> (tempfile::TempDir, ProjectStore) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = crate::surreal_db::open_surreal_connection(dir.path()).await.unwrap();
+        (dir, ProjectStore::new(db))
+    }
+
+    fn new_project(name: &str, path: Option<&str>) -> NewProject {
+        NewProject {
+            user_id: UID.into(), name: name.into(), color: None, path: path.map(Into::into),
+            description: None, stack: None, conventions: None,
+        }
+    }
+
+    fn docs_root(path: &str) -> NewProjectRoot {
+        NewProjectRoot {
+            id: None, path: path.into(), label: Some("Client docs".into()),
+            role: RootRole::Documents, index_documents: false, exclude: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn path_becomes_the_primary_root_and_stays_in_sync() {
+        let (_dir, store) = store().await;
+        let p = store.create(new_project("Shop", Some(r"D:\work\shop"))).await.unwrap();
+        assert_eq!(p.path.as_deref(), Some("D:/work/shop"));
+        assert_eq!(p.roots.len(), 1);
+        assert_eq!(p.roots[0].role, RootRole::Primary);
+
+        let moved = store.update(&p.id, PatchProject { path: Some(Some("D:/work/shop-v2".into())), ..Default::default() })
+            .await.unwrap().unwrap();
+        assert_eq!(moved.path.as_deref(), Some("D:/work/shop-v2"));
+        assert_eq!(moved.roots[0].path, "D:/work/shop-v2");
+
+        let cleared = store.update(&p.id, PatchProject { path: Some(None), ..Default::default() })
+            .await.unwrap().unwrap();
+        assert_eq!(cleared.path, None);
+        assert!(cleared.roots.is_empty());
+    }
+
+    #[tokio::test]
+    async fn documents_roots_resolve_to_their_project_and_reject_overlap() {
+        let (_dir, store) = store().await;
+        let p = store.create(new_project("Shop", Some("D:/work/shop"))).await.unwrap();
+
+        let (with_docs, _warnings) = store.add_root(&p.id, docs_root("C:/Drive/Clients/Shop"))
+            .await.unwrap().unwrap();
+        assert_eq!(with_docs.roots.len(), 2);
+        assert_eq!(with_docs.roots[1].id, "client-docs");
+        assert_eq!(with_docs.path.as_deref(), Some("D:/work/shop"), "primary path unchanged");
+
+        let resolved = store.resolve(ProjectRef::Path("C:/Drive/Clients/Shop/contracts"), UID).await.unwrap();
+        assert_eq!(resolved, p.id);
+
+        let nested = store.add_root(&p.id, docs_root("D:/work/shop/docs")).await;
+        assert!(matches!(nested, Err(MemoryError::Invalid(_))), "nested inside the primary root");
+        let drive = store.add_root(&p.id, docs_root("E:/")).await;
+        assert!(matches!(drive, Err(MemoryError::Invalid(_))), "whole drive");
+
+        let removed = store.remove_root(&p.id, "client-docs").await.unwrap().unwrap();
+        assert_eq!(removed.roots.len(), 1);
+        assert!(store.resolve(ProjectRef::Path("C:/Drive/Clients/Shop"), UID).await.is_err());
+        assert!(store.remove_root(&p.id, "client-docs").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn update_root_toggles_indexing_and_validates_exclusions() {
+        let (_dir, store) = store().await;
+        let p = store.create(new_project("Shop", Some("D:/work/shop"))).await.unwrap();
+        let (updated, _) = store.update_root(&p.id, "main", ProjectRootPatch {
+            index_documents: Some(true),
+            exclude: Some(vec!["backups/**".into()]),
+            ..Default::default()
+        }).await.unwrap().unwrap();
+        assert!(updated.roots[0].index_documents);
+        assert_eq!(updated.roots[0].exclude, vec!["backups/**".to_string()]);
+
+        let bad = store.update_root(&p.id, "main", ProjectRootPatch {
+            exclude: Some(vec!["../escape/**".into()]),
+            ..Default::default()
+        }).await;
+        assert!(matches!(bad, Err(MemoryError::Invalid(_))));
+        assert!(store.update_root(&p.id, "ghost", ProjectRootPatch::default()).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn shared_folder_is_ambiguous_but_longest_root_wins() {
+        let (_dir, store) = store().await;
+        let a = store.create(new_project("A", Some("D:/work/a"))).await.unwrap();
+        let b = store.create(new_project("B", Some("D:/work/b"))).await.unwrap();
+        store.add_root(&a.id, docs_root("D:/shared/specs")).await.unwrap();
+        store.add_root(&b.id, docs_root("D:/shared/specs")).await.unwrap();
+        store.add_root(&b.id, docs_root("D:/shared/specs-b")).await.unwrap();
+
+        let shared = store.resolve(ProjectRef::Path("D:/shared/specs/api.md"), UID).await;
+        assert!(matches!(shared, Err(ResolveError::Ambiguous { .. })));
+        let only_b = store.resolve(ProjectRef::Path("D:/shared/specs-b/x.md"), UID).await.unwrap();
+        assert_eq!(only_b, b.id);
     }
 
     #[test]

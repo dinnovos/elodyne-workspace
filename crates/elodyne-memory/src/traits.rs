@@ -21,6 +21,11 @@ pub enum MemoryError {
 
     #[error("storage error: {0}")]
     Storage(String),
+
+    /// The caller's input failed validation (maps to HTTP 422 / a tool error the agent
+    /// can fix), as opposed to a storage failure.
+    #[error("invalid input: {0}")]
+    Invalid(String),
 }
 
 // ---------------------------------------------------------------------------

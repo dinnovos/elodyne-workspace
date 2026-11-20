@@ -36,6 +36,9 @@ struct EmptyArgs {}
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct SearchArgs {
+    /// Only results in this module (id or name; a name needs the project).
+    #[schemars(default)]
+    module: Option<String>,
     query: String,
     #[schemars(default)]
     limit: Option<u32>,
@@ -59,6 +62,10 @@ struct ReadArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct SaveArgs {
+    /// Modules of the node's project to put it in, by id or name (any number).
+    /// Create them first with module_create. Requires the node to belong to a project.
+    #[schemars(default)]
+    modules: Option<Vec<String>>,
     title: String,
     content: String,
     #[schemars(default)]
@@ -103,6 +110,10 @@ struct SaveArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct UpdateArgs {
+    /// Replaces the node's modules (of its project), by id or name (any number).
+    /// Create them first with module_create. Requires the node to belong to a project.
+    #[schemars(default)]
+    modules: Option<Vec<String>>,
     id: String,
     #[schemars(default)]
     title: Option<String>,
@@ -132,6 +143,9 @@ struct DeleteArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct ListArgs {
+    /// Only results in this module (id or name; a name needs the project).
+    #[schemars(default)]
+    module: Option<String>,
     #[schemars(default)]
     node_type: Option<String>,
     #[schemars(default)]
@@ -166,6 +180,122 @@ struct EdgesArgs {
 struct UnlinkArgs {
     /// Link id (UUID of the graph edge, NOT a node id). Obtain from knowledge_edges.
     link_id: String,
+}
+
+// ── Module arg structs ──────────────────────────────────────────────────────
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ModulePathArg {
+    /// Folder (root) id of the project, e.g. "main". See project_resolve for the list.
+    root: String,
+    /// Glob relative to that folder, e.g. "src/payments/**".
+    glob: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ModuleListArgs {
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ModuleCreateArgs {
+    /// Module name, unique within the project (case-insensitive).
+    name: String,
+    #[schemars(default)]
+    description: Option<String>,
+    /// Path globs whose files belong to this module (used to auto-assign documents).
+    #[schemars(default)]
+    paths: Option<Vec<ModulePathArg>>,
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ModuleUpdateArgs {
+    /// Module id (from module_list).
+    id: String,
+    #[schemars(default)]
+    name: Option<String>,
+    #[schemars(default)]
+    description: Option<String>,
+    /// Replaces all path globs.
+    #[schemars(default)]
+    paths: Option<Vec<ModulePathArg>>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ModuleDeleteArgs {
+    /// Module id (from module_list).
+    id: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ProjectFolderAddArgs {
+    /// Absolute folder path. Not a whole drive and not the home directory itself.
+    path: String,
+    #[schemars(default)]
+    label: Option<String>,
+    /// Index .md/.txt/.html documents of this folder (default false).
+    #[schemars(default)]
+    index_documents: Option<bool>,
+    /// Extra glob patterns to ignore, relative to the folder.
+    #[schemars(default)]
+    exclude: Option<Vec<String>>,
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ProjectFolderUpdateArgs {
+    /// Folder (root) id, e.g. "main" or "client-docs".
+    root_id: String,
+    #[schemars(default)]
+    path: Option<String>,
+    #[schemars(default)]
+    label: Option<String>,
+    #[schemars(default)]
+    index_documents: Option<bool>,
+    #[schemars(default)]
+    exclude: Option<Vec<String>>,
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ProjectFolderRemoveArgs {
+    /// Folder (root) id to remove. Its documents are kept, never deleted.
+    root_id: String,
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
 }
 
 // ── Project arg structs (master entity) ──────────────────────────────────────
@@ -257,6 +387,9 @@ struct ProjectSetupAgentsArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct KanbanListTasksArgs {
+    /// Only results in this module (id or name; a name needs the project).
+    #[schemars(default)]
+    module: Option<String>,
     /// Filter by project — provide one of: project_id, project_path, project_name.
     /// Omit all to list across every project.
     #[schemars(default)]
@@ -282,6 +415,10 @@ struct KanbanListTasksArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct KanbanCreateTaskArgs {
+    /// Modules of the task's project to put it in, by id or name (any number).
+    /// Create them first with module_create. Requires the task to belong to a project.
+    #[schemars(default)]
+    modules: Option<Vec<String>>,
     title: String,
     /// "todo" (default), "doing", or "done".
     #[schemars(default)]
@@ -315,6 +452,10 @@ struct KanbanCreateTaskArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct KanbanUpdateTaskArgs {
+    /// Replaces the task's modules (of its project), by id or name (any number).
+    /// Create them first with module_create. Requires the task to belong to a project.
+    #[schemars(default)]
+    modules: Option<Vec<String>>,
     id: String,
     #[schemars(default)]
     title: Option<String>,
@@ -659,7 +800,8 @@ const TOOL_DEFS: &[ToolDef] = &[
                       id/title/type/tags ranked by relevance. Call BEFORE knowledge_save (dedup) and knowledge_update (find id). \
                       node_type='workflow' finds project procedures. Default limit 10, max 50. \
                       Set project_id/project_path/project_name to scope results to one project — \
-                      recommended when asked about a project decision, to avoid cross-project noise.",
+                      recommended when asked about a project decision, to avoid cross-project noise. \
+                      Set module to search only one module of the project.",
         schema_fn: || schema::<SearchArgs>(),
     },
     ToolDef {
@@ -685,21 +827,27 @@ const TOOL_DEFS: &[ToolDef] = &[
                       properties.alternatives_considered (array). Never edit a decision's substance with \
                       knowledge_update — instead create a new decision node, link it to the old one with \
                       knowledge_link(relation_type=\"supersedes\"), and set the old node's status to \
-                      \"superseded\" via knowledge_update (it stays searchable, unlike \"archived\").",
+                      \"superseded\" via knowledge_update (it stays searchable, unlike \"archived\"). \
+                      Set modules (ids or names) to file the node under any number of the project's \
+                      modules, e.g. a decision that concerns both \"frontend\" and \"authentication\". \
+                      To create a module use module_create, not node_type='module'.",
         schema_fn: || schema::<SaveArgs>(),
     },
     ToolDef {
         name: "knowledge_update",
         description: "Update title, content, tags, status, or type of an existing node. \
                       search → read → update only changed fields. status: active|archived|draft|superseded \
-                      (\"superseded\" applies to decision nodes replaced by a newer one — see knowledge_save).",
+                      (\"superseded\" applies to decision nodes replaced by a newer one — see knowledge_save). \
+                      modules replaces the node's module list (pass [] to remove it from every module).",
         schema_fn: || schema::<UpdateArgs>(),
     },
     ToolDef {
         name: "knowledge_link",
         description: "Create a directed link (from_id → to_id). \
-                      relation_type: related (default)|supports|contradicts|parent|child|cites|tagged_with|supersedes. \
+                      relation_type: related (default)|supports|contradicts|parent|child|cites|tagged_with|supersedes|part_of|uses. \
                       Use \"supersedes\" from a new decision node to the decision it replaces. \
+                      Between modules: \"part_of\" groups (a module may be part of several; cycles are \
+                      rejected), \"uses\" means the source relies on the target (e.g. checkout uses a helper). \
                       Check knowledge_edges first to avoid duplicates.",
         schema_fn: || schema::<LinkArgs>(),
     },
@@ -714,7 +862,8 @@ const TOOL_DEFS: &[ToolDef] = &[
         description: "List nodes with optional filters: node_type, tag, status, title_contains. \
                       node_type='workflow' lists all project procedures. Default status=active, limit=20. \
                       Set project_id/project_path/project_name to scope results to one project — \
-                      e.g. node_type='decision' + project_id to list a project's active decisions.",
+                      e.g. node_type='decision' + project_id to list a project's active decisions. \
+                      Set module to list only one module's nodes.",
         schema_fn: || schema::<ListArgs>(),
     },
     ToolDef {
@@ -729,6 +878,34 @@ const TOOL_DEFS: &[ToolDef] = &[
                       Call knowledge_edges first to obtain the link_id from the edges list, \
                       then pass that id here. Returns an error if the link does not exist.",
         schema_fn: || schema::<UnlinkArgs>(),
+    },
+    // ── Modules ───────────────────────────────────────────────────────────────
+    ToolDef {
+        name: "module_list",
+        description: "List a project's modules with their path globs and the relations between them \
+                      (part_of / uses / related). A module is any named slice of a project the user \
+                      cares about: a layer, a folder, an algorithm, a shared helper, a cross-cutting \
+                      feature, a phase. Modules are optional and live only in Elodyne.",
+        schema_fn: || schema::<ModuleListArgs>(),
+    },
+    ToolDef {
+        name: "module_create",
+        description: "Create a module in a project (name unique per project). paths: optional \
+                      [{root, glob}] whose files belong to it. Only create modules the user asked for \
+                      or agreed to — never invent a structure for someone else's project. \
+                      Relate modules with knowledge_link (part_of / uses).",
+        schema_fn: || schema::<ModuleCreateArgs>(),
+    },
+    ToolDef {
+        name: "module_update",
+        description: "Rename a module, change its description, or replace its path globs.",
+        schema_fn: || schema::<ModuleUpdateArgs>(),
+    },
+    ToolDef {
+        name: "module_delete",
+        description: "Delete a module. Its member nodes and tasks are kept — they just stop \
+                      belonging to it. Use only when the user asks.",
+        schema_fn: || schema::<ModuleDeleteArgs>(),
     },
     // ── Projects ──────────────────────────────────────────────────────────────
     ToolDef {
@@ -779,13 +956,33 @@ const TOOL_DEFS: &[ToolDef] = &[
                       Requires project.path set.",
         schema_fn: || schema::<ProjectSetupAgentsArgs>(),
     },
+    ToolDef {
+        name: "project_folder_add",
+        description: "Add a documents folder to a project (e.g. client documents in a synced drive). \
+                      Code lives only in the project's primary folder (its path); extra folders hold \
+                      documents only. Elodyne never writes into these folders. Returns warnings, e.g. \
+                      when the folder looks like a code repository.",
+        schema_fn: || schema::<ProjectFolderAddArgs>(),
+    },
+    ToolDef {
+        name: "project_folder_update",
+        description: "Update a project folder: path, label, index_documents, exclude. Use root_id \
+                      \"main\" (or the id shown by project_resolve) for the primary folder.",
+        schema_fn: || schema::<ProjectFolderUpdateArgs>(),
+    },
+    ToolDef {
+        name: "project_folder_remove",
+        description: "Remove a folder from a project. Its indexed documents are kept. Use only when \
+                      the user asks.",
+        schema_fn: || schema::<ProjectFolderRemoveArgs>(),
+    },
     // ── Kanban ────────────────────────────────────────────────────────────────
     ToolDef {
         name: "kanban_list_tasks",
         description: "List tasks with optional filters. \
                       Project filter: provide project_id, project_path, or project_name \
                       (priority: id > path > name); omit all to list across every project. \
-                      task_status: todo|doing|done. priority: low|medium|high. \
+                      task_status: todo|doing|done. priority: low|medium|high. module: one module. \
                       Default limit 50. Use kanban_get_task for full task description.",
         schema_fn: || schema::<KanbanListTasksArgs>(),
     },
@@ -800,7 +997,8 @@ const TOOL_DEFS: &[ToolDef] = &[
                       Project is optional — provide project_id, project_path, or project_name \
                       (priority: id > path > name). If project_path is given and no project matches, \
                       a project is auto-created. \
-                      Set created_by_name (your model name) and agent_context (why you created it).",
+                      Set created_by_name (your model name) and agent_context (why you created it). \
+                      modules: ids or names of the project's modules the task belongs to.",
         schema_fn: || schema::<KanbanCreateTaskArgs>(),
     },
     ToolDef {
@@ -808,7 +1006,8 @@ const TOOL_DEFS: &[ToolDef] = &[
         description: "Update task fields: title, description, task_status, priority, due_date, tags. \
                       Pass null to clear optional fields. \
                       To move a task to a different project, provide project_id, project_path, or \
-                      project_name (priority: id > path > name); pass null to unassign.",
+                      project_name (priority: id > path > name); pass null to unassign \
+                      (moving a task to another project clears its modules). modules replaces its modules.",
         schema_fn: || schema::<KanbanUpdateTaskArgs>(),
     },
     ToolDef {
@@ -972,6 +1171,11 @@ const KANBAN_WRITE_TOOLS: &[&str] = &[
 
 const PROJECT_WRITE_TOOLS: &[&str] = &[
     "project_create", "project_update", "project_delete",
+    "project_folder_add", "project_folder_update", "project_folder_remove",
+];
+
+const MODULE_WRITE_TOOLS: &[&str] = &[
+    "module_create", "module_update", "module_delete",
 ];
 
 const LEARNING_WRITE_TOOLS: &[&str] = &[
@@ -986,6 +1190,7 @@ const SESSION_WRITE_TOOLS: &[&str] = &[
 fn tool_resource(name: &str) -> Option<&'static str> {
     if KNOWLEDGE_WRITE_TOOLS.contains(&name) { return Some("knowledge"); }
     if PROJECT_WRITE_TOOLS.contains(&name)   { return Some("projects"); }
+    if MODULE_WRITE_TOOLS.contains(&name)    { return Some("modules"); }
     if KANBAN_WRITE_TOOLS.contains(&name)    { return Some("kanban"); }
     if LEARNING_WRITE_TOOLS.contains(&name)  { return Some("learnings"); }
     if SESSION_WRITE_TOOLS.contains(&name)   { return Some("sessions"); }
@@ -1135,6 +1340,88 @@ async fn resolve_project_arg_or_auto_create(
         .map_err(format_resolve_error)
 }
 
+/// Like `resolve_project_arg`, but a project reference is required.
+async fn require_project_arg(args: &Value, state: &AppState) -> Result<String, String> {
+    resolve_project_arg(args, state).await?
+        .ok_or_else(|| "provide project_id, project_path or project_name".to_string())
+}
+
+/// Reads an optional array-of-strings arg (`modules`). `None` when absent.
+fn string_list_arg(args: &Value, key: &str) -> Result<Option<Vec<String>>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => items.iter()
+            .map(|v| v.as_str().map(str::to_string).ok_or_else(|| format!("'{key}' must be a list of strings")))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some),
+        Some(_) => Err(format!("'{key}' must be a list of strings")),
+    }
+}
+
+/// Resolves module references (ids or names) against `project_id`.
+async fn resolve_modules(
+    state:      &AppState,
+    project_id: Option<&str>,
+    refs:       &[String],
+) -> Result<Vec<String>, String> {
+    state.modules.resolve_module_refs(&state.user_id, project_id, refs).await.map_err(|e| e.to_string())
+}
+
+/// Resolves an optional `module` filter arg (id or name). A name needs the project;
+/// an id finds its project on its own.
+async fn resolve_module_filter(
+    args:       &Value,
+    state:      &AppState,
+    project_id: Option<&str>,
+) -> Result<Option<String>, String> {
+    let Some(raw) = args.get("module").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let project = match project_id {
+        Some(p) => p.to_string(),
+        None => state.modules.get(&state.user_id, raw).await
+            .map_err(|e| e.to_string())?
+            .map(|m| m.project_id)
+            .ok_or_else(|| format!(
+                "module '{raw}' not found — to filter by module name, also pass project_id/project_path/project_name"
+            ))?,
+    };
+    let ids = resolve_modules(state, Some(&project), &[raw.to_string()]).await?;
+    Ok(ids.into_iter().next())
+}
+
+/// Parses the `paths` arg of module_create / module_update.
+fn module_paths_arg(args: &Value) -> Result<Option<Vec<elodyne_memory::ModulePath>>, String> {
+    match args.get("paths") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => serde_json::from_value(v.clone())
+            .map(Some)
+            .map_err(|e| format!("'paths' must be a list of {{root, glob}}: {e}")),
+    }
+}
+
+fn format_roots(roots: &[elodyne_memory::ProjectRoot]) -> String {
+    if roots.is_empty() {
+        return "  (no folders)".to_string();
+    }
+    roots.iter().map(|r| {
+        let role = match r.role {
+            elodyne_memory::RootRole::Primary   => "primary (code)",
+            elodyne_memory::RootRole::Documents => "documents",
+        };
+        let indexed = if r.index_documents { ", documents indexed" } else { "" };
+        format!("  - {} [{role}{indexed}] {} — {}", r.id, r.label, r.path)
+    }).collect::<Vec<_>>().join("\n")
+}
+
+fn format_folder_result(project: &elodyne_memory::Project, warnings: &[String]) -> String {
+    let mut out = format!("Folders of '{}':\n{}", project.name, format_roots(&project.roots));
+    for w in warnings {
+        out.push_str(&format!("\nWARNING: {w}"));
+    }
+    out
+}
+
 /// Format a ResolveError as a multi-line string suitable for an MCP tool's
 /// text response. The format is intentionally machine-friendly so the LLM
 /// reading it can parse the candidates and retry.
@@ -1184,8 +1471,13 @@ async fn dispatch(
             let query: String = get(&args, "query").ok_or("missing 'query'")?;
             let limit: usize = get::<u32>(&args, "limit").unwrap_or(10).min(50) as usize;
             let project_id = resolve_project_arg(&args, state).await?;
+            let module_id = resolve_module_filter(&args, state, project_id.as_deref()).await?;
             let provider = state.embedding_provider.read().await.clone();
-            let hits = store.search_hybrid(&query, user_id, limit, project_id.as_deref(), provider)
+            let scope = elodyne_memory::SearchScope {
+                project_id: project_id.as_deref(),
+                module_id:  module_id.as_deref(),
+            };
+            let hits = store.search_hybrid(&query, user_id, limit, scope, provider)
                 .await.map_err(|e| e.to_string())?;
             if hits.is_empty() {
                 return Ok("No results found.".to_string());
@@ -1245,6 +1537,9 @@ async fn dispatch(
             let node_type = elodyne_memory::NodeType::try_from(node_type_str.as_str())
                 .map_err(|e| e.to_string())?;
 
+            if node_type == elodyne_memory::NodeType::Module {
+                return Err("use module_create to create modules".to_string());
+            }
             if node_type == elodyne_memory::NodeType::Daily && links.is_empty() {
                 return Err(
                     "daily notes must be linked to at least one existing node. \
@@ -1264,6 +1559,9 @@ async fn dispatch(
                 resolve_project_arg(&args, state).await?
             };
 
+            let module_refs = string_list_arg(&args, "modules")?.unwrap_or_default();
+            let module_ids = resolve_modules(state, project_id.as_deref(), &module_refs).await?;
+
             let embedding = crate::routes::knowledge::embed_node_text(state, &title, &content).await;
             let new_node = elodyne_memory::NewKnowledgeNode {
                 title: title.clone(),
@@ -1276,6 +1574,7 @@ async fn dispatch(
                 user_id: user_id.to_string(),
                 project_id,
                 parent_id: parent_id.clone(),
+                module_ids,
                 created_by: Some("agent".to_string()),
                 created_by_name,
                 agent_context,
@@ -1303,6 +1602,19 @@ async fn dispatch(
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
             let title_arg: Option<String> = get(&args, "title");
             let content_arg: Option<String> = get(&args, "content");
+            let node_type_arg: Option<String> = get(&args, "node_type");
+            if matches!(node_type_arg.as_deref(), Some("project" | "module")) {
+                return Err("node_type 'project'/'module' cannot be set with knowledge_update".to_string());
+            }
+
+            let module_ids = match string_list_arg(&args, "modules")? {
+                None => None,
+                Some(refs) => {
+                    let node = store.get_node(&id).await.map_err(|e| e.to_string())?
+                        .ok_or_else(|| format!("node '{id}' not found"))?;
+                    Some(resolve_modules(state, node.project_id.as_deref(), &refs).await?)
+                }
+            };
 
             let embedding = crate::routes::knowledge::embed_for_update(
                 state, &id, title_arg.as_deref(), content_arg.as_deref(),
@@ -1311,7 +1623,7 @@ async fn dispatch(
             let patch = elodyne_memory::NodePatch {
                 title: title_arg,
                 content: content_arg,
-                node_type: get(&args, "node_type"),
+                node_type: node_type_arg,
                 status: get(&args, "status"),
                 tags: get(&args, "tags"),
                 aliases: None,
@@ -1319,6 +1631,7 @@ async fn dispatch(
                 embedding,
                 project_id: None,
                 parent_id: get(&args, "parent_id"),
+                module_ids,
             };
             let node = store.update_node(&id, patch).await.map_err(|e| e.to_string())?;
             Ok(format!("Updated: '{}' (id: {})", node.title, node.id))
@@ -1345,6 +1658,7 @@ async fn dispatch(
 
         "knowledge_list" => {
             let project_id = resolve_project_arg(&args, state).await?;
+            let module_id = resolve_module_filter(&args, state, project_id.as_deref()).await?;
             let filter = elodyne_memory::NodeFilter {
                 user_id: Some(user_id.to_string()),
                 node_type: get(&args, "node_type"),
@@ -1352,6 +1666,7 @@ async fn dispatch(
                 status: get(&args, "status").or(Some("active".to_string())),
                 title_contains: get(&args, "title_contains"),
                 project_id,
+                module_id,
                 limit: get::<u32>(&args, "limit").map(|v| v as usize).or(Some(20)),
                 offset: get::<u32>(&args, "offset").map(|v| v as usize),
             };
@@ -1558,6 +1873,114 @@ async fn dispatch(
 
         // ── Projects (master) ──────────────────────────────────────────────────
 
+        "module_list" => {
+            let project_id = require_project_arg(&args, state).await?;
+            let overview = state.modules.overview(user_id, &project_id).await.map_err(|e| e.to_string())?;
+            if overview.modules.is_empty() {
+                return Ok("This project has no modules.".to_string());
+            }
+            let title_of = |id: &str| overview.modules.iter()
+                .find(|m| m.id == id)
+                .map(|m| m.title.clone())
+                .unwrap_or_else(|| id.to_string());
+            let lines: Vec<String> = overview.modules.iter().map(|m| {
+                let paths = if m.paths.is_empty() {
+                    String::new()
+                } else {
+                    let p: Vec<String> = m.paths.iter().map(|p| format!("{}:{}", p.root, p.glob)).collect();
+                    format!(" paths: {}", p.join(", "))
+                };
+                let rels: Vec<String> = overview.relations.iter()
+                    .filter(|r| r.from_id == m.id)
+                    .map(|r| format!("{} → {}", r.relation_type, title_of(&r.to_id)))
+                    .collect();
+                let rels = if rels.is_empty() { String::new() } else { format!(" | {}", rels.join("; ")) };
+                format!("- [{}] {}{paths}{rels}", m.id, m.title)
+            }).collect();
+            Ok(format!("{} module(s):\n{}", overview.modules.len(), lines.join("\n")))
+        }
+
+        "module_create" => {
+            let name: String = get(&args, "name").ok_or("missing 'name'")?;
+            let project_id = require_project_arg(&args, state).await?;
+            let input = elodyne_memory::NewModule {
+                user_id:         user_id.to_string(),
+                project_id,
+                title:           name,
+                description:     get(&args, "description"),
+                paths:           module_paths_arg(&args)?.unwrap_or_default(),
+                created_by:      Some("agent".to_string()),
+                created_by_name: get(&args, "created_by_name"),
+            };
+            let module = state.modules.create(input).await.map_err(|e| e.to_string())?;
+            Ok(format!("Created module '{}' (id: {})", module.title, module.id))
+        }
+
+        "module_update" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            let patch = elodyne_memory::ModulePatch {
+                title:       get(&args, "name"),
+                description: get(&args, "description"),
+                paths:       module_paths_arg(&args)?,
+            };
+            match state.modules.update(user_id, &id, patch).await.map_err(|e| e.to_string())? {
+                Some(m) => Ok(format!("Updated module '{}' (id: {})", m.title, m.id)),
+                None    => Err(format!("module '{id}' not found")),
+            }
+        }
+
+        "module_delete" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            match state.modules.delete(user_id, &id).await.map_err(|e| e.to_string())? {
+                true  => {
+                    crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "kanban");
+                    Ok(format!("Deleted module '{id}' (its members were kept)"))
+                }
+                false => Err(format!("module '{id}' not found")),
+            }
+        }
+
+        "project_folder_add" => {
+            let path: String = get(&args, "path").ok_or("missing 'path'")?;
+            let project_id = require_project_arg(&args, state).await?;
+            let input = elodyne_memory::NewProjectRoot {
+                id:              None,
+                path,
+                label:           get(&args, "label"),
+                role:            elodyne_memory::RootRole::Documents,
+                index_documents: get(&args, "index_documents").unwrap_or(false),
+                exclude:         get(&args, "exclude").unwrap_or_default(),
+            };
+            match state.projects.add_root(&project_id, input).await.map_err(|e| e.to_string())? {
+                Some((p, warnings)) => Ok(format_folder_result(&p, &warnings)),
+                None => Err(format!("project '{project_id}' not found")),
+            }
+        }
+
+        "project_folder_update" => {
+            let root_id: String = get(&args, "root_id").ok_or("missing 'root_id'")?;
+            let project_id = require_project_arg(&args, state).await?;
+            let patch = elodyne_memory::ProjectRootPatch {
+                path:            get(&args, "path"),
+                label:           get(&args, "label"),
+                index_documents: get(&args, "index_documents"),
+                exclude:         get(&args, "exclude"),
+            };
+            match state.projects.update_root(&project_id, &root_id, patch).await.map_err(|e| e.to_string())? {
+                Some((p, warnings)) => Ok(format_folder_result(&p, &warnings)),
+                None => Err(format!("folder '{root_id}' not found in project '{project_id}'")),
+            }
+        }
+
+        "project_folder_remove" => {
+            let root_id: String = get(&args, "root_id").ok_or("missing 'root_id'")?;
+            let project_id = require_project_arg(&args, state).await?;
+            match state.projects.remove_root(&project_id, &root_id).await.map_err(|e| e.to_string())? {
+                Some(p) => Ok(format_folder_result(&p, &[])),
+                None => Err(format!("folder '{root_id}' not found in project '{project_id}'")),
+            }
+        }
+
         "project_list" => {
             let items = state.projects.list(user_id).await.map_err(|e| e.to_string())?;
             if items.is_empty() {
@@ -1633,6 +2056,7 @@ async fn dispatch(
                         "name": proj.name,
                         "path": proj.path,
                         "color": proj.color,
+                        "folders": proj.roots,
                     })).unwrap_or_default())
                 }
             }
@@ -1739,14 +2163,18 @@ async fn dispatch(
                 .map(|a| a.iter().filter_map(|v| v.as_str()).map(String::from).collect())
                 .unwrap_or_default();
 
-            let tasks = state.tasks.list_tasks_filtered(
-                user_id,
-                project_id.as_deref(),
-                task_status.as_deref(),
-                priority.as_deref(),
-                if tags.is_empty() { None } else { Some(&tags) },
-                Some(limit),
-            ).await.map_err(|e| e.to_string())?;
+            let module_id = resolve_module_filter(&args, state, project_id.as_deref()).await?;
+
+            let filter = elodyne_memory::TaskFilter {
+                project_id:  project_id.as_deref(),
+                task_status: task_status.as_deref(),
+                priority:    priority.as_deref(),
+                tags:        if tags.is_empty() { None } else { Some(&tags) },
+                module_id:   module_id.as_deref(),
+                limit:       Some(limit),
+            };
+            let tasks = state.tasks.list_tasks_filtered(user_id, filter)
+                .await.map_err(|e| e.to_string())?;
 
             if tasks.is_empty() {
                 return Ok("No tasks found.".to_string());
@@ -1802,6 +2230,9 @@ async fn dispatch(
                 .map(|a| a.iter().filter_map(|v| v.as_str()).map(String::from).collect())
                 .unwrap_or_default();
 
+            let module_refs = string_list_arg(&args, "modules")?.unwrap_or_default();
+            let module_ids = resolve_modules(state, project_id.as_deref(), &module_refs).await?;
+
             let input = elodyne_memory::NewKanbanTask {
                 user_id:         user_id.to_string(),
                 project_id,
@@ -1811,6 +2242,7 @@ async fn dispatch(
                 task_status:     get(&args, "task_status"),
                 priority:        get(&args, "priority"),
                 due_date:        get(&args, "due_date"),
+                module_ids,
                 created_by:      Some("agent".to_string()),
                 created_by_name: get(&args, "created_by_name"),
                 agent_context:   get(&args, "agent_context"),
@@ -1853,6 +2285,19 @@ async fn dispatch(
                 None
             };
 
+            let module_ids = match string_list_arg(&args, "modules")? {
+                None => None,
+                Some(refs) => {
+                    let project_id = match &resolved_project_id {
+                        Some(new_project) => new_project.clone(),
+                        None => state.tasks.get_task(&id, user_id).await.map_err(|e| e.to_string())?
+                            .ok_or_else(|| format!("task '{id}' not found"))?
+                            .project_id,
+                    };
+                    Some(resolve_modules(state, project_id.as_deref(), &refs).await?)
+                }
+            };
+
             let patch = elodyne_memory::PatchKanbanTask {
                 title:       get(&args, "title"),
                 description: if args.get("description").is_some() { Some(get(&args, "description")) } else { None },
@@ -1861,6 +2306,7 @@ async fn dispatch(
                 priority:    if args.get("priority").is_some() { Some(get(&args, "priority")) } else { None },
                 due_date:    if args.get("due_date").is_some() { Some(get(&args, "due_date")) } else { None },
                 project_id:  resolved_project_id,
+                module_ids,
             };
             match state.tasks.update_task(&id, user_id, patch)
                 .await.map_err(|e| e.to_string())?

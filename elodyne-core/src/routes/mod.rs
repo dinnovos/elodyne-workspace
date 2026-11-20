@@ -7,6 +7,7 @@ pub mod knowledge;
 pub mod learnings;
 pub mod mcp;
 pub mod mcp_sse;
+pub mod modules;
 pub mod projects;
 pub mod settings;
 pub mod terminal;

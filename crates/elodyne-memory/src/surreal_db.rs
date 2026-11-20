@@ -76,6 +76,7 @@ DEFINE FIELD embedding     ON TABLE knowledge_node TYPE option<array<float>>;
 DEFINE FIELD user_id       ON TABLE knowledge_node TYPE string;
 DEFINE FIELD project_id    ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD parent_id     ON TABLE knowledge_node TYPE option<string>;
+DEFINE FIELD module_ids    ON TABLE knowledge_node TYPE array<string> DEFAULT [];
 DEFINE FIELD created_by      ON TABLE knowledge_node TYPE string DEFAULT 'user';
 DEFINE FIELD created_by_name ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD agent_context   ON TABLE knowledge_node TYPE option<string>;
@@ -90,6 +91,7 @@ DEFINE INDEX kn_user_stat_idx ON TABLE knowledge_node FIELDS user_id, status;
 DEFINE INDEX kn_tags_idx      ON TABLE knowledge_node FIELDS tags;
 DEFINE INDEX kn_project_idx   ON TABLE knowledge_node FIELDS project_id;
 DEFINE INDEX kn_parent_idx    ON TABLE knowledge_node FIELDS parent_id;
+DEFINE INDEX kn_module_idx    ON TABLE knowledge_node FIELDS module_ids;
 
 DEFINE ANALYZER kn_analyzer TOKENIZERS class FILTERS lowercase, ascii;
 DEFINE INDEX kn_title_fts   ON TABLE knowledge_node
@@ -333,6 +335,10 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
     // Migration 005 — embeddings are local-only (Ollama): purge stored cloud API keys and
     // disable any OpenAI/Gemini provider configured by an earlier version.
     run_migration_005_local_only_embeddings(&db).await?;
+
+    // Migration 006 — project foundations: projects get a `roots` list (their legacy
+    // `path` becomes the primary root) and every node gets an explicit `module_ids` list.
+    run_migration_006_project_foundations(&db).await?;
 
     db.query(AGENT_LEARNINGS_SCHEMA)
         .await
@@ -625,6 +631,60 @@ async fn run_migration_005_local_only_embeddings(db: &Surreal<Db>) -> Result<(),
     Ok(())
 }
 
+/// Migration 006: project foundations (docs/design/phase-1-project-foundations.md §8).
+///
+/// - Every project with a legacy `properties.path` and no `properties.roots` gets a single
+///   primary root `main` pointing at that path; projects without a path get `roots = []`.
+/// - Nodes written before `module_ids` existed get an explicit empty list, so filters and
+///   `array::complement` behave the same on old and new rows.
+///
+/// No data is rewritten beyond that, and nothing is deleted. Idempotent: sentinel
+/// `_schema_meta:006_project_foundations` prevents re-running.
+async fn run_migration_006_project_foundations(db: &Surreal<Db>) -> Result<(), MemoryError> {
+    #[derive(serde::Deserialize)]
+    struct Applied {
+        #[allow(dead_code)]
+        applied_at: surrealdb::sql::Datetime,
+    }
+
+    let mut res = db
+        .query("SELECT applied_at FROM _schema_meta:`006_project_foundations`")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 006 check failed: {e}")))?;
+    let applied: Vec<Applied> = res
+        .take(0)
+        .map_err(|e| MemoryError::Storage(format!("migration 006 check deserialize: {e}")))?;
+    if !applied.is_empty() {
+        return Ok(());
+    }
+
+    tracing::info!("running migration 006_project_foundations");
+
+    db.query(
+        "UPDATE knowledge_node SET properties.roots = [{
+             id: 'main', path: properties.path, label: title, role: 'primary',
+             index_documents: false, exclude: []
+         }]
+         WHERE node_type = 'project' AND properties.roots = NONE
+           AND properties.path != NONE AND properties.path != NULL
+         RETURN NONE;
+         UPDATE knowledge_node SET properties.roots = []
+         WHERE node_type = 'project' AND properties.roots = NONE
+         RETURN NONE;
+         UPDATE knowledge_node SET module_ids = [] WHERE module_ids = NONE RETURN NONE;",
+    )
+    .await
+    .and_then(surrealdb::Response::check)
+    .map_err(|e| MemoryError::Storage(format!("migration 006 failed: {e}")))?;
+
+    db.query("CREATE _schema_meta:`006_project_foundations` SET applied_at = time::now()")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 006 mark failed: {e}")))?;
+
+    tracing::info!("migration 006_project_foundations done");
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // HNSW vector index helpers
 // ---------------------------------------------------------------------------
@@ -759,5 +819,56 @@ mod tests {
             .take(0)
             .unwrap();
         assert!(vectors.is_empty(), "cloud-model vectors must be cleared");
+    }
+
+    #[tokio::test]
+    async fn migration_006_turns_legacy_paths_into_primary_roots() {
+        let dir = TempDir::new().unwrap();
+        let db = open_surreal_connection(dir.path()).await.unwrap();
+
+        db.query(
+            "CREATE knowledge_node CONTENT {
+                 title: 'Legacy', content: '', node_type: 'project', status: 'active', tags: [],
+                 aliases: [], properties: { color: '#6366f1', path: 'D:/work/legacy' },
+                 user_id: 'alice', project_id: 'p1', created_by: 'user',
+                 created_at: time::now(), updated_at: time::now()
+             };
+             CREATE knowledge_node CONTENT {
+                 title: 'No folder', content: '', node_type: 'project', status: 'active', tags: [],
+                 aliases: [], properties: { color: '#6366f1' },
+                 user_id: 'alice', project_id: 'p2', created_by: 'user',
+                 created_at: time::now(), updated_at: time::now()
+             };
+             DELETE _schema_meta:`006_project_foundations`;",
+        )
+        .await
+        .and_then(surrealdb::Response::check)
+        .unwrap();
+
+        run_migration_006_project_foundations(&db).await.unwrap();
+        // Idempotent: a second run is a no-op.
+        run_migration_006_project_foundations(&db).await.unwrap();
+
+        #[derive(serde::Deserialize)]
+        struct Row {
+            project_id: String,
+            roots: Vec<crate::project_roots::ProjectRoot>,
+        }
+        let mut rows: Vec<Row> = db
+            .query("SELECT project_id, properties.roots AS roots FROM knowledge_node WHERE node_type = 'project'")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        rows.sort_by(|a, b| a.project_id.cmp(&b.project_id));
+
+        assert_eq!(rows[0].roots.len(), 1);
+        let root = &rows[0].roots[0];
+        assert_eq!(root.id, "main");
+        assert_eq!(root.path, "D:/work/legacy");
+        assert_eq!(root.label, "Legacy");
+        assert_eq!(root.role, crate::project_roots::RootRole::Primary);
+        assert!(!root.index_documents, "document indexing stays opt-in");
+        assert!(rows[1].roots.is_empty());
     }
 }

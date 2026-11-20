@@ -24,6 +24,8 @@ async-trait = { workspace = true }
 # reqwest::Client (redirects disabled), which rig only accepts from its own reqwest version.
 reqwest = { version = "0.13", default-features = false }
 url = "2.5"
+# Glob validation/matching for project-root exclusions and module paths (ripgrep's matcher).
+globset = "0.4"
 
 [dev-dependencies]
 anyhow = { workspace = true }

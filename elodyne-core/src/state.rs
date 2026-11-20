@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use elodyne_memory::{
     AgentLearningsStore, AppSettingsStore, CanvasSettingsStore, EmbeddingProvider,
-    KnowledgeStore, ProjectStore, SurrealDb, TaskStore, UserStore, WorkSessionStore,
+    KnowledgeStore, ModuleStore, ProjectStore, SurrealDb, TaskStore, UserStore, WorkSessionStore,
 };
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
@@ -20,6 +20,7 @@ pub struct AppState {
     pub canvas_settings:     Arc<CanvasSettingsStore>,
     pub app_settings:        Arc<AppSettingsStore>,
     pub projects:            Arc<ProjectStore>,
+    pub modules:             Arc<ModuleStore>,
     pub tasks:               Arc<TaskStore>,
     pub learnings:           Arc<AgentLearningsStore>,
     pub users:               Arc<UserStore>,

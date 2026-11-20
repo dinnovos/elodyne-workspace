@@ -52,6 +52,10 @@ pub enum NodeType {
     /// instead of being overwritten — the node's top-level `status` becomes
     /// "superseded" (still searchable, unlike "archived").
     Decision,
+    /// A named slice of a project (layer, folder, algorithm, helper, cross-cutting
+    /// feature, phase, ...). Other nodes join it through `module_ids`; modules relate to
+    /// each other through `part_of` / `uses` links.
+    Module,
 }
 
 impl NodeType {
@@ -68,6 +72,7 @@ impl NodeType {
             Self::Idea      => "idea",
             Self::Task      => "task",
             Self::Decision  => "decision",
+            Self::Module    => "module",
         }
     }
 }
@@ -94,8 +99,9 @@ impl TryFrom<&str> for NodeType {
             "idea"     => Ok(Self::Idea),
             "task"     => Ok(Self::Task),
             "decision" => Ok(Self::Decision),
+            "module"   => Ok(Self::Module),
             other => Err(format!(
-                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea, task, decision"
+                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea, task, decision, module"
             )),
         }
     }
@@ -118,6 +124,11 @@ pub enum RelationType {
     Contradicts,
     /// From a decision node to the decision it replaces.
     Supersedes,
+    /// Grouping without a fixed tree: a node may be part of several others. Cycles are
+    /// rejected (they would make "everything under X" undefined).
+    PartOf,
+    /// The source relies on the target, e.g. a module using a shared helper module.
+    Uses,
 }
 
 impl RelationType {
@@ -132,6 +143,8 @@ impl RelationType {
             Self::Supports => "supports",
             Self::Contradicts => "contradicts",
             Self::Supersedes => "supersedes",
+            Self::PartOf => "part_of",
+            Self::Uses => "uses",
         }
     }
 }
@@ -156,8 +169,10 @@ impl TryFrom<&str> for RelationType {
             "supports" => Ok(Self::Supports),
             "contradicts" => Ok(Self::Contradicts),
             "supersedes" => Ok(Self::Supersedes),
+            "part_of" => Ok(Self::PartOf),
+            "uses" => Ok(Self::Uses),
             other => Err(format!(
-                "invalid relation '{other}'; valid: wikilink, parent, child, related, cites, tagged_with, supports, contradicts, supersedes"
+                "invalid relation '{other}'; valid: wikilink, parent, child, related, cites, tagged_with, supports, contradicts, supersedes, part_of, uses"
             )),
         }
     }
@@ -183,6 +198,9 @@ pub struct KnowledgeNode {
     pub user_id: String,
     pub project_id: Option<String>,
     pub parent_id: Option<String>,
+    /// Modules (`knowledge_node:<uuid>` ids) this node belongs to; any number.
+    #[serde(default)]
+    pub module_ids: Vec<String>,
     #[serde(default = "default_created_by")]
     pub created_by: String,
     pub created_by_name: Option<String>,
@@ -221,6 +239,8 @@ pub struct NewKnowledgeNode {
     pub user_id: String,
     pub project_id: Option<String>,
     pub parent_id: Option<String>,
+    /// Must already be validated against the node's project (`ModuleStore::resolve_module_refs`).
+    pub module_ids: Vec<String>,
     pub created_by: Option<String>,
     pub created_by_name: Option<String>,
     pub agent_context: Option<String>,
@@ -241,6 +261,8 @@ pub struct NodePatch {
     pub embedding: Option<Option<Vec<f32>>>,
     pub project_id: Option<String>,
     pub parent_id: Option<String>,
+    /// Replaces the whole membership list. Must already be validated against the project.
+    pub module_ids: Option<Vec<String>>,
 }
 
 /// Filter for listing nodes.
@@ -252,8 +274,31 @@ pub struct NodeFilter {
     pub tag: Option<String>,
     pub title_contains: Option<String>,
     pub project_id: Option<String>,
+    /// Only nodes belonging to this module (any of their memberships).
+    pub module_id: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
+}
+
+/// Restricts a search to a project and/or a module.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SearchScope<'a> {
+    pub project_id: Option<&'a str>,
+    pub module_id: Option<&'a str>,
+}
+
+impl SearchScope<'_> {
+    /// Extra `AND ...` conditions for this scope; bind with `bind_scope`.
+    fn clause(&self) -> String {
+        let mut clause = String::new();
+        if self.project_id.is_some() {
+            clause.push_str(" AND project_id = $pid");
+        }
+        if self.module_id.is_some() {
+            clause.push_str(" AND module_ids CONTAINS $mid");
+        }
+        clause
+    }
 }
 
 /// Graph data for canvas rendering.
@@ -305,6 +350,8 @@ struct NodeRecord {
     #[serde(default)]
     parent_id: Option<String>,
     #[serde(default)]
+    module_ids: Option<Vec<String>>,
+    #[serde(default)]
     created_by: Option<String>,
     #[serde(default)]
     created_by_name: Option<String>,
@@ -328,6 +375,7 @@ impl NodeRecord {
             user_id: self.user_id,
             project_id: self.project_id,
             parent_id: self.parent_id,
+            module_ids: self.module_ids.unwrap_or_default(),
             created_by: self.created_by.unwrap_or_else(|| "user".to_string()),
             created_by_name: self.created_by_name,
             agent_context: self.agent_context,
@@ -367,6 +415,20 @@ impl LinkRecord {
             from_title: self.from_title,
         }
     }
+}
+
+/// Binds the parameters referenced by `SearchScope::clause`.
+fn bind_scope<'q, C: surrealdb::Connection>(
+    mut q: surrealdb::method::Query<'q, C>,
+    scope: SearchScope<'_>,
+) -> surrealdb::method::Query<'q, C> {
+    if let Some(pid) = scope.project_id {
+        q = q.bind(("pid", pid.to_owned()));
+    }
+    if let Some(mid) = scope.module_id {
+        q = q.bind(("mid", mid.to_owned()));
+    }
+    q
 }
 
 /// Convert a SurrealDB `Thing` to "table:raw_id" string without backtick quoting.
@@ -460,6 +522,7 @@ impl KnowledgeStore {
                     user_id:       $user_id,
                     project_id:    $project_id,
                     parent_id:     $parent_id,
+                    module_ids:    $module_ids,
                     created_by:      $created_by,
                     created_by_name: $created_by_name,
                     agent_context:   $agent_context,
@@ -478,6 +541,7 @@ impl KnowledgeStore {
             .bind(("user_id", node.user_id))
             .bind(("project_id", project_id_val))
             .bind(("parent_id", parent_id_val))
+            .bind(("module_ids", node.module_ids))
             .bind(("created_by", created_by))
             .bind(("created_by_name", node.created_by_name))
             .bind(("agent_context", node.agent_context))
@@ -590,6 +654,12 @@ impl KnowledgeStore {
         if patch.parent_id.is_some() {
             sets.push("parent_id = $parent_id".into());
         }
+        if patch.module_ids.is_some() {
+            sets.push("module_ids = $module_ids".into());
+        } else if patch.project_id.is_some() {
+            // Modules belong to a project: moving the node invalidates its memberships.
+            sets.push("module_ids = []".into());
+        }
 
         let sql = format!(
             "UPDATE type::thing('knowledge_node', $id) SET {} RETURN AFTER",
@@ -656,6 +726,7 @@ impl KnowledgeStore {
             .bind(("embedding", emb_val))
             .bind(("project_id", project_id_val))
             .bind(("parent_id", parent_id_val))
+            .bind(("module_ids", patch.module_ids.unwrap_or_default()))
             .await
             .map_err(|e| MemoryError::Storage(format!("update_node failed: {e}")))?;
         drop(index_dim);
@@ -759,6 +830,10 @@ impl KnowledgeStore {
             )));
         }
 
+        if relation == RelationType::PartOf {
+            self.ensure_no_part_of_cycle(&from_clean, &to_clean).await?;
+        }
+
         let from_thing = surrealdb::sql::thing(&format!("knowledge_node:`{}`", from_clean))
             .map_err(|e| MemoryError::Storage(format!("invalid from_id: {e}")))?;
         let to_thing = surrealdb::sql::thing(&format!("knowledge_node:`{}`", to_clean))
@@ -789,6 +864,53 @@ impl KnowledgeStore {
             .next()
             .map(LinkRecord::into_link)
             .ok_or_else(|| MemoryError::Storage("create_link returned no record".into()))
+    }
+
+    /// Rejects `from part_of to` when `to` already is (transitively) part of `from`, or
+    /// when both are the same node. Walks `part_of` edges upwards from `to`, breadth-first,
+    /// visiting each node once.
+    async fn ensure_no_part_of_cycle(&self, from_clean: &str, to_clean: &str) -> Result<(), MemoryError> {
+        const MAX_PART_OF_WALK: usize = 2_000;
+
+        if from_clean == to_clean {
+            return Err(MemoryError::Storage("a node cannot be part_of itself".into()));
+        }
+        let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut frontier = vec![to_clean.to_string()];
+        while !frontier.is_empty() {
+            if visited.len() > MAX_PART_OF_WALK {
+                return Err(MemoryError::Storage(format!(
+                    "part_of hierarchy too large to check (> {MAX_PART_OF_WALK} nodes)"
+                )));
+            }
+            let things: Vec<Thing> = frontier
+                .iter()
+                .map(|id| Thing::from(("knowledge_node", id.as_str())))
+                .collect();
+            let mut res = self
+                .db
+                .query("SELECT VALUE out FROM links WHERE relation_type = 'part_of' AND in IN $ids")
+                .bind(("ids", things))
+                .await
+                .map_err(|e| MemoryError::Storage(format!("part_of cycle check failed: {e}")))?;
+            let parents: Vec<Thing> = res
+                .take(0)
+                .map_err(|e| MemoryError::Storage(format!("part_of cycle check deserialize: {e}")))?;
+
+            frontier.clear();
+            for parent in parents {
+                let id = strip_table_prefix(&thing_to_string(parent)).to_string();
+                if id == from_clean {
+                    return Err(MemoryError::Storage(
+                        "part_of cycle: the target is already part of the source".into(),
+                    ));
+                }
+                if visited.insert(id.clone()) {
+                    frontier.push(id);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Delete a link by its ID (format: `links:<uuid>`).
@@ -866,18 +988,17 @@ impl KnowledgeStore {
 
     // ── Search ───────────────────────────────────────────────────────────────
 
-    /// Full-text search on title + content using BM25.
-    /// `project_id`, when set, restricts results to that project's nodes.
+    /// Full-text search on title + content using BM25, restricted to `scope`.
     pub async fn search_text(
         &self,
         query: &str,
         user_id: &str,
         limit: usize,
-        project_id: Option<&str>,
+        scope: SearchScope<'_>,
     ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
         let query = query.to_owned();
         let user_id = user_id.to_owned();
-        let project_clause = if project_id.is_some() { "AND project_id = $pid" } else { "" };
+        let scope_clause = scope.clause();
         let sql = format!(
             "SELECT *,
                     search::score(1) + search::score(2) AS _score,
@@ -887,7 +1008,7 @@ impl KnowledgeStore {
              WHERE (title @1@ $q OR content @2@ $q)
                AND user_id = $uid
                AND status != 'archived'
-               {project_clause}
+               {scope_clause}
              ORDER BY _score DESC
              LIMIT $limit"
         );
@@ -895,9 +1016,7 @@ impl KnowledgeStore {
             .bind(("q", query))
             .bind(("uid", user_id))
             .bind(("limit", limit));
-        if let Some(pid) = project_id {
-            q = q.bind(("pid", pid.to_owned()));
-        }
+        q = bind_scope(q, scope);
         let mut res = q
             .await
             .map_err(|e| MemoryError::Storage(format!("search_text failed: {e}")))?;
@@ -920,6 +1039,8 @@ impl KnowledgeStore {
             project_id: Option<String>,
             #[serde(default)]
             parent_id: Option<String>,
+            #[serde(default)]
+            module_ids: Option<Vec<String>>,
             #[serde(default)]
             created_by: Option<String>,
             #[serde(default)]
@@ -953,6 +1074,7 @@ impl KnowledgeStore {
                     user_id: r.user_id,
                     project_id: r.project_id,
                     parent_id: r.parent_id,
+                    module_ids: r.module_ids.unwrap_or_default(),
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
                     created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
@@ -973,10 +1095,10 @@ impl KnowledgeStore {
         query_embedding: &[f32],
         user_id: &str,
         limit: usize,
-        project_id: Option<&str>,
+        scope: SearchScope<'_>,
     ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
         let user_id = user_id.to_owned();
-        let project_clause = if project_id.is_some() { "AND project_id = $pid" } else { "" };
+        let scope_clause = scope.clause();
         // `k` and `ef` must be literals in the KNN operator; both are plain integers.
         let ef = limit.max(HNSW_EF_SEARCH);
         // The KNN operator MUST be the last condition: SurrealDB then applies the preceding
@@ -990,16 +1112,14 @@ impl KnowledgeStore {
              FROM knowledge_node
              WHERE user_id = $uid
                AND status != 'archived'
-               {project_clause}
+               {scope_clause}
                AND embedding <|{limit},{ef}|> $query
              ORDER BY _distance ASC"
         );
         let mut q = self.db.query(sql)
             .bind(("query", query_embedding.to_vec()))
             .bind(("uid", user_id));
-        if let Some(pid) = project_id {
-            q = q.bind(("pid", pid.to_owned()));
-        }
+        q = bind_scope(q, scope);
         let mut res = q
             .await
             .map_err(|e| MemoryError::Storage(format!("search_vector failed: {e}")))?;
@@ -1022,6 +1142,8 @@ impl KnowledgeStore {
             project_id: Option<String>,
             #[serde(default)]
             parent_id: Option<String>,
+            #[serde(default)]
+            module_ids: Option<Vec<String>>,
             #[serde(default)]
             created_by: Option<String>,
             #[serde(default)]
@@ -1053,6 +1175,7 @@ impl KnowledgeStore {
                     user_id: r.user_id,
                     project_id: r.project_id,
                     parent_id: r.parent_id,
+                    module_ids: r.module_ids.unwrap_or_default(),
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
                     created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
@@ -1075,7 +1198,7 @@ impl KnowledgeStore {
         query: &str,
         user_id: &str,
         limit: usize,
-        project_id: Option<&str>,
+        scope: SearchScope<'_>,
         provider: Option<Arc<dyn EmbeddingProvider>>,
     ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
         const RRF_K: f32 = 60.0;
@@ -1091,7 +1214,7 @@ impl KnowledgeStore {
             .saturating_mul(CANDIDATE_OVERSAMPLE_FACTOR)
             .clamp(limit, MAX_CANDIDATE_LIMIT);
 
-        let text_future = self.search_text(query, user_id, candidate_limit, project_id);
+        let text_future = self.search_text(query, user_id, candidate_limit, scope);
         let vector_future = async {
             let provider = provider?;
             let index_dim = (*self.vector_dim.read().await)?;
@@ -1110,7 +1233,7 @@ impl KnowledgeStore {
                 );
                 return None;
             }
-            self.search_vector(&embedding, user_id, candidate_limit, project_id)
+            self.search_vector(&embedding, user_id, candidate_limit, scope)
                 .await
                 .map_err(|e| {
                     tracing::warn!(error = %e, "vector search failed, using full-text search only");
@@ -1228,6 +1351,7 @@ impl KnowledgeStore {
         let mut bind_tag: Option<String>      = None;
         let mut bind_title: Option<String>    = None;
         let mut bind_project: Option<String>  = None;
+        let mut bind_module: Option<String>   = None;
 
         if let Some(ref uid) = filter.user_id {
             clauses.push(format!("user_id = '{}'", uid.replace('\'', "''")));
@@ -1255,6 +1379,10 @@ impl KnowledgeStore {
             clauses.push("project_id = $project_id".to_string());
             bind_project = filter.project_id.clone();
         }
+        if filter.module_id.is_some() {
+            clauses.push("module_ids CONTAINS $module_id".to_string());
+            bind_module = filter.module_id.clone();
+        }
 
         let where_clause = if clauses.is_empty() {
             String::new()
@@ -1271,6 +1399,7 @@ impl KnowledgeStore {
         if let Some(v) = bind_tag     { q = q.bind(("tag",        v)); }
         if let Some(v) = bind_title   { q = q.bind(("title_q",    v)); }
         if let Some(v) = bind_project { q = q.bind(("project_id", v)); }
+        if let Some(v) = bind_module  { q = q.bind(("module_id",  v)); }
 
         let mut res = q
             .await
@@ -1586,6 +1715,7 @@ impl KnowledgeStore {
             user_id: user_id.into(),
             project_id: None,
             parent_id: None,
+            module_ids: Vec::new(),
             created_by: None,
             created_by_name: None,
             agent_context: None,
@@ -1808,6 +1938,7 @@ mod tests {
             user_id: "test-user".to_string(),
             project_id: None,
             parent_id: None,
+            module_ids: Vec::new(),
             created_by: None,
             created_by_name: None,
             agent_context: None,
@@ -1830,7 +1961,7 @@ mod tests {
             .unwrap();
 
         let hits = store
-            .search_hybrid("uniquekeywordalpha", "test-user", 10, None, None)
+            .search_hybrid("uniquekeywordalpha", "test-user", 10, SearchScope::default(), None)
             .await
             .unwrap();
 
@@ -1866,7 +1997,7 @@ mod tests {
             .unwrap();
 
         let hits = store
-            .search_hybrid("uniquekeywordalpha", "test-user", 10, None, Some(provider))
+            .search_hybrid("uniquekeywordalpha", "test-user", 10, SearchScope::default(), Some(provider))
             .await
             .unwrap();
 
@@ -1905,7 +2036,7 @@ mod tests {
             .unwrap();
 
         let hits = store
-            .search_hybrid("uniquekeywordalpha", "test-user", 10, None, Some(provider))
+            .search_hybrid("uniquekeywordalpha", "test-user", 10, SearchScope::default(), Some(provider))
             .await
             .unwrap();
 
@@ -1927,7 +2058,7 @@ mod tests {
         // (min > max). `search_hybrid` is `pub` and must not trust its callers to have
         // already bounded `limit`.
         let hits = store
-            .search_hybrid("uniquekeywordalpha", "test-user", 1000, None, None)
+            .search_hybrid("uniquekeywordalpha", "test-user", 1000, SearchScope::default(), None)
             .await
             .unwrap();
 
@@ -2028,7 +2159,7 @@ mod tests {
             .unwrap();
 
         let hits = store
-            .search_vector(&query_embedding, "test-user", 10, None)
+            .search_vector(&query_embedding, "test-user", 10, SearchScope::default())
             .await
             .unwrap();
 
@@ -2051,7 +2182,7 @@ mod tests {
             Arc::new(MockEmbeddingProvider::new(TEST_DIM + 8));
 
         let hits = store
-            .search_hybrid("uniquekeywordalpha", "test-user", 10, None, Some(provider))
+            .search_hybrid("uniquekeywordalpha", "test-user", 10, SearchScope::default(), Some(provider))
             .await
             .expect("a dimension mismatch must degrade to full-text, not fail");
 
@@ -2077,7 +2208,7 @@ mod tests {
 
         assert_eq!(fetch_embedding_dim(&second_run, &node.id).await, Some(TEST_DIM));
         let hits = second_run
-            .search_vector(&[0.1_f32; TEST_DIM], "test-user", 5, None)
+            .search_vector(&[0.1_f32; TEST_DIM], "test-user", 5, SearchScope::default())
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);

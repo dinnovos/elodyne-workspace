@@ -54,6 +54,8 @@ pub struct KanbanTask {
     pub priority:        Option<String>, // "low" | "medium" | "high"
     pub due_date:        Option<String>,
     pub position:        i64,
+    /// Modules (`knowledge_node:<uuid>`) the task belongs to.
+    pub module_ids:      Vec<String>,
     pub created_by:      String,
     pub created_by_name: Option<String>,
     pub agent_context:   Option<String>,
@@ -71,6 +73,8 @@ pub struct NewKanbanTask {
     pub task_status:     Option<String>,
     pub priority:        Option<String>,
     pub due_date:        Option<String>,
+    /// Must already be validated against the task's project (`ModuleStore::resolve_module_refs`).
+    pub module_ids:      Vec<String>,
     pub created_by:      Option<String>,
     pub created_by_name: Option<String>,
     pub agent_context:   Option<String>,
@@ -85,6 +89,22 @@ pub struct PatchKanbanTask {
     pub priority:    Option<Option<String>>,
     pub due_date:    Option<Option<String>>,
     pub project_id:  Option<Option<String>>,
+    /// Replaces the membership list. When `project_id` changes and this is `None`, the
+    /// memberships are cleared: modules belong to the old project.
+    pub module_ids:  Option<Vec<String>>,
+}
+
+/// Filters for `TaskStore::list_tasks_filtered`; every field is optional.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TaskFilter<'a> {
+    pub project_id:  Option<&'a str>,
+    pub task_status: Option<&'a str>,
+    pub priority:    Option<&'a str>,
+    /// Tasks having ANY of these tags.
+    pub tags:        Option<&'a [String]>,
+    /// Tasks belonging to this module.
+    pub module_id:   Option<&'a str>,
+    pub limit:       Option<usize>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -126,6 +146,8 @@ struct TaskRow {
     #[serde(default)]
     properties:      TaskProperties,
     #[serde(default)]
+    module_ids:      Option<Vec<String>>,
+    #[serde(default)]
     created_by:      Option<String>,
     #[serde(default)]
     created_by_name: Option<String>,
@@ -148,6 +170,7 @@ impl From<TaskRow> for KanbanTask {
             priority:        r.properties.priority,
             due_date:        r.properties.due_date,
             position:        r.properties.position,
+            module_ids:      r.module_ids.unwrap_or_default(),
             created_by:      r.created_by.unwrap_or_else(|| "user".to_string()),
             created_by_name: r.created_by_name,
             agent_context:   r.agent_context,
@@ -175,13 +198,10 @@ impl TaskStore {
     /// List tasks with optional filters. Tags filter uses CONTAINSANY (OR logic).
     pub async fn list_tasks_filtered(
         &self,
-        user_id:     &str,
-        project_id:  Option<&str>,
-        task_status: Option<&str>,
-        priority:    Option<&str>,
-        tags:        Option<&[String]>,
-        limit:       Option<usize>,
+        user_id: &str,
+        filter:  TaskFilter<'_>,
     ) -> Result<Vec<KanbanTask>, MemoryError> {
+        let TaskFilter { project_id, task_status, priority, tags, module_id, limit } = filter;
         let mut conditions = vec![
             "user_id = $uid".to_string(),
             "node_type = 'task'".to_string(),
@@ -192,6 +212,7 @@ impl TaskStore {
         if tags.is_some_and(|t| !t.is_empty()) {
             conditions.push("tags CONTAINSANY $tags".to_string());
         }
+        if module_id.is_some()   { conditions.push("module_ids CONTAINS $mid".to_string()); }
 
         let effective_limit = limit.unwrap_or(500).min(1000);
         let sql = format!(
@@ -207,6 +228,7 @@ impl TaskStore {
         if let Some(v) = tags.filter(|t| !t.is_empty()) {
             q = q.bind(("tags", v.to_vec()));
         }
+        if let Some(v) = module_id { q = q.bind(("mid", v.to_string())); }
 
         let mut res = q.await
             .map_err(|e| MemoryError::Storage(format!("task list failed: {e}")))?;
@@ -255,7 +277,7 @@ impl TaskStore {
         let created_by  = input.created_by.unwrap_or_else(|| "user".to_string());
 
         let mut res = self.db
-            .query("CREATE knowledge_node CONTENT { id: type::thing('knowledge_node', $id), user_id: $uid, project_id: $pid, parent_id: NONE, title: $title, content: $content, node_type: 'task', status: 'active', tags: $tags, aliases: [], properties: { task_status: $ts, priority: $pri, due_date: $due, position: $pos }, embedding: NONE, created_by: $cb, created_by_name: $cbn, agent_context: $ac, created_at: time::now(), updated_at: time::now() } RETURN *")
+            .query("CREATE knowledge_node CONTENT { id: type::thing('knowledge_node', $id), user_id: $uid, project_id: $pid, parent_id: NONE, title: $title, content: $content, node_type: 'task', status: 'active', tags: $tags, aliases: [], properties: { task_status: $ts, priority: $pri, due_date: $due, position: $pos }, module_ids: $mids, embedding: NONE, created_by: $cb, created_by_name: $cbn, agent_context: $ac, created_at: time::now(), updated_at: time::now() } RETURN *")
             .bind(("id",    id))
             .bind(("uid",   input.user_id))
             .bind(("pid",   input.project_id))
@@ -266,6 +288,7 @@ impl TaskStore {
             .bind(("pri",   input.priority))
             .bind(("due",   input.due_date))
             .bind(("pos",   position))
+            .bind(("mids",  input.module_ids))
             .bind(("cb",    created_by))
             .bind(("cbn",   input.created_by_name))
             .bind(("ac",    input.agent_context))
@@ -315,6 +338,11 @@ impl TaskStore {
         if patch.priority.is_some()    { sets.push("properties.priority = $pri".to_string()); }
         if patch.due_date.is_some()    { sets.push("properties.due_date = $due".to_string()); }
         if project_id_changed          { sets.push("project_id = $pid".to_string()); }
+        if patch.module_ids.is_some() {
+            sets.push("module_ids = $mids".to_string());
+        } else if project_id_changed {
+            sets.push("module_ids = []".to_string());
+        }
 
         let sql = format!(
             "UPDATE type::thing('knowledge_node', $id) SET {} WHERE user_id = $uid AND node_type = 'task' RETURN *",
@@ -332,6 +360,7 @@ impl TaskStore {
         if let Some(v) = patch.priority    { q = q.bind(("pri",     v)); }
         if let Some(v) = patch.due_date    { q = q.bind(("due",     v)); }
         if let Some(v) = patch.project_id  { q = q.bind(("pid",     v)); }
+        if let Some(v) = patch.module_ids  { q = q.bind(("mids",    v)); }
 
         let mut res = q.await
             .map_err(|e| MemoryError::Storage(format!("task update failed: {e}")))?;
@@ -733,6 +762,7 @@ mod tests {
             task_status:     None,
             priority:        None,
             due_date:        None,
+            module_ids:      Vec::new(),
             created_by:      None,
             created_by_name: None,
             agent_context:   None,
@@ -796,7 +826,7 @@ mod tests {
         assert_eq!(t.task_status, "todo");
         assert_eq!(t.position, 0);
 
-        let tasks = store.list_tasks_filtered(USER, None, None, None, None, None).await.unwrap();
+        let tasks = store.list_tasks_filtered(USER, TaskFilter::default()).await.unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].id, t.id);
     }
@@ -854,7 +884,7 @@ mod tests {
             (t2.id.clone(), 0, "todo".into()),
         ]).await.unwrap();
 
-        let tasks = store.list_tasks_filtered(USER, None, None, None, None, None).await.unwrap();
+        let tasks = store.list_tasks_filtered(USER, TaskFilter::default()).await.unwrap();
         let pos_t2 = tasks.iter().find(|t| t.id == t2.id).unwrap().position;
         let pos_t1 = tasks.iter().find(|t| t.id == t1.id).unwrap().position;
         assert!(pos_t2 < pos_t1);
@@ -890,10 +920,10 @@ mod tests {
             ..new_task("Frontend task")
         }).await.unwrap();
 
+        let backend = ["backend".to_string()];
         let filtered = store.list_tasks_filtered(
-            USER, None, None, None,
-            Some(&["backend".to_string()]),
-            None,
+            USER,
+            TaskFilter { tags: Some(&backend), ..Default::default() },
         ).await.unwrap();
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].title, "Backend task");

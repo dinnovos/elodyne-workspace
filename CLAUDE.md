@@ -232,9 +232,28 @@ All layout control goes through `canvas_set_layout`. Only real-time events (`cha
 ### MCP tools — current list
 
 ```
-knowledge_search / read / save / update / link / delete / list / edges / unlink
+knowledge_search / read / save / update / link / delete / list / edges / unlink / get_tree
+project_list / create / update / delete / resolve / get_claude_md / setup_agents
+project_folder_add / project_folder_update / project_folder_remove
+module_list / module_create / module_update / module_delete
+kanban_list_tasks / get_task / create_task / update_task / move_task / delete_task / next_task
+learning_save / list / search / update / delete
+session_save / list / read / delete
 canvas_get_state / canvas_set_layout / canvas_send_event
+terminal_exec
 ```
+
+### Project folders and modules
+
+Design: `docs/design/phase-1-project-foundations.md`.
+
+- **Folders (roots)** live in the project node's `properties.roots`; `properties.path` is kept
+  in sync with the primary root. Code lives only in the primary root; other roots hold
+  documents. Elodyne never writes into a root. Validation rules: `project_roots.rs`.
+- **Modules** are `node_type = 'module'` nodes. Membership is the `module_ids` array on any
+  node/task (many-to-many) — always resolve refs with `ModuleStore::resolve_module_refs`
+  (same-project check). Module ↔ module relations are `part_of` (DAG, cycle-checked in
+  `create_link`) and `uses` links. Moving a node/task to another project clears its modules.
 
 Adding a new MCP tool requires:
 1. A schema struct in `mcp.rs` (with `#[allow(dead_code)]`)

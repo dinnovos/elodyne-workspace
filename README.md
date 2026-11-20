@@ -175,10 +175,10 @@ Connect any MCP-compatible agent to `http://localhost:3335/api/v1/mcp/sse`.
 |------|-------------|
 | `knowledge_search` | Hybrid search: full-text (BM25) + semantic similarity when a local embedding model is configured |
 | `knowledge_read` | Read a node by id or title |
-| `knowledge_save` | Create a node (`atomic`, `concept`, `research`, `project`, `moc`, `daily`) |
-| `knowledge_update` | Update title, content, tags, or status |
-| `knowledge_list` | List nodes with filters (type, tag, status, title) |
-| `knowledge_link` | Create a named relationship between two nodes |
+| `knowledge_save` | Create a node (`atomic`, `concept`, `research`, `moc`, `daily`, `decision`, ...), optionally in several modules |
+| `knowledge_update` | Update title, content, tags, status, or modules |
+| `knowledge_list` | List nodes with filters (type, tag, status, title, project, module) |
+| `knowledge_link` | Create a named relationship between two nodes (incl. `part_of` / `uses` between modules) |
 | `knowledge_edges` | Get all outgoing and incoming links of a node |
 | `knowledge_unlink` | Delete a specific relationship |
 | `knowledge_delete` | Archive a node |
@@ -187,8 +187,8 @@ Connect any MCP-compatible agent to `http://localhost:3335/api/v1/mcp/sse`.
 
 | Tool | Description |
 |------|-------------|
-| `kanban_list_tasks` | List tasks (filterable by status, project) |
-| `kanban_create_task` | Create a task with title, description, project |
+| `kanban_list_tasks` | List tasks (filterable by status, project, module) |
+| `kanban_create_task` | Create a task with title, description, project, modules |
 | `kanban_get_task` | Read a task by id |
 | `kanban_update_task` | Update title, description, or notes |
 | `kanban_move_task` | Move task to `todo`, `doing`, or `done` |
@@ -205,15 +205,37 @@ Connect any MCP-compatible agent to `http://localhost:3335/api/v1/mcp/sse`.
 | `learning_update` | Update a learning |
 | `learning_delete` | Delete a learning |
 
-### Projects (5 tools)
+### Projects (10 tools)
 
 | Tool | Description |
 |------|-------------|
-| `project_list` | List projects (filterable by kind, status) |
+| `project_list` | List projects |
 | `project_create` | Create a project with name, color, path, description |
 | `project_update` | Update project fields |
 | `project_delete` | Delete a project |
-| `project_resolve` | Resolve a project by id, path, or name |
+| `project_resolve` | Resolve a project by id, path, or name (any of its folders); shows its folders |
+| `project_get_claude_md` | Generate the project's CLAUDE.md |
+| `project_setup_agents` | Write the Claude Code hooks config into the project folder |
+| `project_folder_add` | Add a documents folder (e.g. client docs in a synced drive) |
+| `project_folder_update` | Change a folder's path, label, document indexing or exclusions |
+| `project_folder_remove` | Remove a folder (its documents are kept) |
+
+A project's **primary folder** (its `path`) holds the code; extra folders hold documents only.
+Elodyne never writes into any of them.
+
+### Modules (4 tools)
+
+A module is any named slice of a project — a layer, a folder, an algorithm, a shared helper, a
+cross-cutting feature, a phase. Modules are optional, live only in Elodyne, and a node or task
+can belong to several. Modules relate freely with `part_of` (several parents allowed, no
+cycles) and `uses` links.
+
+| Tool | Description |
+|------|-------------|
+| `module_list` | Modules of a project with their path globs and relations |
+| `module_create` | Create a module (name unique per project, optional path globs) |
+| `module_update` | Rename, describe, or change path globs |
+| `module_delete` | Delete a module (members are kept) |
 
 ### Canvas (3 tools)
 
@@ -275,10 +297,28 @@ DELETE /:id     — delete learning
 GET  /          — list projects
 POST /          — create project
 GET  /:id       — get project
-PUT  /:id       — update project
+PATCH /:id      — update project
 DELETE /:id     — delete project
 POST /resolve   — resolve by id, path, or name
+
+GET    /:id/roots             — list the project's folders
+POST   /:id/roots             — add a folder (documents by default; returns warnings)
+PATCH  /:id/roots/:root_id    — update path, label, index_documents, exclude
+DELETE /:id/roots/:root_id    — remove a folder
+
+GET    /:id/modules           — modules + relations
+POST   /:id/modules           — create a module
 ```
+
+### Modules — `/api/v1/modules`
+
+```text
+PATCH  /:id   — rename / describe / change path globs
+DELETE /:id   — delete (members kept, memberships removed)
+```
+
+Nodes (`/api/v1/knowledge/nodes`) and tasks (`/api/v1/tasks`) accept `module_ids` (ids or
+names) and filter with `?module_id=`.
 
 ### Canvas — `/api/v1/canvas`
 

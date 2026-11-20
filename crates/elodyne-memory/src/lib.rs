@@ -15,6 +15,8 @@ pub mod agent_learnings_store;
 pub mod work_session_store;
 pub mod canvas_settings;
 pub mod project_store;
+pub mod project_roots;
+pub mod module_store;
 pub mod task_store;
 pub mod knowledge_store;
 pub mod span_buffer;
@@ -38,12 +40,16 @@ pub use project_store::{
     NewProject, PatchProject, Project, ProjectCandidate, ProjectRef,
     ProjectStore, ResolveError,
 };
+pub use project_roots::{NewProjectRoot, ProjectRoot, ProjectRootPatch, RootRole};
+pub use module_store::{
+    Module, ModuleOverview, ModulePatch, ModulePath, ModuleRelation, ModuleStore, NewModule,
+};
 pub use task_store::{
-    KanbanTask, NewKanbanTask, PatchKanbanTask, TaskStatusCounts, TaskStore,
+    KanbanTask, NewKanbanTask, PatchKanbanTask, TaskFilter, TaskStatusCounts, TaskStore,
 };
 pub use knowledge_store::{
     GraphData, GraphStats, KnowledgeLink, KnowledgeNode, KnowledgeSearchHit, KnowledgeStore,
-    NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType, TreeNode,
+    NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType, SearchScope, TreeNode,
 };
 pub use surreal_db::{SurrealDb, open_surreal_connection};
 pub use token_monitor::{TokenMonitor, TokenMonitorConfig, estimate_tokens};

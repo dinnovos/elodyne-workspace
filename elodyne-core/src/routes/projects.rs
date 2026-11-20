@@ -6,6 +6,11 @@
 //   PATCH  /api/v1/projects/{id}                update
 //   DELETE /api/v1/projects/{id}                delete
 //   POST   /api/v1/projects/resolve             resolve {id,path,name} → id
+//
+//   GET    /api/v1/projects/{id}/roots                 list the project's folders
+//   POST   /api/v1/projects/{id}/roots                 add a folder
+//   PATCH  /api/v1/projects/{id}/roots/{root_id}       update a folder
+//   DELETE /api/v1/projects/{id}/roots/{root_id}       remove a folder (documents are kept)
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -13,8 +18,8 @@ use axum::response::{IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
-    NewKnowledgeNode, NewProject, NodeFilter, NodeType, PatchProject, ProjectRef,
-    ResolveError,
+    MemoryError, NewKnowledgeNode, NewProject, NewProjectRoot, NodeFilter, NodeType, PatchProject,
+    Project, ProjectRef, ProjectRootPatch, ResolveError, RootRole,
 };
 
 use crate::routes::canvas::broadcast_data_changed;
@@ -75,11 +80,12 @@ where
 // Errors
 // ---------------------------------------------------------------------------
 
-fn store_err(e: elodyne_memory::MemoryError) -> (StatusCode, Json<serde_json::Value>) {
-    (
-        StatusCode::INTERNAL_SERVER_ERROR,
-        Json(serde_json::json!({ "error": e.to_string() })),
-    )
+fn store_err(e: MemoryError) -> (StatusCode, Json<serde_json::Value>) {
+    let status = match e {
+        MemoryError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, Json(serde_json::json!({ "error": e.to_string() })))
 }
 
 fn unprocessable(msg: impl ToString) -> (StatusCode, Json<serde_json::Value>) {
@@ -293,6 +299,7 @@ async fn find_or_create_hub(state: &AppState) -> Result<elodyne_memory::Knowledg
         aliases:         vec![],
         properties:      serde_json::Value::Object(Default::default()),
         embedding:       None,
+        module_ids:      Vec::new(),
         created_by:      Some("system".to_string()),
         created_by_name: None,
         agent_context:   None,
@@ -338,6 +345,120 @@ pub async fn delete(
         Ok(false) => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": format!("project '{id}' not found") })),
+        ).into_response(),
+        Err(e) => store_err(e).into_response(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Roots (project folders)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddRootBody {
+    pub path:            String,
+    pub id:              Option<String>,
+    pub label:           Option<String>,
+    /// Defaults to `documents`: the primary folder is set through the project's `path`.
+    pub role:            Option<RootRole>,
+    #[serde(default)]
+    pub index_documents: bool,
+    #[serde(default)]
+    pub exclude:         Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateRootBody {
+    pub path:            Option<String>,
+    pub label:           Option<String>,
+    pub index_documents: Option<bool>,
+    pub exclude:         Option<Vec<String>>,
+}
+
+fn project_not_found(id: &str) -> axum::response::Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({ "error": format!("project '{id}' not found") })),
+    ).into_response()
+}
+
+fn roots_response(status: StatusCode, project: &Project, warnings: &[String]) -> axum::response::Response {
+    (status, Json(serde_json::json!({ "roots": project.roots, "warnings": warnings }))).into_response()
+}
+
+/// GET /api/v1/projects/{id}/roots
+pub async fn list_roots(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    match state.projects.get(&id).await {
+        Ok(Some(p)) => roots_response(StatusCode::OK, &p, &[]),
+        Ok(None)    => project_not_found(&id),
+        Err(e)      => store_err(e).into_response(),
+    }
+}
+
+/// POST /api/v1/projects/{id}/roots
+pub async fn add_root(
+    State(state): State<AppState>,
+    Path(id):     Path<String>,
+    Json(body):   Json<AddRootBody>,
+) -> impl IntoResponse {
+    let input = NewProjectRoot {
+        id:              body.id,
+        path:            body.path,
+        label:           body.label,
+        role:            body.role.unwrap_or(RootRole::Documents),
+        index_documents: body.index_documents,
+        exclude:         body.exclude,
+    };
+    match state.projects.add_root(&id, input).await {
+        Ok(Some((p, warnings))) => {
+            broadcast_data_changed(&state.canvas_channel, "projects");
+            roots_response(StatusCode::CREATED, &p, &warnings)
+        }
+        Ok(None) => project_not_found(&id),
+        Err(e)   => store_err(e).into_response(),
+    }
+}
+
+/// PATCH /api/v1/projects/{id}/roots/{root_id}
+pub async fn update_root(
+    State(state):        State<AppState>,
+    Path((id, root_id)): Path<(String, String)>,
+    Json(body):          Json<UpdateRootBody>,
+) -> impl IntoResponse {
+    let patch = ProjectRootPatch {
+        path:            body.path,
+        label:           body.label,
+        index_documents: body.index_documents,
+        exclude:         body.exclude,
+    };
+    match state.projects.update_root(&id, &root_id, patch).await {
+        Ok(Some((p, warnings))) => {
+            broadcast_data_changed(&state.canvas_channel, "projects");
+            roots_response(StatusCode::OK, &p, &warnings)
+        }
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": format!("folder '{root_id}' not found in project '{id}'") })),
+        ).into_response(),
+        Err(e) => store_err(e).into_response(),
+    }
+}
+
+/// DELETE /api/v1/projects/{id}/roots/{root_id}
+pub async fn remove_root(
+    State(state):        State<AppState>,
+    Path((id, root_id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    match state.projects.remove_root(&id, &root_id).await {
+        Ok(Some(p)) => {
+            broadcast_data_changed(&state.canvas_channel, "projects");
+            roots_response(StatusCode::OK, &p, &[])
+        }
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": format!("folder '{root_id}' not found in project '{id}'") })),
         ).into_response(),
         Err(e) => store_err(e).into_response(),
     }

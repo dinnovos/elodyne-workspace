@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
     KnowledgeNode, MemoryError, NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType,
-    TreeNode,
+    SearchScope, TreeNode,
 };
 
 use crate::state::AppState;
@@ -134,6 +134,8 @@ pub struct ListNodesQuery {
     pub status: Option<String>,
     pub title_contains: Option<String>,
     pub project_id: Option<String>,
+    /// Only nodes belonging to this module (`knowledge_node:<uuid>`).
+    pub module_id: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
 }
@@ -143,6 +145,8 @@ pub struct SearchQuery {
     pub q: String,
     pub user_id: Option<String>,
     pub limit: Option<usize>,
+    pub project_id: Option<String>,
+    pub module_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -167,6 +171,8 @@ pub struct CreateNodeRequest {
     pub user_id: Option<String>,
     pub project_id: Option<String>,
     pub parent_id: Option<String>,
+    /// Modules of the node's project, by id or name.
+    pub module_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -180,6 +186,8 @@ pub struct UpdateNodeRequest {
     pub properties: Option<serde_json::Value>,
     pub project_id: Option<String>,
     pub parent_id: Option<String>,
+    /// Replaces the node's modules (ids or names of modules in the node's project).
+    pub module_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -215,6 +223,7 @@ pub async fn list_nodes(
         status: q.status,
         title_contains: q.title_contains,
         project_id: q.project_id,
+        module_id: q.module_id,
         limit,
         offset: q.offset,
     };
@@ -248,7 +257,17 @@ pub async fn create_node(
     if node_type == NodeType::Project {
         return bad_request("use POST /api/v1/projects to create project nodes").into_response();
     }
+    if node_type == NodeType::Module {
+        return bad_request("use POST /api/v1/projects/:id/modules to create modules").into_response();
+    }
     let user_id = body.user_id.unwrap_or_else(|| state.user_id.clone());
+    let module_ids = match state.modules
+        .resolve_module_refs(&user_id, body.project_id.as_deref(), &body.module_ids.unwrap_or_default())
+        .await
+    {
+        Ok(ids) => ids,
+        Err(e) => return bad_request(e).into_response(),
+    };
     let title = body.title;
     let content = body.content.unwrap_or_default();
     let embedding = embed_node_text(&state, &title, &content).await;
@@ -263,6 +282,7 @@ pub async fn create_node(
         user_id,
         project_id: body.project_id,
         parent_id: body.parent_id,
+        module_ids,
         created_by: None,
         created_by_name: None,
         agent_context: None,
@@ -307,8 +327,10 @@ pub async fn update_node(
         return bad_request(e).into_response();
     }
     if let Some(nt) = &body.node_type {
-        if nt == "project" {
-            return bad_request("node_type 'project' cannot be set via this endpoint; use the projects API").into_response();
+        if nt == "project" || nt == "module" {
+            return bad_request(format!(
+                "node_type '{nt}' cannot be set via this endpoint; use the projects/modules API"
+            )).into_response();
         }
         if let Err(e) = NodeType::try_from(nt.as_str()) {
             return (
@@ -317,6 +339,22 @@ pub async fn update_node(
             ).into_response();
         }
     }
+
+    let module_ids = match body.module_ids {
+        None => None,
+        Some(refs) => {
+            let current = match get_node_for_user(&state, &id).await {
+                Ok(Some(node)) => node,
+                Ok(None) => return not_found(format!("node {id} not found")).into_response(),
+                Err(e) => return internal_error(e).into_response(),
+            };
+            let project_id = body.project_id.as_deref().or(current.project_id.as_deref());
+            match state.modules.resolve_module_refs(&state.user_id, project_id, &refs).await {
+                Ok(ids) => Some(ids),
+                Err(e) => return bad_request(e).into_response(),
+            }
+        }
+    };
 
     let embedding = embed_for_update(&state, &id, body.title.as_deref(), body.content.as_deref()).await;
 
@@ -331,6 +369,7 @@ pub async fn update_node(
         embedding,
         project_id: body.project_id,
         parent_id: body.parent_id,
+        module_ids,
     };
     match state.store.update_node(&id, patch).await {
         Ok(node) => {
@@ -460,7 +499,8 @@ pub async fn search_nodes(
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
     let limit = q.limit.unwrap_or(10).clamp(1, 50);
     let provider = state.embedding_provider.read().await.clone();
-    match state.store.search_hybrid(&query, &uid, limit, None, provider).await {
+    let scope = SearchScope { project_id: q.project_id.as_deref(), module_id: q.module_id.as_deref() };
+    match state.store.search_hybrid(&query, &uid, limit, scope, provider).await {
         Ok(hits) => {
             let results: Vec<SearchHitResponse> = hits
                 .into_iter()
