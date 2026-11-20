@@ -8,6 +8,7 @@ pub mod learnings;
 pub mod mcp;
 pub mod mcp_sse;
 pub mod projects;
+pub mod settings;
 pub mod terminal;
 pub mod users;
 pub mod work_sessions;

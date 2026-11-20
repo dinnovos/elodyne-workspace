@@ -13,6 +13,7 @@
 //   links           — typed edges between knowledge_node records
 //   projects        — slim path-resolution index (id, name, path, color)
 //   users           — single-user profile + onboarding state
+//   app_settings    — embedding provider configuration (local Ollama)
 
 use std::path::Path;
 use std::sync::Arc;
@@ -119,6 +120,23 @@ DEFINE FIELD layout     ON TABLE canvas_settings FLEXIBLE TYPE object DEFAULT {}
 DEFINE FIELD updated_at ON TABLE canvas_settings TYPE datetime;
 
 DEFINE INDEX cs_user_idx ON TABLE canvas_settings FIELDS user_id UNIQUE;
+";
+
+// ---------------------------------------------------------------------------
+// Schema SQL — app settings (embedding provider configuration)
+// ---------------------------------------------------------------------------
+
+const APP_SETTINGS_SCHEMA: &str = "
+DEFINE TABLE app_settings SCHEMAFULL;
+DEFINE FIELD user_id            ON TABLE app_settings TYPE string;
+DEFINE FIELD embedding_provider ON TABLE app_settings TYPE string DEFAULT 'none';
+DEFINE FIELD embedding_model    ON TABLE app_settings TYPE string DEFAULT '';
+DEFINE FIELD ollama_base_url    ON TABLE app_settings TYPE string DEFAULT 'http://localhost:11434';
+DEFINE FIELD active_fingerprint ON TABLE app_settings TYPE option<string>;
+DEFINE FIELD active_dimension   ON TABLE app_settings TYPE option<int>;
+DEFINE FIELD updated_at         ON TABLE app_settings TYPE datetime;
+
+DEFINE INDEX as_user_idx ON TABLE app_settings FIELDS user_id UNIQUE;
 ";
 
 // ---------------------------------------------------------------------------
@@ -279,6 +297,14 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
             MemoryError::Storage(msg)
         })?;
 
+    db.query(APP_SETTINGS_SCHEMA)
+        .await
+        .map_err(|e| {
+            let msg = format!("app_settings schema init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
     // Schema metadata table — must exist before any migration runs.
     db.query(SCHEMA_META)
         .await
@@ -303,6 +329,10 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
     // Migration 004 — graph-first projects: drop the `projects` table.
     // Projects now live exclusively as knowledge_node records with node_type='project'.
     run_migration_004_drop_projects(&db).await?;
+
+    // Migration 005 — embeddings are local-only (Ollama): purge stored cloud API keys and
+    // disable any OpenAI/Gemini provider configured by an earlier version.
+    run_migration_005_local_only_embeddings(&db).await?;
 
     db.query(AGENT_LEARNINGS_SCHEMA)
         .await
@@ -525,6 +555,76 @@ async fn run_migration_004_drop_projects(db: &Surreal<Db>) -> Result<(), MemoryE
     Ok(())
 }
 
+/// Migration 005: embeddings became local-only (Ollama).
+///
+/// Earlier versions stored OpenAI/Gemini API keys in clear text in `app_settings`. This
+/// removes them (row values AND field definitions) and resets any cloud provider to
+/// `none`. Vectors produced by a cloud model are cleared too: they are not comparable with
+/// any local model's vectors and would otherwise just occupy space in the HNSW index.
+///
+/// Idempotent: sentinel `_schema_meta:005_local_only_embeddings` prevents re-running.
+async fn run_migration_005_local_only_embeddings(db: &Surreal<Db>) -> Result<(), MemoryError> {
+    #[derive(serde::Deserialize)]
+    struct Applied {
+        #[allow(dead_code)]
+        applied_at: surrealdb::sql::Datetime,
+    }
+    #[derive(serde::Deserialize)]
+    struct Count {
+        count: usize,
+    }
+
+    let mut res = db
+        .query("SELECT applied_at FROM _schema_meta:`005_local_only_embeddings`")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 005 check failed: {e}")))?;
+    let applied: Vec<Applied> = res
+        .take(0)
+        .map_err(|e| MemoryError::Storage(format!("migration 005 check deserialize: {e}")))?;
+    if !applied.is_empty() {
+        return Ok(());
+    }
+
+    tracing::info!("running migration 005_local_only_embeddings");
+
+    let mut res = db
+        .query(
+            "SELECT count() FROM app_settings
+             WHERE embedding_provider NOT IN ['none', 'ollama'] GROUP ALL",
+        )
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 005 count failed: {e}")))?;
+    let cloud_rows: Vec<Count> = res
+        .take(0)
+        .map_err(|e| MemoryError::Storage(format!("migration 005 count deserialize: {e}")))?;
+    let had_cloud_provider = cloud_rows.first().is_some_and(|c| c.count > 0);
+
+    if had_cloud_provider {
+        db.query("UPDATE knowledge_node SET embedding = NONE WHERE embedding != NONE RETURN NONE")
+            .await
+            .map_err(|e| MemoryError::Storage(format!("migration 005 — clear embeddings failed: {e}")))?;
+    }
+
+    db.query(
+        "UPDATE app_settings SET
+             embedding_provider = 'none', active_fingerprint = NONE, active_dimension = NONE
+         WHERE embedding_provider NOT IN ['none', 'ollama'] RETURN NONE;
+         UPDATE app_settings UNSET openai_api_key, gemini_api_key RETURN NONE;
+         REMOVE FIELD IF EXISTS openai_api_key ON TABLE app_settings;
+         REMOVE FIELD IF EXISTS gemini_api_key ON TABLE app_settings;",
+    )
+    .await
+    .and_then(surrealdb::Response::check)
+    .map_err(|e| MemoryError::Storage(format!("migration 005 — purge api keys failed: {e}")))?;
+
+    db.query("CREATE _schema_meta:`005_local_only_embeddings` SET applied_at = time::now()")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 005 mark failed: {e}")))?;
+
+    tracing::info!(had_cloud_provider, "migration 005_local_only_embeddings done");
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // HNSW vector index helpers
 // ---------------------------------------------------------------------------
@@ -571,4 +671,93 @@ pub async fn rebuild_knowledge_vector_index(
         .await
         .map_err(|e| MemoryError::Storage(format!("rebuild knowledge vector index failed: {e}")))?;
     Ok(())
+}
+
+/// Dimension of the existing `kn_vector_idx` HNSW index, or `None` if it doesn't exist.
+/// Lets a restart reuse the index built in a previous run instead of rebuilding it.
+pub async fn knowledge_vector_index_dim(db: &Surreal<Db>) -> Result<Option<usize>, MemoryError> {
+    let mut res = db
+        .query("INFO FOR TABLE knowledge_node")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("knowledge vector index lookup failed: {e}")))?;
+    let indexes: Option<std::collections::HashMap<String, String>> = res
+        .take((0, "indexes"))
+        .map_err(|e| MemoryError::Storage(format!("knowledge vector index lookup deserialize: {e}")))?;
+    Ok(indexes
+        .as_ref()
+        .and_then(|idx| idx.get("kn_vector_idx"))
+        .and_then(|definition| parse_hnsw_dimension(definition)))
+}
+
+/// Extracts `N` from an index definition containing `... HNSW DIMENSION N ...`.
+fn parse_hnsw_dimension(definition: &str) -> Option<usize> {
+    let (_, rest) = definition.split_once("DIMENSION ")?;
+    rest.split_whitespace().next()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn parses_hnsw_dimension_from_index_definition() {
+        let def = "DEFINE INDEX kn_vector_idx ON knowledge_node FIELDS embedding HNSW DIMENSION 768 DIST COSINE TYPE F32 EFC 150 M 12";
+        assert_eq!(parse_hnsw_dimension(def), Some(768));
+        assert_eq!(parse_hnsw_dimension("DEFINE INDEX x ON t FIELDS a"), None);
+    }
+
+    #[tokio::test]
+    async fn migration_005_purges_cloud_keys_and_disables_cloud_provider() {
+        let dir = TempDir::new().unwrap();
+        let db = open_surreal_connection(dir.path()).await.unwrap();
+
+        // Recreate the pre-005 state: key fields defined, a cloud provider with a stored key
+        // and vectors it produced, and the migration not yet applied.
+        db.query(
+            "DEFINE FIELD openai_api_key ON TABLE app_settings TYPE option<string>;
+             CREATE app_settings CONTENT {
+                 user_id: 'alice', embedding_provider: 'openai',
+                 embedding_model: 'text-embedding-3-small', openai_api_key: 'sk-secret-1234',
+                 ollama_base_url: 'http://localhost:11434', active_fingerprint: 'openai:x',
+                 active_dimension: 32, updated_at: time::now()
+             };
+             CREATE knowledge_node CONTENT {
+                 title: 't', content: 'c', node_type: 'atomic', status: 'active', tags: [],
+                 aliases: [], properties: {}, embedding: [0.1, 0.2], user_id: 'alice',
+                 created_by: 'user', created_at: time::now(), updated_at: time::now()
+             };
+             DELETE _schema_meta:`005_local_only_embeddings`;",
+        )
+        .await
+        .and_then(surrealdb::Response::check)
+        .unwrap();
+
+        run_migration_005_local_only_embeddings(&db).await.unwrap();
+
+        #[derive(serde::Deserialize)]
+        struct Row {
+            embedding_provider: String,
+            active_fingerprint: Option<String>,
+            openai_api_key: Option<String>,
+        }
+        let rows: Vec<Row> = db
+            .query("SELECT embedding_provider, active_fingerprint, openai_api_key FROM app_settings")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].embedding_provider, "none");
+        assert_eq!(rows[0].active_fingerprint, None);
+        assert_eq!(rows[0].openai_api_key, None, "stored API key must be purged");
+
+        let vectors: Vec<serde_json::Value> = db
+            .query("SELECT VALUE embedding FROM knowledge_node WHERE embedding != NONE")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert!(vectors.is_empty(), "cloud-model vectors must be cleared");
+    }
 }

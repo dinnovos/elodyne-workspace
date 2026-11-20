@@ -6,7 +6,45 @@
 use chrono::Utc;
 use rig::embeddings::{Embedding, EmbeddingError, EmbeddingModel};
 
-use crate::traits::{MemoryCategory, MemoryEntry, MemoryMetadata, MemoryScope};
+use crate::embedding::EmbeddingProvider;
+use crate::traits::{MemoryCategory, MemoryEntry, MemoryMetadata, MemoryError, MemoryScope};
+
+// ---------------------------------------------------------------------------
+// Mock EmbeddingProvider (our own async-trait, used by knowledge_store/app_settings tests)
+// ---------------------------------------------------------------------------
+
+/// Deterministic `EmbeddingProvider` for tests — never calls a real API. Produces a
+/// fixed-dimension vector from simple text statistics so that texts sharing more
+/// characters end up closer in cosine similarity, without depending on any specific
+/// embedding model's actual output.
+pub struct MockEmbeddingProvider {
+    dim: usize,
+}
+
+impl MockEmbeddingProvider {
+    pub fn new(dim: usize) -> Self {
+        Self { dim }
+    }
+}
+
+#[async_trait::async_trait]
+impl EmbeddingProvider for MockEmbeddingProvider {
+    async fn embed(&self, text: &str) -> Result<Vec<f32>, MemoryError> {
+        let bytes = text.as_bytes();
+        let sum: f32 = bytes.iter().map(|&b| f32::from(b)).sum();
+        let len = bytes.len().max(1) as f32;
+        let base = [sum / len / 128.0, len / 100.0, (sum % 97.0) / 97.0];
+        Ok((0..self.dim).map(|i| base[i % base.len()]).collect())
+    }
+
+    fn dimension(&self) -> usize {
+        self.dim
+    }
+
+    fn fingerprint(&self) -> String {
+        format!("mock:{}", self.dim)
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Mock embedding model

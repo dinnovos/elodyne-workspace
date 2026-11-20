@@ -82,6 +82,46 @@ async fn get_node_for_user(state: &AppState, id: &str) -> Result<Option<Knowledg
     }
 }
 
+/// Generates the embedding for a node's `title + content`, using whichever provider is
+/// currently active. Returns `None` (never an error) when no provider is configured or the
+/// provider call fails — a save must never be blocked by an embeddings-API hiccup. Shared
+/// by the REST handlers below and the `knowledge_save`/`knowledge_update` MCP tools.
+pub(crate) async fn embed_node_text(state: &AppState, title: &str, content: &str) -> Option<Vec<f32>> {
+    let provider = state.embedding_provider.read().await.clone()?;
+    let text = format!("{title}\n\n{content}");
+    match provider.embed(&text).await {
+        Ok(v) => Some(v),
+        Err(e) => {
+            tracing::warn!(error = %e, "embedding generation failed, saving without vector");
+            None
+        }
+    }
+}
+
+/// Computes the `NodePatch.embedding` for an update. Only when `title` or `content` is part
+/// of the patch does the text change — a tags/status/properties-only edit returns `None`
+/// ("keep the stored vector") without paying for an embedding call. When the text does
+/// change, the result is `Some(new_vector)`, or `Some(None)` if no vector could be computed
+/// (no provider, provider down): the old vector describes the old text, so it must be
+/// cleared rather than kept. Shared by the REST `update_node` handler and the
+/// `knowledge_update` MCP tool so the "fetch current node, fill in the unchanged half"
+/// logic isn't duplicated between the two call sites.
+pub(crate) async fn embed_for_update(
+    state: &AppState,
+    id: &str,
+    title: Option<&str>,
+    content: Option<&str>,
+) -> Option<Option<Vec<f32>>> {
+    if title.is_none() && content.is_none() {
+        return None;
+    }
+    // Node missing or not owned: the update itself will report that; nothing to embed.
+    let current = get_node_for_user(state, id).await.ok().flatten()?;
+    let title = title.unwrap_or(&current.title);
+    let content = content.unwrap_or(&current.content);
+    Some(embed_node_text(state, title, content).await)
+}
+
 // ---------------------------------------------------------------------------
 // Request/Response types
 // ---------------------------------------------------------------------------
@@ -209,14 +249,17 @@ pub async fn create_node(
         return bad_request("use POST /api/v1/projects to create project nodes").into_response();
     }
     let user_id = body.user_id.unwrap_or_else(|| state.user_id.clone());
+    let title = body.title;
+    let content = body.content.unwrap_or_default();
+    let embedding = embed_node_text(&state, &title, &content).await;
     let new_node = NewKnowledgeNode {
-        title: body.title,
-        content: body.content.unwrap_or_default(),
+        title,
+        content,
         node_type,
         tags: body.tags.unwrap_or_default(),
         aliases: body.aliases.unwrap_or_default(),
         properties: body.properties.unwrap_or_else(|| serde_json::Value::Object(Default::default())),
-        embedding: None,
+        embedding,
         user_id,
         project_id: body.project_id,
         parent_id: body.parent_id,
@@ -274,6 +317,9 @@ pub async fn update_node(
             ).into_response();
         }
     }
+
+    let embedding = embed_for_update(&state, &id, body.title.as_deref(), body.content.as_deref()).await;
+
     let patch = NodePatch {
         title: body.title,
         content: body.content,
@@ -282,7 +328,7 @@ pub async fn update_node(
         tags: body.tags,
         aliases: body.aliases,
         properties: body.properties,
-        embedding: None,
+        embedding,
         project_id: body.project_id,
         parent_id: body.parent_id,
     };
@@ -413,7 +459,8 @@ pub async fn search_nodes(
     }
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
     let limit = q.limit.unwrap_or(10).clamp(1, 50);
-    match state.store.search_text(&query, &uid, limit, None).await {
+    let provider = state.embedding_provider.read().await.clone();
+    match state.store.search_hybrid(&query, &uid, limit, None, provider).await {
         Ok(hits) => {
             let results: Vec<SearchHitResponse> = hits
                 .into_iter()

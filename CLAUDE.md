@@ -284,6 +284,29 @@ All are singletons except `dynamic`. Adding a new widget type requires:
 - Endpoints have no auth — acceptable only because of the guards above
 - If this ever becomes network-accessible, add auth to all endpoints
 
+### Embeddings (semantic search)
+
+- Only a **local Ollama** provider is implemented; its URL must be loopback
+  (`validate_ollama_base_url`) and the HTTP client never follows redirects — note contents are
+  sent to that URL
+- A provider is activated only after a successful probe embedding (which also measures the real
+  dimension); stored vectors are cleared only after that probe succeeds
+- A vector that doesn't fit the active HNSW index is dropped with a warning — it must never
+  fail saving a note, and a failing vector leg must never fail a search (full-text fallback)
+
+#### Adding an embedding provider (e.g. an OpenAI-compatible API)
+
+1. Add a variant to `EmbeddingProviderKind` (`crates/elodyne-memory/src/embedding.rs`) and
+   implement `EmbeddingProvider` for it; the compiler then points at every `match` to extend
+   (`connect_provider`, `restore_provider`, `EmbeddingConfig::fingerprint`, ...)
+2. **API keys never go in the database or in `/api/v1/settings` responses** — read them from
+   an env var (e.g. `ELODYNE_OPENAI_API_KEY`) or the OS keychain at activation time
+3. Keep the redirect-free HTTP client and validate the base URL (HTTPS required for remote hosts)
+4. A cloud provider makes `PUT /api/v1/settings` security-sensitive (it can redirect all notes
+   to a third party): add authentication to that endpoint in the same change
+5. Add the option to `PROVIDERS` in `src/widgets/settings/SettingsWidget.tsx` with a privacy
+   notice that note contents leave the machine
+
 ---
 
 ## Testing

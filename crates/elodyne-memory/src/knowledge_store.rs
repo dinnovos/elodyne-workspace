@@ -15,13 +15,15 @@
 // (family members, etc.) can be added later without schema changes.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
 use uuid::Uuid;
 
-use crate::surreal_db::{SurrealDb, rebuild_knowledge_vector_index};
+use crate::embedding::EmbeddingProvider;
+use crate::surreal_db::{SurrealDb, knowledge_vector_index_dim, rebuild_knowledge_vector_index};
 use crate::traits::MemoryError;
 
 // ---------------------------------------------------------------------------
@@ -234,7 +236,9 @@ pub struct NodePatch {
     pub tags: Option<Vec<String>>,
     pub aliases: Option<Vec<String>>,
     pub properties: Option<Value>,
-    pub embedding: Option<Vec<f32>>,
+    /// `None` keeps the stored vector, `Some(None)` clears it (the text changed but no new
+    /// vector could be computed, so the old one would be stale), `Some(Some(v))` replaces it.
+    pub embedding: Option<Option<Vec<f32>>>,
     pub project_id: Option<String>,
     pub parent_id: Option<String>,
 }
@@ -383,15 +387,19 @@ fn thing_to_string(thing: Thing) -> String {
 #[derive(Debug, Clone)]
 pub struct KnowledgeStore {
     db: SurrealDb,
-    /// Tracks if the vector index has been built and at what dimension.
-    vector_dim: std::sync::Arc<tokio::sync::Mutex<Option<usize>>>,
+    /// Dimension of the active HNSW index on `knowledge_node.embedding`, set by
+    /// `prepare_vector_index`/`reset_vector_index` when an embedding provider is activated.
+    /// `None` = no active index: embeddings are dropped on write and hybrid search skips its
+    /// vector leg. Writes hold the read lock for their whole DB round trip and a reset holds
+    /// the write lock, so a vector can never land in an index of a different dimension.
+    vector_dim: Arc<tokio::sync::RwLock<Option<usize>>>,
 }
 
 impl KnowledgeStore {
     pub fn new(db: SurrealDb) -> Self {
         Self {
             db,
-            vector_dim: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+            vector_dim: Arc::new(tokio::sync::RwLock::new(None)),
         }
     }
 
@@ -401,9 +409,9 @@ impl KnowledgeStore {
     pub async fn create_node(&self, node: NewKnowledgeNode) -> Result<KnowledgeNode, MemoryError> {
         let id = Uuid::new_v4().to_string();
 
-        if let Some(ref emb) = node.embedding {
-            self.ensure_vector_index(emb.len()).await?;
-        }
+        // Held until the CREATE completes — see `vector_dim`.
+        let index_dim = self.vector_dim.read().await;
+        let node_embedding = usable_embedding(*index_dim, node.embedding);
 
         let node_type = node.node_type.as_str().to_owned();
 
@@ -421,8 +429,7 @@ impl KnowledgeStore {
         };
 
         // Option<Vec<f32>> cannot be bound directly — SurrealDB 2.x serializer rejects None enums.
-        let embedding: serde_json::Value = node
-            .embedding
+        let embedding: serde_json::Value = node_embedding
             .map(|v| serde_json::to_value(v).unwrap_or(serde_json::Value::Null))
             .unwrap_or(serde_json::Value::Null);
 
@@ -476,6 +483,7 @@ impl KnowledgeStore {
             .bind(("agent_context", node.agent_context))
             .await
             .map_err(|e| MemoryError::Storage(format!("create_node failed: {e}")))?;
+        drop(index_dim);
 
         let records: Vec<NodeRecord> = res
             .take(0)
@@ -493,7 +501,7 @@ impl KnowledgeStore {
         let clean = strip_table_prefix(id).to_owned();
         let mut res = self
             .db
-            .query("SELECT * FROM type::thing('knowledge_node', $id)")
+            .query("SELECT * OMIT embedding FROM type::thing('knowledge_node', $id)")
             .bind(("id", clean))
             .await
             .map_err(|e| MemoryError::Storage(format!("get_node failed: {e}")))?;
@@ -516,7 +524,7 @@ impl KnowledgeStore {
         let mut res = self
             .db
             .query(
-                "SELECT * FROM knowledge_node
+                "SELECT * OMIT embedding FROM knowledge_node
                  WHERE title = $title AND user_id = $uid AND status != 'archived'
                  LIMIT 1",
             )
@@ -568,18 +576,19 @@ impl KnowledgeStore {
         if patch.properties.is_some() {
             sets.push("properties = $properties".into());
         }
-        if patch.embedding.is_some() {
-            sets.push("embedding = $embedding".into());
+        // Held until the UPDATE completes — see `vector_dim`.
+        let index_dim = self.vector_dim.read().await;
+        let embedding = patch.embedding.map(|emb| usable_embedding(*index_dim, emb));
+        match embedding {
+            Some(Some(_)) => sets.push("embedding = $embedding".into()),
+            Some(None) => sets.push("embedding = NONE".into()),
+            None => {}
         }
         if patch.project_id.is_some() {
             sets.push("project_id = $project_id".into());
         }
         if patch.parent_id.is_some() {
             sets.push("parent_id = $parent_id".into());
-        }
-
-        if let Some(ref emb) = patch.embedding {
-            self.ensure_vector_index(emb.len()).await?;
         }
 
         let sql = format!(
@@ -619,8 +628,8 @@ impl KnowledgeStore {
             })
             .unwrap_or(serde_json::Value::Null);
         let props_val: serde_json::Value = patch.properties.unwrap_or(serde_json::Value::Null);
-        let emb_val: serde_json::Value = patch
-            .embedding
+        let emb_val: serde_json::Value = embedding
+            .flatten()
             .map(|v| serde_json::to_value(v).unwrap_or(serde_json::Value::Null))
             .unwrap_or(serde_json::Value::Null);
         let project_id_val: serde_json::Value = patch
@@ -649,6 +658,7 @@ impl KnowledgeStore {
             .bind(("parent_id", parent_id_val))
             .await
             .map_err(|e| MemoryError::Storage(format!("update_node failed: {e}")))?;
+        drop(index_dim);
 
         let records: Vec<NodeRecord> = res
             .take(0)
@@ -872,6 +882,7 @@ impl KnowledgeStore {
             "SELECT *,
                     search::score(1) + search::score(2) AS _score,
                     search::highlight('<mark>', '</mark>', 2) AS _hl
+             OMIT embedding
              FROM knowledge_node
              WHERE (title @1@ $q OR content @2@ $q)
                AND user_id = $uid
@@ -954,6 +965,248 @@ impl KnowledgeStore {
             .collect())
     }
 
+    /// Semantic search: approximate k-nearest-neighbours over the HNSW index (cosine
+    /// distance). Only nodes with a stored embedding are considered. `query_embedding` must
+    /// match the index dimension — `search_hybrid` checks that before calling.
+    async fn search_vector(
+        &self,
+        query_embedding: &[f32],
+        user_id: &str,
+        limit: usize,
+        project_id: Option<&str>,
+    ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
+        let user_id = user_id.to_owned();
+        let project_clause = if project_id.is_some() { "AND project_id = $pid" } else { "" };
+        // `k` and `ef` must be literals in the KNN operator; both are plain integers.
+        let ef = limit.max(HNSW_EF_SEARCH);
+        // The KNN operator MUST be the last condition: SurrealDB then applies the preceding
+        // filters inside the HNSW search, returning the k nearest *matching* nodes. Placed
+        // first, its right operand would swallow the rest of the expression (`$query AND
+        // ...`), and even parenthesized it would filter only after picking the global top-k
+        // — losing results whenever other users' nodes are closer.
+        let sql = format!(
+            "SELECT *, vector::distance::knn() AS _distance
+             OMIT embedding
+             FROM knowledge_node
+             WHERE user_id = $uid
+               AND status != 'archived'
+               {project_clause}
+               AND embedding <|{limit},{ef}|> $query
+             ORDER BY _distance ASC"
+        );
+        let mut q = self.db.query(sql)
+            .bind(("query", query_embedding.to_vec()))
+            .bind(("uid", user_id));
+        if let Some(pid) = project_id {
+            q = q.bind(("pid", pid.to_owned()));
+        }
+        let mut res = q
+            .await
+            .map_err(|e| MemoryError::Storage(format!("search_vector failed: {e}")))?;
+
+        #[derive(Deserialize)]
+        struct Row {
+            id: Thing,
+            title: String,
+            content: String,
+            node_type: String,
+            status: String,
+            #[serde(default)]
+            tags: Vec<String>,
+            #[serde(default)]
+            aliases: Vec<String>,
+            #[serde(default)]
+            properties: Value,
+            user_id: String,
+            #[serde(default)]
+            project_id: Option<String>,
+            #[serde(default)]
+            parent_id: Option<String>,
+            #[serde(default)]
+            created_by: Option<String>,
+            #[serde(default)]
+            created_by_name: Option<String>,
+            #[serde(default)]
+            agent_context: Option<String>,
+            created_at: SurrealDatetime,
+            updated_at: SurrealDatetime,
+            #[serde(rename = "_distance", default)]
+            distance: f32,
+        }
+
+        let rows: Vec<Row> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("search_vector deserialize: {e}")))?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| KnowledgeSearchHit {
+                node: KnowledgeNode {
+                    id: thing_to_string(r.id),
+                    title: r.title,
+                    content: r.content,
+                    node_type: r.node_type,
+                    status: r.status,
+                    tags: r.tags,
+                    aliases: r.aliases,
+                    properties: r.properties,
+                    user_id: r.user_id,
+                    project_id: r.project_id,
+                    parent_id: r.parent_id,
+                    created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
+                    created_by_name: r.created_by_name,
+                    agent_context: r.agent_context,
+                    created_at: r.created_at.0.to_rfc3339(),
+                    updated_at: r.updated_at.0.to_rfc3339(),
+                },
+                // Cosine distance -> similarity, so a higher score is a better match.
+                score: 1.0 - r.distance,
+                highlights: None,
+            })
+            .collect())
+    }
+
+    /// Hybrid search: full-text (BM25) + semantic (HNSW k-NN), fused by Reciprocal Rank
+    /// Fusion (k=60). Falls back to full-text alone when `provider` is `None`, no vector
+    /// index is active, or any part of the vector leg fails (embedding call, dimension
+    /// mismatch, query error) — semantic search being unavailable never fails a search.
+    pub async fn search_hybrid(
+        &self,
+        query: &str,
+        user_id: &str,
+        limit: usize,
+        project_id: Option<&str>,
+        provider: Option<Arc<dyn EmbeddingProvider>>,
+    ) -> Result<Vec<KnowledgeSearchHit>, MemoryError> {
+        const RRF_K: f32 = 60.0;
+        const CANDIDATE_OVERSAMPLE_FACTOR: usize = 3;
+        const MAX_CANDIDATE_LIMIT: usize = 200;
+
+        // Defensive: callers today already clamp `limit` to <=50, but this method is
+        // `pub` — clamp here too so `candidate_limit`'s `.clamp(limit, MAX_CANDIDATE_LIMIT)`
+        // below can never panic on a min > max (which `limit > MAX_CANDIDATE_LIMIT` would
+        // otherwise trigger).
+        let limit = limit.clamp(1, MAX_CANDIDATE_LIMIT);
+        let candidate_limit = limit
+            .saturating_mul(CANDIDATE_OVERSAMPLE_FACTOR)
+            .clamp(limit, MAX_CANDIDATE_LIMIT);
+
+        let text_future = self.search_text(query, user_id, candidate_limit, project_id);
+        let vector_future = async {
+            let provider = provider?;
+            let index_dim = (*self.vector_dim.read().await)?;
+            let embedding = provider
+                .embed(query)
+                .await
+                .map_err(|e| {
+                    tracing::warn!(error = %e, "query embedding failed, using full-text search only");
+                })
+                .ok()?;
+            if embedding.len() != index_dim {
+                tracing::warn!(
+                    expected = index_dim,
+                    got = embedding.len(),
+                    "query embedding dimension does not match the vector index, using full-text search only"
+                );
+                return None;
+            }
+            self.search_vector(&embedding, user_id, candidate_limit, project_id)
+                .await
+                .map_err(|e| {
+                    tracing::warn!(error = %e, "vector search failed, using full-text search only");
+                })
+                .ok()
+        };
+
+        let (text_hits, vector_hits) = tokio::join!(text_future, vector_future);
+        let text_hits = text_hits?;
+
+        let Some(vector_hits) = vector_hits else {
+            return Ok(text_hits.into_iter().take(limit).collect());
+        };
+
+        let mut fused: HashMap<String, (f32, KnowledgeNode)> = HashMap::new();
+        for (rank, hit) in text_hits.into_iter().enumerate() {
+            let node = hit.node;
+            let entry = fused
+                .entry(node.id.clone())
+                .or_insert_with(|| (0.0, node));
+            // rank <= MAX_CANDIDATE_LIMIT (200), well within f32's exact integer range.
+            #[allow(clippy::cast_precision_loss)]
+            let rank_f32 = rank as f32;
+            entry.0 += 1.0 / (RRF_K + rank_f32 + 1.0);
+        }
+        for (rank, hit) in vector_hits.into_iter().enumerate() {
+            let node = hit.node;
+            let entry = fused
+                .entry(node.id.clone())
+                .or_insert_with(|| (0.0, node));
+            // rank <= MAX_CANDIDATE_LIMIT (200), well within f32's exact integer range.
+            #[allow(clippy::cast_precision_loss)]
+            let rank_f32 = rank as f32;
+            entry.0 += 1.0 / (RRF_K + rank_f32 + 1.0);
+        }
+
+        let mut ranked: Vec<(f32, KnowledgeNode)> = fused.into_values().collect();
+        ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        Ok(ranked
+            .into_iter()
+            .take(limit)
+            .map(|(score, node)| KnowledgeSearchHit { node, score, highlights: None })
+            .collect())
+    }
+
+    /// Activates the vector index for `dim` when the stored vectors are already known to be
+    /// valid for it (same provider fingerprint and dimension as when they were written, e.g.
+    /// on boot). Reuses an existing index of that dimension instead of rebuilding it, so a
+    /// restart never re-indexes every vector.
+    pub async fn prepare_vector_index(&self, dim: usize) -> Result<(), MemoryError> {
+        let mut index_dim = self.vector_dim.write().await;
+        if *index_dim == Some(dim) {
+            return Ok(());
+        }
+        if knowledge_vector_index_dim(&self.db).await? != Some(dim) {
+            rebuild_knowledge_vector_index(&self.db, dim).await?;
+        }
+        *index_dim = Some(dim);
+        Ok(())
+    }
+
+    /// Clears every stored vector and (re)builds the index for `dim` — used when the active
+    /// embedding model changes, since vectors from two different models are not comparable
+    /// even at equal length. Runs under the index write lock, so no write can interleave a
+    /// vector from the previous model. Full-text search is unaffected; cleared nodes regain
+    /// semantic search once saved again. Returns the number of vectors cleared.
+    pub async fn reset_vector_index(&self, dim: usize) -> Result<usize, MemoryError> {
+        #[derive(Deserialize)]
+        struct Count {
+            count: usize,
+        }
+
+        let mut index_dim = self.vector_dim.write().await;
+        // Mark the index inactive first: if anything below fails, writes and searches must
+        // not keep assuming the old dimension.
+        *index_dim = None;
+
+        let mut res = self
+            .db
+            .query(
+                "SELECT count() FROM knowledge_node WHERE embedding != NONE GROUP ALL;
+                 UPDATE knowledge_node SET embedding = NONE WHERE embedding != NONE RETURN NONE;",
+            )
+            .await
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| MemoryError::Storage(format!("reset_vector_index clear failed: {e}")))?;
+        let counts: Vec<Count> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("reset_vector_index count deserialize: {e}")))?;
+
+        rebuild_knowledge_vector_index(&self.db, dim).await?;
+        *index_dim = Some(dim);
+        Ok(counts.first().map_or(0, |c| c.count))
+    }
+
     // ── List & Graph ─────────────────────────────────────────────────────────
 
     /// List nodes with optional filters.
@@ -1010,7 +1263,7 @@ impl KnowledgeStore {
         };
 
         let sql = format!(
-            "SELECT * FROM knowledge_node {} ORDER BY updated_at DESC LIMIT {} START {}",
+            "SELECT * OMIT embedding FROM knowledge_node {} ORDER BY updated_at DESC LIMIT {} START {}",
             where_clause, limit, offset
         );
 
@@ -1129,7 +1382,7 @@ impl KnowledgeStore {
             .join(", ");
 
         let sql = format!(
-            "SELECT * FROM knowledge_node WHERE id IN [{id_list}] AND status != 'archived' LIMIT {MAX_NODES}"
+            "SELECT * OMIT embedding FROM knowledge_node WHERE id IN [{id_list}] AND status != 'archived' LIMIT {MAX_NODES}"
         );
 
         let mut res = self
@@ -1193,7 +1446,7 @@ impl KnowledgeStore {
             .join(", ");
 
         let sql = format!(
-            "SELECT * FROM knowledge_node WHERE id IN [{id_list}] AND status != 'archived' LIMIT 200"
+            "SELECT * OMIT embedding FROM knowledge_node WHERE id IN [{id_list}] AND status != 'archived' LIMIT 200"
         );
 
         let mut res = self
@@ -1461,7 +1714,7 @@ impl KnowledgeStore {
         let uid = user_id.to_owned();
         let mut res = self
             .db
-            .query("SELECT * FROM knowledge_node WHERE user_id = $uid AND tags CONTAINS '__inbox__' AND status != 'archived' LIMIT 1")
+            .query("SELECT * OMIT embedding FROM knowledge_node WHERE user_id = $uid AND tags CONTAINS '__inbox__' AND status != 'archived' LIMIT 1")
             .bind(("uid", uid))
             .await
             .map_err(|e| MemoryError::Storage(format!("get_inbox_node failed: {e}")))?;
@@ -1490,20 +1743,6 @@ impl KnowledgeStore {
 
         Ok(rows.first().map(|r| r.count).unwrap_or(0))
     }
-
-    /// Lazily build/verify HNSW index when the first embedding is written.
-    async fn ensure_vector_index(&self, dim: usize) -> Result<(), MemoryError> {
-        let mut lock = self.vector_dim.lock().await;
-
-        match *lock {
-            Some(d) if d == dim => Ok(()),
-            _ => {
-                rebuild_knowledge_vector_index(&self.db, dim).await?;
-                *lock = Some(dim);
-                Ok(())
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1521,6 +1760,30 @@ pub struct GraphStats {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/// HNSW search breadth (`ef`) for k-NN queries — higher trades latency for recall.
+const HNSW_EF_SEARCH: usize = 100;
+
+/// Keeps `embedding` only if it fits the active vector index; otherwise drops it with a
+/// warning. A vector that can't be indexed must never fail the save of the note itself.
+fn usable_embedding(index_dim: Option<usize>, embedding: Option<Vec<f32>>) -> Option<Vec<f32>> {
+    let embedding = embedding?;
+    match index_dim {
+        Some(dim) if dim == embedding.len() => Some(embedding),
+        Some(dim) => {
+            tracing::warn!(
+                expected = dim,
+                got = embedding.len(),
+                "dropping embedding whose dimension does not match the vector index"
+            );
+            None
+        }
+        None => {
+            tracing::warn!("dropping embedding: no vector index is active");
+            None
+        }
+    }
+}
+
 fn strip_table_prefix(id: &str) -> &str {
     // "knowledge_node:abc" → "abc", "links:abc" → "abc", "abc" → "abc"
     id.find(':').map(|i| &id[i + 1..]).unwrap_or(id)
@@ -1529,6 +1792,341 @@ fn strip_table_prefix(id: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surreal_db::open_surreal_connection;
+    use crate::test_utils::MockEmbeddingProvider;
+    use tempfile::TempDir;
+
+    fn test_node(title: &str, content: &str, embedding: Option<Vec<f32>>) -> NewKnowledgeNode {
+        NewKnowledgeNode {
+            title: title.to_string(),
+            content: content.to_string(),
+            node_type: NodeType::Atomic,
+            tags: vec![],
+            aliases: vec![],
+            properties: Value::Object(Default::default()),
+            embedding,
+            user_id: "test-user".to_string(),
+            project_id: None,
+            parent_id: None,
+            created_by: None,
+            created_by_name: None,
+            agent_context: None,
+        }
+    }
+
+    async fn make_store(dir: &TempDir) -> KnowledgeStore {
+        let db = open_surreal_connection(dir.path()).await.unwrap();
+        KnowledgeStore::new(db)
+    }
+
+    #[tokio::test]
+    async fn search_hybrid_falls_back_to_text_when_no_provider() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+
+        store
+            .create_node(test_node("uniquekeywordalpha", "body", None))
+            .await
+            .unwrap();
+
+        let hits = store
+            .search_hybrid("uniquekeywordalpha", "test-user", 10, None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].node.title, "uniquekeywordalpha");
+    }
+
+    #[tokio::test]
+    async fn search_hybrid_ranks_node_found_by_both_legs_above_text_only_match() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+        store.prepare_vector_index(TEST_DIM).await.unwrap();
+        let provider: Arc<dyn EmbeddingProvider> = Arc::new(MockEmbeddingProvider::new(TEST_DIM));
+
+        // Node A matches both the BM25 leg (identical content) and the vector leg
+        // (its stored embedding is the exact embedding of the query text, so cosine
+        // similarity against the query is the maximum possible, 1.0).
+        let query_embedding = provider.embed("uniquekeywordalpha").await.unwrap();
+        let node_a = store
+            .create_node(test_node(
+                "uniquekeywordalpha",
+                "uniquekeywordalpha",
+                Some(query_embedding),
+            ))
+            .await
+            .unwrap();
+
+        // Node B has identical text (ties in BM25) but no embedding at all, so it is
+        // excluded from the vector leg entirely.
+        let node_b = store
+            .create_node(test_node("uniquekeywordalpha", "uniquekeywordalpha", None))
+            .await
+            .unwrap();
+
+        let hits = store
+            .search_hybrid("uniquekeywordalpha", "test-user", 10, None, Some(provider))
+            .await
+            .unwrap();
+
+        assert_eq!(hits.len(), 2);
+        assert_eq!(
+            hits[0].node.id, node_a.id,
+            "node found by both text and vector legs should outrank a text-only match"
+        );
+        assert_eq!(hits[1].node.id, node_b.id);
+    }
+
+    struct FailingEmbeddingProvider;
+
+    #[async_trait::async_trait]
+    impl EmbeddingProvider for FailingEmbeddingProvider {
+        async fn embed(&self, _text: &str) -> Result<Vec<f32>, MemoryError> {
+            Err(MemoryError::Embedding("simulated provider outage".into()))
+        }
+        fn dimension(&self) -> usize {
+            3
+        }
+        fn fingerprint(&self) -> String {
+            "failing:mock".to_string()
+        }
+    }
+
+    #[tokio::test]
+    async fn search_hybrid_degrades_to_text_when_query_embedding_fails() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+        let provider: Arc<dyn EmbeddingProvider> = Arc::new(FailingEmbeddingProvider);
+
+        store
+            .create_node(test_node("uniquekeywordalpha", "body", None))
+            .await
+            .unwrap();
+
+        let hits = store
+            .search_hybrid("uniquekeywordalpha", "test-user", 10, None, Some(provider))
+            .await
+            .unwrap();
+
+        assert_eq!(hits.len(), 1, "a failing embedding provider must not break search");
+    }
+
+    #[tokio::test]
+    async fn search_hybrid_does_not_panic_when_limit_exceeds_candidate_cap() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+
+        store
+            .create_node(test_node("uniquekeywordalpha", "body", None))
+            .await
+            .unwrap();
+
+        // Regression test: `limit` used to be passed straight into
+        // `candidate_limit.clamp(limit, 200)`, which panics when `limit > 200`
+        // (min > max). `search_hybrid` is `pub` and must not trust its callers to have
+        // already bounded `limit`.
+        let hits = store
+            .search_hybrid("uniquekeywordalpha", "test-user", 1000, None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(hits.len(), 1);
+    }
+
+    const TEST_DIM: usize = 32; // HNSW_MIN_DIM requires >= 32.
+
+    #[tokio::test]
+    async fn create_node_drops_embedding_with_mismatched_dimension_instead_of_failing() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+        store.prepare_vector_index(TEST_DIM).await.unwrap();
+
+        let node = store
+            .create_node(test_node("wrongdim", "body", Some(vec![0.1_f32; TEST_DIM + 8])))
+            .await
+            .expect("a bad vector must never block saving the note");
+
+        assert_eq!(fetch_embedding_dim(&store, &node.id).await, None);
+    }
+
+    #[tokio::test]
+    async fn create_node_drops_embedding_when_no_vector_index_is_active() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+
+        let node = store
+            .create_node(test_node("noindex", "body", Some(vec![0.1_f32; TEST_DIM])))
+            .await
+            .unwrap();
+
+        assert_eq!(fetch_embedding_dim(&store, &node.id).await, None);
+    }
+
+    #[tokio::test]
+    async fn update_node_can_clear_a_stale_embedding() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+        store.prepare_vector_index(TEST_DIM).await.unwrap();
+        let node = store
+            .create_node(test_node("stale", "old text", Some(vec![0.1_f32; TEST_DIM])))
+            .await
+            .unwrap();
+        assert_eq!(fetch_embedding_dim(&store, &node.id).await, Some(TEST_DIM));
+
+        store
+            .update_node(
+                &node.id,
+                NodePatch {
+                    content: Some("new text".to_string()),
+                    embedding: Some(None),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(fetch_embedding_dim(&store, &node.id).await, None);
+    }
+
+    #[tokio::test]
+    async fn update_node_without_embedding_field_keeps_the_stored_vector() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+        store.prepare_vector_index(TEST_DIM).await.unwrap();
+        let node = store
+            .create_node(test_node("keep", "text", Some(vec![0.1_f32; TEST_DIM])))
+            .await
+            .unwrap();
+
+        store
+            .update_node(
+                &node.id,
+                NodePatch { tags: Some(vec!["x".to_string()]), ..Default::default() },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(fetch_embedding_dim(&store, &node.id).await, Some(TEST_DIM));
+    }
+
+    #[tokio::test]
+    async fn vector_search_never_returns_other_users_nodes() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+        store.prepare_vector_index(TEST_DIM).await.unwrap();
+        let provider: Arc<dyn EmbeddingProvider> = Arc::new(MockEmbeddingProvider::new(TEST_DIM));
+        let query_embedding = provider.embed("zzqueryterm").await.unwrap();
+
+        // Another user's node is the exact nearest neighbour of the query.
+        let mut foreign = test_node("foreign", "foreign", Some(query_embedding.clone()));
+        foreign.user_id = "someone-else".to_string();
+        store.create_node(foreign).await.unwrap();
+        let own = store
+            .create_node(test_node("own", "own", Some(vec![0.3_f32; TEST_DIM])))
+            .await
+            .unwrap();
+
+        let hits = store
+            .search_vector(&query_embedding, "test-user", 10, None)
+            .await
+            .unwrap();
+
+        assert_eq!(hits.len(), 1, "only the caller's nodes may be returned: {:?}",
+            hits.iter().map(|h| &h.node.title).collect::<Vec<_>>());
+        assert_eq!(hits[0].node.id, own.id);
+    }
+
+    #[tokio::test]
+    async fn search_hybrid_uses_text_only_when_query_dimension_mismatches_index() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+        store.prepare_vector_index(TEST_DIM).await.unwrap();
+        store
+            .create_node(test_node("uniquekeywordalpha", "body", Some(vec![0.1_f32; TEST_DIM])))
+            .await
+            .unwrap();
+        // Provider now produces vectors of a different size than the index.
+        let provider: Arc<dyn EmbeddingProvider> =
+            Arc::new(MockEmbeddingProvider::new(TEST_DIM + 8));
+
+        let hits = store
+            .search_hybrid("uniquekeywordalpha", "test-user", 10, None, Some(provider))
+            .await
+            .expect("a dimension mismatch must degrade to full-text, not fail");
+
+        assert_eq!(hits.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn prepare_vector_index_reuses_an_existing_index_across_restarts() {
+        let dir = TempDir::new().unwrap();
+        let db = open_surreal_connection(dir.path()).await.unwrap();
+
+        let first_run = KnowledgeStore::new(db.clone());
+        first_run.prepare_vector_index(TEST_DIM).await.unwrap();
+        let node = first_run
+            .create_node(test_node("persisted", "body", Some(vec![0.1_f32; TEST_DIM])))
+            .await
+            .unwrap();
+        assert_eq!(knowledge_vector_index_dim(&db).await.unwrap(), Some(TEST_DIM));
+
+        // A fresh store (as after a restart) must adopt the index, not wipe vectors.
+        let second_run = KnowledgeStore::new(db.clone());
+        second_run.prepare_vector_index(TEST_DIM).await.unwrap();
+
+        assert_eq!(fetch_embedding_dim(&second_run, &node.id).await, Some(TEST_DIM));
+        let hits = second_run
+            .search_vector(&[0.1_f32; TEST_DIM], "test-user", 5, None)
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn reset_vector_index_clears_every_vector_and_switches_dimension() {
+        let dir = TempDir::new().unwrap();
+        let store = make_store(&dir).await;
+        store.prepare_vector_index(TEST_DIM).await.unwrap();
+
+        let a = store
+            .create_node(test_node("a", "a", Some(vec![0.1_f32; TEST_DIM])))
+            .await
+            .unwrap();
+        let b = store
+            .create_node(test_node("b", "b", Some(vec![0.2_f32; TEST_DIM])))
+            .await
+            .unwrap();
+
+        let new_dim = TEST_DIM * 2;
+        let cleared = store.reset_vector_index(new_dim).await.unwrap();
+        assert_eq!(cleared, 2);
+        assert_eq!(fetch_embedding_dim(&store, &a.id).await, None);
+        assert_eq!(fetch_embedding_dim(&store, &b.id).await, None);
+        assert_eq!(knowledge_vector_index_dim(&store.db).await.unwrap(), Some(new_dim));
+
+        // Writes at the new dimension are accepted again.
+        let c = store
+            .create_node(test_node("c", "c", Some(vec![0.1_f32; new_dim])))
+            .await
+            .unwrap();
+        assert_eq!(fetch_embedding_dim(&store, &c.id).await, Some(new_dim));
+    }
+
+    async fn fetch_embedding_dim(store: &KnowledgeStore, id: &str) -> Option<usize> {
+        #[derive(Deserialize)]
+        struct Row {
+            embedding: Option<Vec<f32>>,
+        }
+        let mut res = store
+            .db
+            .query("SELECT embedding FROM type::thing('knowledge_node', $id)")
+            .bind(("id", strip_table_prefix(id).to_string()))
+            .await
+            .unwrap();
+        let rows: Vec<Row> = res.take(0).unwrap();
+        rows.into_iter().next().and_then(|r| r.embedding).map(|e| e.len())
+    }
 
     #[test]
     fn node_type_decision_round_trips() {

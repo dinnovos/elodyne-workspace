@@ -173,7 +173,7 @@ Connect any MCP-compatible agent to `http://localhost:3335/api/v1/mcp/sse`.
 
 | Tool | Description |
 |------|-------------|
-| `knowledge_search` | Full-text search across nodes |
+| `knowledge_search` | Hybrid search: full-text (BM25) + semantic similarity when a local embedding model is configured |
 | `knowledge_read` | Read a node by id or title |
 | `knowledge_save` | Create a node (`atomic`, `concept`, `research`, `project`, `moc`, `daily`) |
 | `knowledge_update` | Update title, content, tags, or status |
@@ -303,6 +303,30 @@ POST /call     — call a tool directly (testing)
 ```text
 WS /ws/terminal — interactive shell session (xterm.js ↔ portable-pty)
 ```
+
+### Settings — `/api/v1/settings`
+
+```text
+GET /  — embedding configuration + whether semantic search is active
+PUT /  — update it; verifies the provider with a probe embedding before activating
+```
+
+---
+
+## Semantic search (optional, local)
+
+By default `knowledge_search` is keyword-based (BM25). Enable semantic search to also find
+notes that are phrased differently from the query:
+
+1. Install [Ollama](https://ollama.com) and pull an embedding model:
+   `ollama pull nomic-embed-text`
+2. Open the **Settings** widget, choose **Ollama (local)** and save.
+
+Embeddings are computed on your machine — no note leaves it, and no API key is involved.
+The Ollama URL must be a loopback address (`localhost`, `127.0.0.1`, `[::1]`). Switching to
+a different model clears the stored vectors (they aren't comparable across models); notes
+regain semantic search as they are saved again. If Ollama is unreachable, search silently
+falls back to keywords only.
 
 ---
 

@@ -654,8 +654,9 @@ const TOOL_DEFS: &[ToolDef] = &[
     },
     ToolDef {
         name: "knowledge_search",
-        description: "BM25 search over the knowledge graph. Returns id/title/type/tags/snippet ranked \
-                      by relevance. Call BEFORE knowledge_save (dedup) and knowledge_update (find id). \
+        description: "Search the knowledge graph: keyword (BM25) plus, when a local embedding model \
+                      is configured, semantic similarity (finds notes phrased differently). Returns \
+                      id/title/type/tags ranked by relevance. Call BEFORE knowledge_save (dedup) and knowledge_update (find id). \
                       node_type='workflow' finds project procedures. Default limit 10, max 50. \
                       Set project_id/project_path/project_name to scope results to one project — \
                       recommended when asked about a project decision, to avoid cross-project noise.",
@@ -1183,7 +1184,8 @@ async fn dispatch(
             let query: String = get(&args, "query").ok_or("missing 'query'")?;
             let limit: usize = get::<u32>(&args, "limit").unwrap_or(10).min(50) as usize;
             let project_id = resolve_project_arg(&args, state).await?;
-            let hits = store.search_text(&query, user_id, limit, project_id.as_deref())
+            let provider = state.embedding_provider.read().await.clone();
+            let hits = store.search_hybrid(&query, user_id, limit, project_id.as_deref(), provider)
                 .await.map_err(|e| e.to_string())?;
             if hits.is_empty() {
                 return Ok("No results found.".to_string());
@@ -1262,6 +1264,7 @@ async fn dispatch(
                 resolve_project_arg(&args, state).await?
             };
 
+            let embedding = crate::routes::knowledge::embed_node_text(state, &title, &content).await;
             let new_node = elodyne_memory::NewKnowledgeNode {
                 title: title.clone(),
                 content,
@@ -1269,7 +1272,7 @@ async fn dispatch(
                 tags,
                 aliases: vec![],
                 properties,
-                embedding: None,
+                embedding,
                 user_id: user_id.to_string(),
                 project_id,
                 parent_id: parent_id.clone(),
@@ -1298,15 +1301,22 @@ async fn dispatch(
 
         "knowledge_update" => {
             let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            let title_arg: Option<String> = get(&args, "title");
+            let content_arg: Option<String> = get(&args, "content");
+
+            let embedding = crate::routes::knowledge::embed_for_update(
+                state, &id, title_arg.as_deref(), content_arg.as_deref(),
+            ).await;
+
             let patch = elodyne_memory::NodePatch {
-                title: get(&args, "title"),
-                content: get(&args, "content"),
+                title: title_arg,
+                content: content_arg,
                 node_type: get(&args, "node_type"),
                 status: get(&args, "status"),
                 tags: get(&args, "tags"),
                 aliases: None,
                 properties: None,
-                embedding: None,
+                embedding,
                 project_id: None,
                 parent_id: get(&args, "parent_id"),
             };

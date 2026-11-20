@@ -47,6 +47,16 @@ export async function apiPostVoid(path: string, body: unknown): Promise<void> {
   await throwIfError(res);
 }
 
+export async function apiPut<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${SERVER_URL}${path}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  await throwIfError(res);
+  return res.json() as Promise<T>;
+}
+
 export async function apiPatch<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${SERVER_URL}${path}`, {
     method: "PATCH",

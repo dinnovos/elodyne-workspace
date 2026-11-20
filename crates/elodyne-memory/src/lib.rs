@@ -18,6 +18,8 @@ pub mod project_store;
 pub mod task_store;
 pub mod knowledge_store;
 pub mod span_buffer;
+pub mod app_settings;
+pub mod embedding;
 
 // Token monitoring (used for span trigger)
 pub mod token_monitor;
@@ -27,6 +29,11 @@ pub mod test_utils;
 
 // ── Re-exports ──────────────────────────────────────────────────────────────
 pub use canvas_settings::{CanvasSettings, CanvasSettingsStore, NewCanvasSettings};
+pub use app_settings::{AppSettings, AppSettingsPatch, AppSettingsStore};
+pub use embedding::{
+    EmbeddingConfig, EmbeddingProvider, EmbeddingProviderKind, connect_provider,
+    restore_provider, validate_ollama_base_url, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL,
+};
 pub use project_store::{
     NewProject, PatchProject, Project, ProjectCandidate, ProjectRef,
     ProjectStore, ResolveError,

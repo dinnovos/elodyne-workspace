@@ -33,7 +33,7 @@ mod local_only;
 mod routes;
 mod state;
 
-use routes::{admin, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, terminal, users, work_sessions};
+use routes::{admin, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, projects, settings, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -68,6 +68,7 @@ async fn main() -> anyhow::Result<()> {
 
     let store           = Arc::new(elodyne_memory::KnowledgeStore::new(surreal.clone()));
     let canvas_settings = Arc::new(elodyne_memory::CanvasSettingsStore::new(surreal.clone()));
+    let app_settings    = Arc::new(elodyne_memory::AppSettingsStore::new(surreal.clone()));
     let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
     let tasks           = Arc::new(elodyne_memory::TaskStore::new(surreal.clone()));
     let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal.clone()));
@@ -78,6 +79,7 @@ async fn main() -> anyhow::Result<()> {
         db: surreal,
         store,
         canvas_settings,
+        app_settings,
         projects,
         tasks,
         learnings,
@@ -89,8 +91,17 @@ async fn main() -> anyhow::Result<()> {
         canvas_state:   canvas::new_canvas_state(),
         pending_layout: canvas::new_pending_layout(),
         tool_semaphore: Arc::new(Semaphore::new(8)),
+        // Filled in by `restore_embeddings_on_boot` below, off the startup path.
+        embedding_provider: Arc::new(tokio::sync::RwLock::new(None)),
+        settings_write_lock: Arc::new(tokio::sync::Mutex::new(())),
         port,
     };
+
+    // Verifying the embedding provider may wait on Ollama; never delay serving for it.
+    {
+        let state = state.clone();
+        tokio::spawn(async move { settings::restore_embeddings_on_boot(&state).await });
+    }
 
     let cors = CorsLayer::new()
         .allow_origin(local_only::ALLOWED_ORIGINS.iter().map(|o| HeaderValue::from_static(o)).collect::<Vec<_>>())
@@ -152,6 +163,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/work-sessions/{id}/logs",  get(work_sessions::get_logs))
         // User profile + onboarding
         .route("/api/v1/user",                            get(users::get_user).post(users::create_user).patch(users::update_user))
+        // App settings (embedding provider configuration)
+        .route("/api/v1/settings",                        get(settings::get_settings).put(settings::put_settings))
         // Claude Code integration (MCP + skill registration)
         .route("/api/v1/claude/status",                   get(claude_integration::get_status))
         .route("/api/v1/claude/connect",                  post(claude_integration::connect))

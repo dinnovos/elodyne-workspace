@@ -20,6 +20,10 @@ hex = { workspace = true }
 surrealdb = { workspace = true }
 futures = { workspace = true }
 async-trait = { workspace = true }
+# Must match the reqwest major used by rig-core: an Ollama client is built with a custom
+# reqwest::Client (redirects disabled), which rig only accepts from its own reqwest version.
+reqwest = { version = "0.13", default-features = false }
+url = "2.5"
 
 [dev-dependencies]
 anyhow = { workspace = true }
