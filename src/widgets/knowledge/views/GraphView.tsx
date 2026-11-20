@@ -174,7 +174,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
           id:             n.id,
           label:          n.title,
           nodeType:       n.node_type as NodeType,
-          color:          n.properties?.custom_color ?? NODE_TYPE_COLORS[n.node_type as NodeType] ?? "#888888",
+          color:          (n.properties?.custom_color as string | undefined) ?? NODE_TYPE_COLORS[n.node_type as NodeType] ?? "#888888",
           connectionCount: count,
           radius:         count > 5 ? NODE_RADIUS * 1.25 : NODE_RADIUS,
           createdAt:      n.created_at,
@@ -810,7 +810,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
                   <span className="gv-popup-color-dot" />
                   <span>Color</span>
                 </button>
-                {popup.node.properties?.custom_color && (
+                {Boolean(popup.node.properties?.custom_color) && (
                   <button
                     className="gv-popup-color-reset"
                     title="Restaurar color del tipo"
@@ -821,7 +821,7 @@ export function GraphView({ graphData, isLoading, onSelectNode, onGraphChanged }
                   ref={colorInputRef}
                   type="color"
                   className="gv-popup-color-input"
-                  value={localColor ?? (popup.node.properties?.custom_color ?? NODE_TYPE_COLORS[popup.node.node_type as NodeType] ?? "#888888")}
+                  value={localColor ?? ((popup.node.properties?.custom_color as string | undefined) ?? NODE_TYPE_COLORS[popup.node.node_type as NodeType] ?? "#888888")}
                   onChange={e => setLocalColor(e.target.value)}
                   onBlur={() => {
                     if (localColor && localColor !== popup.color) {

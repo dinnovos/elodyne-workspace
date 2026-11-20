@@ -26,6 +26,7 @@ export interface CreateNodeBody {
   content?: string;
   status?: NodeStatus;
   tags?: string[];
+  properties?: Record<string, unknown>;
   project_id?: string;
   parent_id?: string;
 }
@@ -37,7 +38,7 @@ export interface UpdateNodeBody {
   status?: NodeStatus;
   tags?: string[];
   aliases?: string[];
-  properties?: Record<string, string>;
+  properties?: Record<string, unknown>;
   project_id?: string;
   parent_id?: string;
 }
