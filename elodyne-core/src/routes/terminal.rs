@@ -38,16 +38,6 @@ const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(15 * 60); // 15 min
 
 static ACTIVE_SESSIONS: AtomicUsize = AtomicUsize::new(0);
 
-fn is_local_host(headers: &HeaderMap) -> bool {
-    headers.get("host")
-        .and_then(|v| v.to_str().ok())
-        .map(|h| {
-            let host = h.split(':').next().unwrap_or("");
-            matches!(host, "localhost" | "127.0.0.1")
-        })
-        .unwrap_or(false)
-}
-
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ClientMsg {
@@ -68,7 +58,7 @@ enum ServerMsg {
 // ---------------------------------------------------------------------------
 
 pub async fn terminal_ws_handler(ws: WebSocketUpgrade, headers: HeaderMap) -> Response {
-    if !is_local_host(&headers) {
+    if !crate::local_only::is_loopback_host(&headers) {
         return (StatusCode::FORBIDDEN, "host not allowed").into_response();
     }
     // Refuse new connections when the session limit is reached

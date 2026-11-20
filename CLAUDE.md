@@ -278,9 +278,10 @@ All are singletons except `dynamic`. Adding a new widget type requires:
 
 - Validate all input at HTTP boundaries (route handlers)
 - No credentials or secrets in code — env vars only
-- CORS is open (`Any`) because this runs locally only — do NOT change for a production deployment
-  without adding proper origin restrictions
-- WebSocket endpoint has no auth — acceptable for local-only sidecar
+- The sidecar is loopback-only: it binds 127.0.0.1, rejects any request whose `Host` is not
+  loopback (DNS-rebinding guard, `elodyne-core/src/local_only.rs`), and CORS allows only the
+  exact origins in `ALLOWED_ORIGINS` — never go back to prefix matching or `Any`
+- Endpoints have no auth — acceptable only because of the guards above
 - If this ever becomes network-accessible, add auth to all endpoints
 
 ---

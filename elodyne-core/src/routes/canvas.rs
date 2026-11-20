@@ -25,16 +25,6 @@ const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 static ACTIVE_WS_CLIENTS: AtomicUsize = AtomicUsize::new(0);
 
-fn is_local_host(headers: &HeaderMap) -> bool {
-    headers.get("host")
-        .and_then(|v| v.to_str().ok())
-        .map(|h| {
-            let host = h.split(':').next().unwrap_or("");
-            matches!(host, "localhost" | "127.0.0.1")
-        })
-        .unwrap_or(false)
-}
-
 // ---------------------------------------------------------------------------
 // Channel types (shared via AppState)
 // ---------------------------------------------------------------------------
@@ -155,7 +145,7 @@ pub async fn canvas_ws_handler(
     headers:      HeaderMap,
     State(state): State<AppState>,
 ) -> Response {
-    if !is_local_host(&headers) {
+    if !crate::local_only::is_loopback_host(&headers) {
         return (StatusCode::FORBIDDEN, "host not allowed").into_response();
     }
     if ACTIVE_WS_CLIENTS.load(Ordering::Relaxed) >= MAX_WS_CLIENTS {

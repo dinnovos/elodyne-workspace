@@ -22,12 +22,14 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, Method};
+use axum::middleware;
 use axum::routing::{delete, get, patch, post, put};
 use tokio::sync::Semaphore;
 use tower_http::cors::CorsLayer;
 use tracing_subscriber::EnvFilter;
 
 mod agent_config;
+mod local_only;
 mod routes;
 mod state;
 
@@ -91,16 +93,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let cors = CorsLayer::new()
-        .allow_origin(tower_http::cors::AllowOrigin::predicate(
-            |origin: &HeaderValue, _req| {
-                let s = origin.to_str().unwrap_or("");
-                s.starts_with("http://localhost")
-                    || s.starts_with("http://127.0.0.1")
-                    || s == "tauri://localhost"
-                    || s.starts_with("http://tauri.localhost")
-                    || s.starts_with("https://tauri.localhost")
-            },
-        ))
+        .allow_origin(local_only::ALLOWED_ORIGINS.iter().map(|o| HeaderValue::from_static(o)).collect::<Vec<_>>())
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::PUT, Method::OPTIONS])
         .allow_headers(tower_http::cors::Any);
 
@@ -168,6 +161,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/mcp/tools",                       get(mcp::list_tools))
         .route("/api/v1/mcp/call",                        post(mcp::call_tool).layer(DefaultBodyLimit::max(256 * 1024)))
         .layer(cors)
+        .layer(middleware::from_fn(local_only::require_loopback_host))
         .with_state(state);
 
     write_mcp_config(port);
