@@ -1,8 +1,8 @@
-// Agent hooks endpoints.
+// Claude Code hooks endpoints.
 //
-//   POST /api/v1/hooks/session-start   — Claude Code SessionStart / Gemini SessionStart / Cursor sessionStart
-//   POST /api/v1/hooks/post-tool-use   — Claude Code PostToolUse / Gemini AfterTool / Cursor postToolUse
-//   POST /api/v1/hooks/session-end     — Claude Code SessionEnd / Gemini SessionEnd / Cursor sessionEnd
+//   POST /api/v1/hooks/session-start   — Claude Code SessionStart
+//   POST /api/v1/hooks/post-tool-use   — Claude Code PostToolUse
+//   POST /api/v1/hooks/session-end     — Claude Code SessionEnd
 //
 // All responses must be fast:
 //   - session-start  : non-blocking, no timeout concern
@@ -54,7 +54,7 @@ pub struct SessionStartRequest {
     /// The hook command embeds this so resolution doesn't require $PWD expansion.
     #[serde(default)]
     pub project_id: Option<String>,
-    /// Agent identifier: "claude", "gemini", "cursor", etc.
+    /// Agent identifier, e.g. "claude".
     #[serde(default)]
     pub agent: Option<String>,
     /// Exact model string, e.g. "claude-sonnet-4-6". Sent by hook runtimes that expose it.
@@ -202,9 +202,8 @@ pub struct PostToolUseRequest {
     /// Raw tool input — used to extract file_path or command.
     #[serde(default)]
     pub tool_input: Option<serde_json::Value>,
-    /// Raw tool output/response — used to extract exit_code and error messages.
-    /// Claude Code sends this as "tool_response"; Gemini CLI as "tool_output".
-    #[serde(default, alias = "tool_output")]
+    /// Raw tool response — used to extract exit_code and error messages.
+    #[serde(default)]
     pub tool_response: Option<serde_json::Value>,
     /// Execution time in milliseconds. Some hook runtimes send this at the top level.
     #[serde(default)]
@@ -225,14 +224,9 @@ pub async fn post_tool_use(
         None    => return Json(PostToolUseResponse { ok: true }),
     };
 
-    // Filter: only log file-editing and shell tools.
-    // Claude Code: Edit, Write, Bash
-    // Gemini CLI:  write_file, edit_file, run_shell_command
-    let should_log = matches!(
-        tool_name.as_str(),
-        "Edit" | "Write" | "Bash"
-        | "write_file" | "edit_file" | "run_shell_command"
-    ) || tool_name.starts_with("mcp__");
+    // Filter: only log file-editing, shell and MCP tools.
+    let should_log = matches!(tool_name.as_str(), "Edit" | "Write" | "Bash")
+        || tool_name.starts_with("mcp__");
 
     if !should_log {
         return Json(PostToolUseResponse { ok: true });
@@ -303,7 +297,6 @@ fn truncate_command(s: &str) -> String {
 /// Parse exit_code and error_message from the tool response payload.
 ///
 /// Claude Code sends `tool_response` as a JSON object or a plain string.
-/// Gemini CLI sends `tool_output` (aliased above).
 ///
 /// Bash response shape (Claude Code):  `{ "output": "...", "exit_code": 1 }`
 /// Error response shape:               `{ "error": "..." }` or a string starting with "Error"
@@ -332,7 +325,7 @@ fn extract_audit_details(
     };
 
     // exit_code: present for Bash-like tools.
-    let exit_code: Option<i32> = if matches!(tool_name, "Bash" | "run_shell_command") {
+    let exit_code: Option<i32> = if tool_name == "Bash" {
         obj.get("exit_code")
             .or_else(|| obj.get("exitCode"))
             .and_then(|v| v.as_i64())
@@ -362,8 +355,7 @@ fn extract_audit_details(
     (exit_code, error_message)
 }
 
-/// Extract file_path (Edit/Write/write_file/edit_file) or command (Bash/run_shell_command)
-/// from tool_input JSON. Handles both Claude Code and Gemini CLI field conventions.
+/// Extract file_path (Edit/Write) or command (Bash) from tool_input JSON.
 fn extract_tool_details(
     tool_name: &str,
     tool_input: Option<&serde_json::Value>,
@@ -374,30 +366,13 @@ fn extract_tool_details(
     };
 
     match tool_name {
-        // Claude Code
         "Edit" | "Write" => {
             let fp = input.get("file_path")
-                .or_else(|| input.get("path"))
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
             (fp, None)
         }
-        // Gemini CLI
-        "write_file" | "edit_file" => {
-            let fp = input.get("path")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            (fp, None)
-        }
-        // Claude Code
         "Bash" => {
-            let cmd = input.get("command")
-                .and_then(|v| v.as_str())
-                .map(|s| truncate_command(s));
-            (None, cmd)
-        }
-        // Gemini CLI
-        "run_shell_command" => {
             let cmd = input.get("command")
                 .and_then(|v| v.as_str())
                 .map(|s| truncate_command(s));

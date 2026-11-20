@@ -84,7 +84,7 @@ pub fn broadcast_data_changed(channel: &CanvasChannel, resource: &str) -> usize 
 ///
 /// Sends an `agent.activity` event so the frontend can render a discreet
 /// notification chip. Use for user-visible side effects of MCP tools, e.g.
-/// "Claude saved a learning", "Gemini deleted a knowledge node". The payload
+/// "Claude saved a learning", "Claude deleted a knowledge node". The payload
 /// shape is intentionally minimal — extra context goes in the `detail` field.
 pub fn broadcast_agent_activity(
     channel:    &CanvasChannel,

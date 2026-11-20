@@ -145,7 +145,7 @@ async fn main() -> anyhow::Result<()> {
         // MCP SSE transport
         .route("/api/v1/mcp/sse",                         get(mcp_sse::mcp_sse_handler))
         .route("/api/v1/mcp/messages",                    post(mcp_sse::mcp_messages_handler).layer(DefaultBodyLimit::max(256 * 1024)))
-        // Hooks (Claude Code, Gemini CLI, Cursor — SessionStart/PostToolUse/SessionEnd)
+        // Claude Code hooks (SessionStart/PostToolUse/SessionEnd)
         .route("/api/v1/hooks/session-start",             post(hooks::session_start))
         .route("/api/v1/hooks/post-tool-use",             post(hooks::post_tool_use))
         .route("/api/v1/hooks/session-end",               post(hooks::session_end))

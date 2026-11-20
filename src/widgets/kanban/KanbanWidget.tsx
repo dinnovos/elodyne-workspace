@@ -550,7 +550,7 @@ function ProjectCreateModal({
             </div>
             {path && (
               <p className="km-modal-hint">
-                Se generarán <code>.claude/settings.json</code>, <code>CLAUDE.md</code> y configs para Gemini y Codex automáticamente.
+                Se generará <code>.claude/settings.json</code> con los hooks de Elodyne para Claude Code automáticamente.
               </p>
             )}
           </div>

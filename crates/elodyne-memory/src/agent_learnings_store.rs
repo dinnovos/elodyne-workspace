@@ -7,9 +7,8 @@
 // they can be linked to their context and superseded without losing history
 // (see NodeType::Decision / RelationType::Supersedes in knowledge_store.rs).
 //
-// Any agent (Claude, Gemini, Codex, etc.) can save and query learnings via
-// MCP. Claude Code additionally injects them at session start via the hooks
-// endpoint.
+// Claude Code saves and queries learnings via MCP, and the session-start
+// hook injects them into each new session.
 //
 // Learnings reference projects via `project_id` (resolved from id/path/name
 // by the caller — usually `ProjectStore::resolve_or_auto_create`). Global
@@ -47,7 +46,7 @@ pub struct AgentLearning {
     pub scope:      String,
     /// Reference to a `projects` row id. None when scope = "global".
     pub project_id: Option<String>,
-    /// Agent that saved this learning, e.g. "Claude", "Gemini", "Codex", "user".
+    /// Who saved this learning, e.g. "Claude" or "user".
     pub agent_name: String,
     pub created_at: String,
 }

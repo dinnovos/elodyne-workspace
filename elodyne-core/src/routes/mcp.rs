@@ -71,7 +71,7 @@ struct SaveArgs {
     /// Use knowledge_search first to find the right node IDs.
     #[schemars(default)]
     links: Option<Vec<String>>,
-    /// REQUIRED: your AI model name. Use exactly: "Claude", "GPT-4o", "Gemini", or your actual model name.
+    /// REQUIRED: your AI model name, e.g. "Claude".
     created_by_name: String,
     /// Brief sentence explaining why you created this node (shown as agent attribution).
     #[schemars(default)]
@@ -239,9 +239,6 @@ struct ProjectGetContextArgs {
     project_path: Option<String>,
     #[schemars(default)]
     project_name: Option<String>,
-    /// Output format. Valid: "claude" (default), "agents".
-    #[schemars(default)]
-    format: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -253,10 +250,6 @@ struct ProjectSetupAgentsArgs {
     project_path: Option<String>,
     #[schemars(default)]
     project_name: Option<String>,
-    /// Which agents to configure. Valid values: "claude".
-    /// Omit or pass null to configure all.
-    #[schemars(default)]
-    agents: Option<Vec<String>>,
 }
 
 // ── Kanban arg structs ──────────────────────────────────────────────────────
@@ -312,7 +305,7 @@ struct KanbanCreateTaskArgs {
     /// Alternative project reference — human-readable name (case-insensitive).
     #[schemars(default)]
     project_name: Option<String>,
-    /// REQUIRED: your AI model name. Use exactly: "Claude", "GPT-4o", "Gemini", or your actual model name.
+    /// REQUIRED: your AI model name, e.g. "Claude".
     created_by_name: String,
     /// Brief sentence explaining why you created this task (shown as agent attribution).
     #[schemars(default)]
@@ -408,14 +401,14 @@ struct LearningSaveArgs {
     /// Project UUID (preferred when known).
     #[schemars(default)]
     project_id: Option<String>,
-    /// Absolute filesystem path (typical for code projects sent by Claude Code,
-    /// Gemini CLI, etc.). Auto-creates a kind="code" project if no match.
+    /// Absolute filesystem path (typical for code projects sent by Claude Code).
+    /// Auto-creates a kind="code" project if no match.
     #[schemars(default)]
     project_path: Option<String>,
     /// Human-readable project name (case-insensitive). Fails if ambiguous.
     #[schemars(default)]
     project_name: Option<String>,
-    /// Your agent name, e.g. "Claude", "Gemini", "Codex".
+    /// Your agent name, e.g. "Claude".
     agent_name: String,
 }
 
@@ -493,7 +486,7 @@ struct SessionSaveArgs {
     /// Markdown summary of what was accomplished in this session.
     /// Include: tasks completed, decisions made, code changes, pending items.
     summary: String,
-    /// Your agent/model name, e.g. "Claude", "Gemini".
+    /// Your agent/model name, e.g. "Claude".
     agent_name: String,
     /// Project UUID. Use project_resolve to obtain it.
     #[schemars(default)]
@@ -773,16 +766,16 @@ const TOOL_DEFS: &[ToolDef] = &[
     },
     ToolDef {
         name: "project_get_claude_md",
-        description: "Generate a context file for a project. \
-                      format: claude (default)→CLAUDE.md | agents→AGENTS.md. \
+        description: "Generate the CLAUDE.md context file for a project. \
                       Returns file content as string — save to project root.",
         schema_fn: || schema::<ProjectGetContextArgs>(),
     },
     ToolDef {
         name: "project_setup_agents",
-        description: "Generate AND write agent config files to project.path in one call. \
-                      Writes: .claude/settings.json and CLAUDE.md. \
-                      agents: [claude] or omit. Requires project.path set.",
+        description: "Write the Claude Code config (.claude/settings.json with Elodyne hooks) \
+                      to project.path and register the Elodyne MCP server for that project. \
+                      Does not write CLAUDE.md — use project_get_claude_md for that. \
+                      Requires project.path set.",
         schema_fn: || schema::<ProjectSetupAgentsArgs>(),
     },
     // ── Kanban ────────────────────────────────────────────────────────────────
@@ -1664,13 +1657,7 @@ async fn dispatch(
                     let server_url = std::env::var("ELODYNE_SERVER_URL")
                         .unwrap_or_else(|_| "http://localhost:3335".to_string());
 
-                    let fmt: String = get(&args, "format").unwrap_or_else(|| "claude".to_string());
-                    let agent = match fmt.as_str() {
-                        "agents" => return Ok(crate::agent_config::build_agents_md_pub(&proj, &learnings, &decisions, &server_url)),
-                        _        => crate::agent_config::Agent::Claude,
-                    };
-
-                    Ok(crate::agent_config::build_context_file(agent, &proj, &learnings, &decisions, &server_url))
+                    Ok(crate::agent_config::build_context_file(&proj, &learnings, &decisions, &server_url))
                 }
             }
         }
@@ -1698,34 +1685,10 @@ async fn dispatch(
                         ));
                     }
 
-                    let agents: Vec<crate::agent_config::Agent> = match get::<Vec<String>>(&args, "agents") {
-                        None => crate::agent_config::Agent::all().to_vec(),
-                        Some(names) => {
-                            let mut out = Vec::new();
-                            for n in &names {
-                                match crate::agent_config::Agent::from_str(n) {
-                                    Some(a) => out.push(a),
-                                    None    => return Err(format!("unknown agent '{n}'; valid: claude")),
-                                }
-                            }
-                            out
-                        }
-                    };
-
-                    let learnings = state.learnings.list(elodyne_memory::LearningFilter {
-                        user_id:    user_id.to_string(),
-                        scope:      Some("project".to_string()),
-                        project_id: Some(id.clone()),
-                        category:   None,
-                        limit:      Some(50),
-                    }).await.map_err(|e| e.to_string())?;
-
                     let server_url = std::env::var("ELODYNE_SERVER_URL")
                         .unwrap_or_else(|_| "http://localhost:3335".to_string());
 
-                    let result = crate::agent_config::setup_agents(
-                        &proj, &learnings, &agents, &server_url
-                    ).await;
+                    let result = crate::agent_config::setup_agents(&proj, &server_url).await;
 
                     let mut lines: Vec<String> = Vec::new();
                     if !result.written.is_empty() {

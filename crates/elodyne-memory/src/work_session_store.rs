@@ -20,7 +20,7 @@ pub struct WorkSession {
     pub user_id:          String,
     pub project_id:       Option<String>,
     pub agent_name:       String,
-    /// External session_id sent by the hook (Claude Code, Gemini, Cursor).
+    /// External session_id sent by the Claude Code hook.
     pub agent_session_id: Option<String>,
     /// Exact model identifier, e.g. "claude-sonnet-4-6" (sent by the agent hook).
     pub agent_model:      Option<String>,
@@ -63,7 +63,7 @@ pub struct WorkSessionLog {
     pub command:       Option<String>,
     /// Consecutive edits to the same file are collapsed — count reflects how many.
     pub count:         i64,
-    /// Shell exit code (Bash/run_shell_command). 0 = success, non-zero = failure.
+    /// Shell exit code (Bash). 0 = success, non-zero = failure.
     pub exit_code:     Option<i32>,
     /// How long the tool took in milliseconds (sent by hook runtimes that expose it).
     pub duration_ms:   Option<i64>,

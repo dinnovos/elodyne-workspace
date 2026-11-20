@@ -1,9 +1,7 @@
-// Agent configuration generator.
+// Claude Code configuration generator.
 //
-// Generates ready-to-use hook config files for Claude Code, Gemini CLI, and Codex CLI
-// so any agent can connect to Elodyne with zero manual setup.
-//
-// Each agent gets a hook config file (settings.json / hooks.json) that calls
+// Generates a ready-to-use `.claude/settings.json` for a project so Claude Code
+// connects to Elodyne with zero manual setup. The hooks call
 // /hooks/session-start, /hooks/post-tool-use, and /hooks/session-end.
 //
 // Files are written to project.path when available.
@@ -12,40 +10,8 @@ use std::path::Path;
 
 use elodyne_memory::{AgentLearning, KnowledgeNode, Project};
 
-// ---------------------------------------------------------------------------
-// Agent variants
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Agent {
-    Claude,
-}
-
-impl Agent {
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s.to_lowercase().as_str() {
-            "claude" => Some(Self::Claude),
-            _        => None,
-        }
-    }
-
-    pub fn all() -> &'static [Agent] {
-        &[Agent::Claude]
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-        }
-    }
-
-    /// Relative path of the hook/settings config file within the project root.
-    pub fn hook_config_path(self) -> &'static str {
-        match self {
-            Self::Claude => ".claude/settings.json",
-        }
-    }
-}
+/// Relative path of the Claude Code settings file within the project root.
+const CLAUDE_SETTINGS_PATH: &str = ".claude/settings.json";
 
 // ---------------------------------------------------------------------------
 // Result type
@@ -66,22 +32,13 @@ pub struct SetupResult {
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Generate all config files for the requested agents.
+/// Generate the Claude Code config files for a project.
 /// If `project.path` is set, also write them to disk.
-pub async fn setup_agents(
-    project:    &Project,
-    _learnings: &[AgentLearning],
-    agents:     &[Agent],
-    server_url: &str,
-) -> SetupResult {
-    let mut generated: Vec<GeneratedFile> = Vec::new();
-
-    for &agent in agents {
-        generated.push(GeneratedFile {
-            relative_path: agent.hook_config_path().to_string(),
-            content:       build_hook_config(agent, project, server_url),
-        });
-    }
+pub async fn setup_agents(project: &Project, server_url: &str) -> SetupResult {
+    let generated = vec![GeneratedFile {
+        relative_path: CLAUDE_SETTINGS_PATH.to_string(),
+        content:       build_hook_config(project, server_url),
+    }];
 
     let mut written:      Vec<String> = Vec::new();
     let mut write_errors: Vec<String> = Vec::new();
@@ -107,16 +64,15 @@ pub async fn setup_agents(
 }
 
 /// Generate the hook config for Claude Code (returns JSON content as String).
-pub fn build_hook_config(_agent: Agent, project: &Project, server_url: &str) -> String {
+pub fn build_hook_config(project: &Project, server_url: &str) -> String {
     let start_cmd = build_session_start_cmd(project, server_url);
     let tool_cmd  = build_post_tool_use_cmd(server_url);
     let end_cmd   = build_session_end_cmd(server_url);
     build_claude_settings(server_url, &start_cmd, &tool_cmd, &end_cmd)
 }
 
-/// Generate the context file (CLAUDE.md / GEMINI.md / codex.md) for a single agent.
+/// Generate the CLAUDE.md context file for a project.
 pub fn build_context_file(
-    agent:      Agent,
     project:    &Project,
     learnings:  &[AgentLearning],
     decisions:  &[KnowledgeNode],
@@ -128,7 +84,6 @@ pub fn build_context_file(
 
     // Header
     let agent_label = "Claude Code";
-    let _ = agent;
     sections.push(format!(
         "# Elodyne Integration — {}\n\n\
          This project is connected to **Elodyne** (AI workspace at `{server_url}`).\n\
@@ -141,7 +96,7 @@ pub fn build_context_file(
     sections.push(meta);
 
     // Learnings from agent sessions + active project decisions
-    let learning_sections = format_learnings(learnings, decisions, false);
+    let learning_sections = format_learnings(learnings, decisions);
     if !learning_sections.is_empty() {
         sections.push(learning_sections);
     }
@@ -150,11 +105,10 @@ pub fn build_context_file(
     sections.push(format!(
         "## Session startup\n\n\
          1. `project_id` is `{}` — use it in kanban and canvas calls.\n\
-         2. Pick a unique `agent_id` for this session (e.g. `{agent_name}-{slug}-XXXX`).\n\
+         2. Pick a unique `agent_id` for this session (e.g. `claude-{slug}-XXXX`).\n\
          3. Call `kanban_next_task` with `project_id: \"{}\"` to pick up pending work.",
         project.id,
         project.id,
-        agent_name = agent.name(),
     ));
 
     // Task workflow
@@ -341,64 +295,13 @@ fn build_claude_settings(server_url: &str, start_cmd: &str, tool_cmd: &str, end_
 
 
 // ---------------------------------------------------------------------------
-// AGENTS.md (universal format)
-// ---------------------------------------------------------------------------
-
-/// Public alias used by mcp.rs dispatch.
-pub fn build_agents_md_pub(
-    project:    &Project,
-    learnings:  &[AgentLearning],
-    decisions:  &[KnowledgeNode],
-    server_url: &str,
-) -> String {
-    build_agents_md(project, learnings, decisions, server_url)
-}
-
-fn build_agents_md(
-    project:    &Project,
-    learnings:  &[AgentLearning],
-    decisions:  &[KnowledgeNode],
-    server_url: &str,
-) -> String {
-    let mut sections: Vec<String> = Vec::new();
-
-    sections.push(format!(
-        "# Agent Instructions — {}\n\n\
-         Connected to **Elodyne** (AI workspace at `{server_url}`).\n\
-         MCP tools available via SSE at `{server_url}/api/v1/mcp/sse`.",
-        project.name,
-        server_url = server_url,
-    ));
-
-    let meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", sanitize_md(&project.name), project.id);
-    sections.push(meta);
-
-    let learning_sections = format_learnings(learnings, decisions, false);
-    if !learning_sections.is_empty() {
-        sections.push(learning_sections);
-    }
-
-    sections.push(
-        "## Tools\n\n\
-         - `knowledge_search` — search project knowledge and workflows\n\
-         - `kanban_next_task` — get next pending task\n\
-         - `kanban_move_task` — update task status\n\
-         - `learning_save` — persist new conventions discovered this session\n\
-         - `canvas_send_event` — send visual feedback to the workspace"
-            .to_string(),
-    );
-
-    sections.join("\n\n---\n\n")
-}
-
-// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 const MAX_LEARNINGS_PER_CATEGORY: usize = 10;
 const MAX_FORMAT_LEARNINGS_CHARS: usize = 20_000;
 
-fn format_learnings(learnings: &[AgentLearning], decisions: &[KnowledgeNode], skip_conventions: bool) -> String {
+fn format_learnings(learnings: &[AgentLearning], decisions: &[KnowledgeNode]) -> String {
     let categories: &[(&str, &str)] = &[
         ("convention", "## Learned Conventions"),
         ("pattern",    "## Patterns"),
@@ -409,9 +312,6 @@ fn format_learnings(learnings: &[AgentLearning], decisions: &[KnowledgeNode], sk
     let mut sections: Vec<String> = Vec::new();
 
     for (cat, header) in categories {
-        if *cat == "convention" && skip_conventions {
-            continue;
-        }
         let group: Vec<_> = learnings.iter().filter(|l| l.category == *cat).collect();
         if group.is_empty() {
             continue;
