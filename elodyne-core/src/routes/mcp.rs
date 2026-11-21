@@ -405,6 +405,50 @@ struct GoalLinkArgs {
     unlink: Option<bool>,
 }
 
+// ── Review inbox arg structs ────────────────────────────────────────────────
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ReviewListArgs {
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ReviewAddArgs {
+    /// One line: what the user must look at, e.g. "Where does the retry queue belong?".
+    title: String,
+    /// What you know and what you are unsure about.
+    #[schemars(default)]
+    detail: Option<String>,
+    /// A node you just saved that you could not place (knowledge node id). Omit for a plain
+    /// question.
+    #[schemars(default)]
+    node_id: Option<String>,
+    /// Your best guess of the goal it contributes to (id or exact title). The user confirms.
+    #[schemars(default)]
+    suggested_goal: Option<String>,
+    /// Your best guess of its modules (ids or names). The user confirms.
+    #[schemars(default)]
+    suggested_modules: Option<Vec<String>>,
+    /// REQUIRED: your AI model name, e.g. "Claude".
+    created_by_name: String,
+    /// Why it needs review: the evidence you saw (shown to the user as provenance).
+    #[schemars(default)]
+    agent_context: Option<String>,
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
 // ── Activity arg structs ────────────────────────────────────────────────────
 
 #[allow(dead_code)]
@@ -1172,6 +1216,17 @@ const TOOL_DEFS: &[ToolDef] = &[
                       commits left to classify; link only when confident, otherwise leave it.",
         schema_fn: || schema::<GoalLinkArgs>(),
     },
+    // ── Review inbox ──────────────────────────────────────────────────────────
+    ToolDef {
+        name: "review_list",
+        description: "Items waiting for the user's decision in the project's \"to review\" inbox:                       possible duplicate people, things placed without certainty, open questions.                       Call it before review_add so you don't raise the same thing twice.",
+        schema_fn: || schema::<ReviewListArgs>(),
+    },
+    ToolDef {
+        name: "review_add",
+        description: "Put something in the user's \"to review\" inbox when you are NOT sure where it                       belongs or what it means — never guess it into the map. Typical case: you saved                       a node (knowledge_save) but cannot tell its goal or module; pass node_id plus                       your best guess (suggested_goal / suggested_modules) and the user confirms with                       one click. Also for plain questions only the user can answer. Search first                       (knowledge_search, goal_list, review_list): don't add what already exists.",
+        schema_fn: || schema::<ReviewAddArgs>(),
+    },
     // ── Activity (git) ────────────────────────────────────────────────────────
     ToolDef {
         name: "project_activity",
@@ -1495,6 +1550,8 @@ const GOAL_WRITE_TOOLS: &[&str] = &[
     "goal_create", "goal_update", "goal_delete", "goal_link",
 ];
 
+const REVIEW_WRITE_TOOLS: &[&str] = &["review_add"];
+
 const PEOPLE_WRITE_TOOLS: &[&str] = &[
     "person_upsert", "person_merge",
 ];
@@ -1514,6 +1571,7 @@ fn tool_resource(name: &str) -> Option<&'static str> {
     if MODULE_WRITE_TOOLS.contains(&name)    { return Some("modules"); }
     if PEOPLE_WRITE_TOOLS.contains(&name)    { return Some("people"); }
     if GOAL_WRITE_TOOLS.contains(&name)      { return Some("goals"); }
+    if REVIEW_WRITE_TOOLS.contains(&name)    { return Some("reviews"); }
     if KANBAN_WRITE_TOOLS.contains(&name)    { return Some("kanban"); }
     if LEARNING_WRITE_TOOLS.contains(&name)  { return Some("learnings"); }
     if SESSION_WRITE_TOOLS.contains(&name)   { return Some("sessions"); }
@@ -2424,6 +2482,56 @@ async fn dispatch(
             crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "activity");
             Ok(format!("{} {} goal '{}'", if unlink { "Unlinked" } else { "Linked" }, done.join(" and "),
                 if unlink { format!("from {}", goal.title) } else { format!("to {}", goal.title) }))
+        }
+
+        "review_list" => {
+            let project_id = require_project_arg(&args, state).await?;
+            let items = state.reviews.list(user_id, &project_id, Some(elodyne_memory::ReviewState::Open))
+                .await.map_err(|e| e.to_string())?;
+            if items.is_empty() {
+                return Ok("The review inbox is empty.".to_string());
+            }
+            let lines: Vec<String> = items.iter().map(|i| format!(
+                "- [{}] {} (raised by {})", i.kind.as_str(), i.title,
+                i.created_by_name.as_deref().unwrap_or(&i.created_by),
+            )).collect();
+            Ok(format!("{} item(s) waiting for the user:
+{}", items.len(), lines.join("
+")))
+        }
+
+        "review_add" => {
+            let title: String = get(&args, "title").ok_or("missing 'title'")?;
+            let project_id = require_project_arg(&args, state).await?;
+            let node_id: Option<String> = get(&args, "node_id");
+            let mut payload = serde_json::json!({});
+            let kind = if let Some(node_id) = &node_id {
+                let node = store.get_node(node_id).await.map_err(|e| e.to_string())?
+                    .ok_or_else(|| format!("node '{node_id}' not found"))?;
+                if node.project_id.as_deref() != Some(project_id.as_str()) {
+                    return Err("that node doesn't belong to this project".to_string());
+                }
+                payload["node_id"] = serde_json::json!(node.id);
+                if let Some(goal) = get::<String>(&args, "suggested_goal") {
+                    let id = state.goals.resolve_ref(user_id, &project_id, &goal).await.map_err(|e| e.to_string())?;
+                    payload["suggested_goal_id"] = serde_json::json!(id);
+                }
+                if let Some(modules) = string_list_arg(&args, "suggested_modules")? {
+                    let ids = state.modules.resolve_module_refs(user_id, Some(&project_id), &modules)
+                        .await.map_err(|e| e.to_string())?;
+                    payload["suggested_module_ids"] = serde_json::json!(ids);
+                }
+                elodyne_memory::ReviewKind::Placement
+            } else {
+                elodyne_memory::ReviewKind::Question
+            };
+            let item = state.reviews.add(elodyne_memory::NewReview {
+                user_id: user_id.to_string(), project_id, kind, title,
+                detail: get(&args, "detail"), key: None, payload,
+                created_by: "agent".to_string(), created_by_name: get(&args, "created_by_name"),
+                agent_context: get(&args, "agent_context"),
+            }).await.map_err(|e| e.to_string())?;
+            Ok(format!("Added to the review inbox: '{}'. The user resolves it with one click.", item.title))
         }
 
         "project_activity" => {

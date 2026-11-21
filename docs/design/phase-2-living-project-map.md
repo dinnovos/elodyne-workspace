@@ -1,6 +1,6 @@
 # Phase 2 — The living project map
 
-> Status: **approved** (2026-11-21) — steps 1 (git reader + Actividad timeline) and 2 (goals) implemented.
+> Status: **approved** (2026-11-21) — steps 1 (git reader + Actividad timeline), 2 (goals) and 3 (Claude keeps the map) implemented.
 > Builds on phase 1 (folders, modules, people, decisions, one desktop per project).
 
 ## 1. The problem
@@ -108,8 +108,12 @@ New:
 | **Activity event** | A dated fact from git (commit, merge, branch) or from a session. Links to person, modules, goals |
 | **Review item** | Something Claude added without being sure where it belongs |
 
-Goals and review items are knowledge nodes like everything else (graph-first). Activity
-events are high-volume and append-only, so they get their own table, linked to nodes.
+Goals are knowledge nodes like everything else (graph-first). Activity events are
+high-volume and append-only, so they get their own table, linked to nodes. **Review items
+live in their own small table too** (`review_item`), not in the graph: they are workflow
+state, not knowledge — as nodes they would show up in the graph and in searches as noise.
+Accepting one creates the real nodes and links; the entries Claude records keep their
+provenance (`created_by`, `created_by_name`, `agent_context`) on the node itself.
 
 ## 7. Delivery plan
 

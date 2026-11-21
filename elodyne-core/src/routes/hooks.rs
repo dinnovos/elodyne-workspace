@@ -178,7 +178,8 @@ pub async fn session_start(
         }
     };
 
-    let context = build_briefing(agent, &project, &counts, &learnings, &decisions, knowledge_node.as_ref(), &recent_sessions);
+    let map = project_map_summary(&state, project_id.as_deref()).await;
+    let context = build_briefing(agent, &project, &counts, &learnings, &decisions, knowledge_node.as_ref(), &recent_sessions, map.as_deref());
 
     if context.is_empty() {
         return Ok(Json(SessionStartResponse { additional_context: None, server_session_id }));
@@ -479,6 +480,30 @@ async fn fetch_active_decisions(state: &AppState, project_id: Option<&str>) -> V
     }).await.unwrap_or_default()
 }
 
+/// One line on the project map: goals and what waits in the review inbox. `None` outside a
+/// project or when there is nothing to say yet.
+async fn project_map_summary(state: &AppState, project_id: Option<&str>) -> Option<String> {
+    let pid = project_id?;
+    let goals = state.goals.list(&state.user_id, pid).await.unwrap_or_default();
+    let open = state.reviews.count_open(&state.user_id, pid).await.unwrap_or(0);
+    if goals.is_empty() && open == 0 {
+        return None;
+    }
+    use elodyne_memory::GoalStatus;
+    let in_progress = goals.iter().filter(|g| g.status == GoalStatus::InProgress).count();
+    let alerts = goals.iter().filter(|g| g.overlap || g.stalled).count();
+    let mut line = format!("goals: {} ({in_progress} in progress", goals.len());
+    if alerts > 0 {
+        line.push_str(&format!(", {alerts} with alerts"));
+    }
+    line.push(')');
+    if open > 0 {
+        line.push_str(&format!("; {open} item(s) waiting for the user in the review inbox (review_list)"));
+    }
+    Some(line)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_briefing(
     agent:           &str,
     project:         &Option<Project>,
@@ -487,6 +512,7 @@ fn build_briefing(
     decisions:       &[KnowledgeNode],
     knowledge_node:  Option<&KnowledgeNode>,
     recent_sessions: &[WorkSession],
+    map_summary:     Option<&str>,
 ) -> String {
     let mut sections: Vec<String> = Vec::new();
 
@@ -599,6 +625,12 @@ fn build_briefing(
              then link future nodes to it with knowledge_link."
                 .to_string(),
         );
+    }
+
+    if project.is_some() {
+        let status = map_summary.map(|m| format!(" Now — {m}.")).unwrap_or_default();
+        sections.push(format!("[PROJECT MAP]{status}
+{}", crate::agent_config::PROJECT_MAP_RULES));
     }
 
     sections.push(

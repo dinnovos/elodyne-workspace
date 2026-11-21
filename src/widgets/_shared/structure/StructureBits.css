@@ -89,3 +89,18 @@
   outline: 1px solid var(--border-focus);
   outline-offset: 1px;
 }
+
+/* ── Provenance (entries recorded by an agent) ─────────────────────────────── */
+
+.sb-provenance {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 1.6;
+  padding: 0 6px;
+  border-radius: var(--radius-full, 999px);
+  color: var(--accent, #6aa3ff);
+  background: color-mix(in srgb, var(--accent, #6aa3ff) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent, #6aa3ff) 35%, transparent);
+  cursor: help;
+  user-select: none;
+}

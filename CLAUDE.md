@@ -239,6 +239,7 @@ module_list / module_create / module_update / module_delete
 person_list / person_upsert / person_merge
 project_activity / project_git_refresh
 goal_list / goal_create / goal_update / goal_delete / goal_link
+review_list / review_add
 kanban_list_tasks / get_task / create_task / update_task / move_task / delete_task / next_task
 learning_save / list / search / update / delete
 session_save / list / read / delete

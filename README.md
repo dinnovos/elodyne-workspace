@@ -265,6 +265,24 @@ committed to it recently (possible duplicated work) or when it stalled.
 | `goal_delete` | Delete a goal; sub-goals move up, commits and tasks are kept |
 | `goal_link` | Link commits (shas) the terms missed, or tasks / notes, to a goal (`unlink` reverses) |
 
+### Review inbox (2 tools)
+
+Whatever Elodyne or Claude is **not sure about** waits in the project's "Por revisar" inbox
+(Estructura tab) for one click, instead of being guessed into the map: two people that may be
+the same human (detected from git authors — name, e-mail user, initial + surname), something
+Claude recorded without knowing which goal or module it belongs to, or a question. Nothing is
+applied until the user decides, and a dismissed pair of people never comes back. Every item
+keeps who raised it and why.
+
+At every session start Claude also receives the rules for keeping the map current: search
+before adding, record decisions with their reason and author, link to goals, send the doubtful
+to the inbox, and never edit the project's own files.
+
+| Tool | Description |
+|------|-------------|
+| `review_list` | Items waiting for the user (call before adding, to avoid repeats) |
+| `review_add` | Raise a question or a placement doubt (`node_id` + best guess); the user confirms |
+
 ### People (3 tools)
 
 Every node and task can record its **author** — who decided or did it — separately from who
@@ -376,6 +394,15 @@ GET  /activity          — events, newest first (?since&until&person_id&module_
                           first call imports; later ones refresh in the background when > 5 min old
 POST /activity/refresh  — import now; {"fetch": true} also runs git fetch
 GET  /branches          — active branch heads, most recent first
+```
+
+### Review inbox — `/api/v1/...`
+
+```text
+GET  /projects/:id/reviews    — open items (?state=open|accepted|dismissed|all)
+POST /reviews/:id/resolve     — {"action": "accept" | "dismiss"};
+                                person_merge: {"swap": true} keeps the other person;
+                                placement:    {"goal_id", "module_ids"} (default: the suggestion)
 ```
 
 ### Goals — `/api/v1/...`

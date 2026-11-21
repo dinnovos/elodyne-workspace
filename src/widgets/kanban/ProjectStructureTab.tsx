@@ -15,6 +15,7 @@ import type { ProjectStructure } from "../_shared/structure/useProjectStructure"
 import { PersonBadge, PersonPicker } from "../_shared/structure/StructureBits";
 import { DecisionsSection, FoldersSection, PeopleSection } from "./StructureSections";
 import { GoalsSection } from "./GoalsSection";
+import { ReviewSection } from "./ReviewSection";
 import "./ProjectStructureTab.css";
 
 const RELATION_TYPES = Object.keys(MODULE_RELATION_LABELS) as ModuleRelationType[];
@@ -43,6 +44,7 @@ export function ProjectStructureTab({ project, structure, tasks }: {
 
   return (
     <div className="ps-root">
+      <ReviewSection project={project} structure={structure} />
       <GoalsSection project={project} structure={structure} />
 
       <section className="ps-section">

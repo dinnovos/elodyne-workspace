@@ -66,6 +66,12 @@ pub(crate) async fn import_project(state: &AppState, project_id: &str, fetch: bo
     }
     if result.is_ok() {
         broadcast_data_changed(&state.canvas_channel, ACTIVITY_RESOURCE);
+        // New authors may be someone already known under another name: ask, never merge.
+        match crate::routes::reviews::raise_person_merge_suggestions(state, project_id).await {
+            Ok(n) if n > 0 => { broadcast_data_changed(&state.canvas_channel, "reviews"); }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "could not check for duplicate people"),
+        }
     }
     result
 }

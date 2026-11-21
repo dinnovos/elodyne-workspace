@@ -96,6 +96,18 @@ pub fn build_hook_config(project: &Project, server_url: &str) -> Value {
     })
 }
 
+/// How Claude helps keep the project map current. Sent at every session start and included in
+/// the generated CLAUDE.md. Every rule here is a guard against a noisy or wrong map, and none
+/// of them asks Claude to edit the project's own files — Elodyne keeps the map.
+pub const PROJECT_MAP_RULES: &str = "Keeping the project map (part of normal work; nobody has to ask):
+- Search before adding (knowledge_search, goal_list, module_list, review_list). Never duplicate.
+- A decision made in conversation -> knowledge_save node_type=\"decision\" with properties.rationale, `author` (who decided; \"self\" for the user) and `modules`; then goal_link(goal, node_ids=[id]) if it serves a goal.
+- Something real that nobody recorded (a feature, a component, a constraint) -> knowledge_save with `modules` and `links`.
+- A problem or a pending item -> kanban_create_task, linked to the goal it blocks or serves.
+- A commit whose meaning is unclear -> goal_link(goal, shas=[...]) only when you are confident.
+- NOT sure where something belongs or what it means -> review_add (pass node_id and your best guess). Never guess it into the map: the user confirms in one click.
+- Never edit the project's own documents or config to do any of this. If a document looks stale, say so (review_add); the user decides.";
+
 /// Generate the CLAUDE.md context file for a project.
 pub fn build_context_file(
     project:    &Project,
@@ -150,6 +162,10 @@ pub fn build_context_file(
          | Resume session | `session_list(project_id)` — call at start to load prior context |"
             .to_string(),
     );
+
+    sections.push(format!("## Project map
+
+{PROJECT_MAP_RULES}"));
 
     // Visual feedback
     sections.push(format!(

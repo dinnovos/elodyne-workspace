@@ -2,6 +2,7 @@ pub mod activity;
 pub mod admin;
 pub mod canvas;
 pub mod goals;
+pub mod reviews;
 pub mod claude_integration;
 pub mod hooks;
 pub mod kanban;

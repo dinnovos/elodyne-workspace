@@ -7,7 +7,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from "../../lib/api/client";
 import { confirm } from "../../hooks/useConfirm";
 import type { KanbanProject } from "../../lib/types/project";
 import type { ProjectStructure } from "../_shared/structure/useProjectStructure";
-import { PersonBadge } from "../_shared/structure/StructureBits";
+import { PersonBadge, ProvenanceBadge } from "../_shared/structure/StructureBits";
 
 type GoalStatus = "todo" | "in_progress" | "done" | "blocked" | "dropped";
 
@@ -28,6 +28,9 @@ interface Goal {
   stalled:          boolean;
   overlap:          boolean;
   source?:          string;
+  created_by?:      string;
+  created_by_name?: string;
+  created_at?:      string;
 }
 
 interface LinkedCommit {
@@ -216,6 +219,7 @@ function GoalRow({ goal, depth, project, structure, open, onToggle, onStatus, on
       <button className="ps-module-summary" onClick={onToggle} aria-expanded={open}>
         <span className={`gs-status gs-status--${goal.status}`}>{STATUS_LABELS[goal.status]}</span>
         <span className="ps-module-title">{goal.title}</span>
+        <ProvenanceBadge createdBy={goal.created_by} createdByName={goal.created_by_name} date={goal.created_at} />
         {goal.overlap && <span className="gs-flag gs-flag--overlap" title="Dos o más personas hicieron commits en este objetivo en los últimos días: ¿trabajo duplicado?">⚠ varias personas</span>}
         {goal.stalled && <span className="gs-flag" title="En curso pero sin actividad hace más de dos semanas">⏸ parado</span>}
         {goal.commits > 0 && <span className="ps-module-count">{goal.commits} commits · {shortDate(goal.last_activity_at)}</span>}

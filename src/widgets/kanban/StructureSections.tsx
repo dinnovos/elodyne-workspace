@@ -6,15 +6,19 @@ import { confirm } from "../../hooks/useConfirm";
 import type { KanbanProject } from "../../lib/types/project";
 import type { Person } from "../../lib/types/structure";
 import { listNodes } from "../knowledge/api";
-import type { KnowledgeNode, NodeType } from "../knowledge/types";
+import type { KnowledgeNode } from "../knowledge/types";
 import { NODE_TYPE_LABELS } from "../knowledge/types";
 import type { ProjectStructure } from "../_shared/structure/useProjectStructure";
-import { ModuleChips, PersonBadge, PersonPicker } from "../_shared/structure/StructureBits";
+import { ModuleChips, PersonBadge, PersonPicker, ProvenanceBadge } from "../_shared/structure/StructureBits";
 import { openInKnowledge } from "../_shared/structure/openInKnowledge";
 import { CAN_PICK_FOLDER, pickFolder } from "../_shared/structure/pickFolder";
 
-/** Node types listed as the project's decisions and notes (structure itself is excluded). */
-const HIDDEN_NODE_TYPES = new Set<NodeType>(["project", "module", "person", "task"]);
+/**
+ * Node types listed as the project's decisions and notes: structure itself is excluded
+ * (modules, people) and so are goals, which have their own section. Typed as strings because
+ * goals are not part of the knowledge widget's `NodeType`.
+ */
+const HIDDEN_NODE_TYPES = new Set<string>(["project", "module", "person", "task", "goal"]);
 /** Upper bound of nodes fetched for the list; filtering happens client-side. */
 const MAX_PROJECT_NODES = 500;
 
@@ -44,6 +48,7 @@ export function DecisionsSection({ project, structure }: {
   const [nodes, setNodes] = useState<KnowledgeNode[]>([]);
   const [moduleFilter, setModuleFilter] = useState("");
   const [personFilter, setPersonFilter] = useState("");
+  const [recordedBy, setRecordedBy] = useState<"" | "agent" | "user">("");
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -68,7 +73,9 @@ export function DecisionsSection({ project, structure }: {
 
   const visible = nodes.filter(n =>
     (!moduleFilter || (n.module_ids ?? []).includes(moduleFilter))
-    && (!personFilter || n.author_id === personFilter));
+    && (!personFilter || n.author_id === personFilter)
+    && (!recordedBy || (n.created_by ?? "user") === recordedBy));
+  const hasAgentEntries = nodes.some(n => n.created_by === "agent");
 
   return (
     <section className="ps-section">
@@ -79,7 +86,7 @@ export function DecisionsSection({ project, structure }: {
         </div>
       </div>
 
-      {(structure.modules.length > 0 || structure.people.length > 1) && nodes.length > 0 && (
+      {(structure.modules.length > 0 || structure.people.length > 1 || hasAgentEntries) && nodes.length > 0 && (
         <div className="ps-inline-form ps-filters">
           {structure.modules.length > 0 && (
             <select className="ps-select" aria-label="Filtrar por módulo" value={moduleFilter} onChange={e => setModuleFilter(e.target.value)}>
@@ -95,6 +102,14 @@ export function DecisionsSection({ project, structure }: {
               onChange={setPersonFilter}
               emptyLabel="Todas las personas"
             />
+          )}
+          {hasAgentEntries && (
+            <select className="ps-select" aria-label="Filtrar por quién lo registró" value={recordedBy}
+              onChange={e => setRecordedBy(e.target.value as "" | "agent" | "user")}>
+              <option value="">Registrado por cualquiera</option>
+              <option value="agent">Solo lo que registró Claude</option>
+              <option value="user">Solo lo que registré yo</option>
+            </select>
           )}
         </div>
       )}
@@ -116,6 +131,7 @@ export function DecisionsSection({ project, structure }: {
                 <span className={`ps-node-type ps-node-type--${n.node_type}`}>{NODE_TYPE_LABELS[n.node_type] ?? n.node_type}</span>
                 <span className={`ps-node-title${n.status === "superseded" ? " ps-node-title--superseded" : ""}`}>{n.title}</span>
                 <ModuleChips moduleIds={n.module_ids ?? []} modulesById={structure.modulesById} compact />
+                <ProvenanceBadge createdBy={n.created_by} createdByName={n.created_by_name} agentContext={n.agent_context} date={n.created_at} />
                 {author && <PersonBadge person={author} />}
               </button>
             </li>

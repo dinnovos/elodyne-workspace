@@ -63,6 +63,33 @@ DEFINE INDEX span_summary_fts ON TABLE span_buffer
 // Schema SQL — project activity (read from git)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Schema SQL — review inbox
+// ---------------------------------------------------------------------------
+
+// Things that need a human decision: a possible duplicate person, something Claude added
+// without knowing where it belongs, a question. Workflow state, not knowledge, so it lives
+// outside the graph; accepting an item creates the real nodes and links.
+const REVIEW_SCHEMA: &str = "
+DEFINE TABLE review_item SCHEMAFULL;
+DEFINE FIELD user_id         ON TABLE review_item TYPE string;
+DEFINE FIELD project_id      ON TABLE review_item TYPE string;
+DEFINE FIELD kind            ON TABLE review_item TYPE string;
+DEFINE FIELD state           ON TABLE review_item TYPE string DEFAULT 'open';
+DEFINE FIELD title           ON TABLE review_item TYPE string;
+DEFINE FIELD detail          ON TABLE review_item TYPE string DEFAULT '';
+-- Identifies what the item is about (a pair of people), so it is raised only once.
+DEFINE FIELD key             ON TABLE review_item TYPE option<string>;
+DEFINE FIELD payload         ON TABLE review_item FLEXIBLE TYPE object DEFAULT {};
+DEFINE FIELD created_by      ON TABLE review_item TYPE string DEFAULT 'agent';
+DEFINE FIELD created_by_name ON TABLE review_item TYPE option<string>;
+DEFINE FIELD agent_context   ON TABLE review_item TYPE option<string>;
+DEFINE FIELD created_at      ON TABLE review_item TYPE datetime;
+DEFINE FIELD resolved_at     ON TABLE review_item TYPE option<datetime>;
+DEFINE INDEX ri_project_state_idx ON TABLE review_item FIELDS project_id, state;
+DEFINE INDEX ri_key_idx           ON TABLE review_item FIELDS user_id, key;
+";
+
 const ACTIVITY_SCHEMA: &str = "
 DEFINE TABLE activity_event SCHEMAFULL;
 DEFINE FIELD user_id      ON TABLE activity_event TYPE string;
@@ -368,6 +395,14 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         .await
         .map_err(|e| {
             let msg = format!("activity schema init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
+    db.query(REVIEW_SCHEMA)
+        .await
+        .map_err(|e| {
+            let msg = format!("review schema init failed: {e}");
             tracing::error!("{msg}");
             MemoryError::Storage(msg)
         })?;

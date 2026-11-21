@@ -108,6 +108,10 @@ pub struct Goal {
     pub overlap:         bool,
     /// Where the goal came from (a document path, "proposed by Claude", ...).
     pub source:          Option<String>,
+    /// Who recorded it: "user" or "agent" (see `created_by_name`).
+    pub created_by:      String,
+    pub created_by_name: Option<String>,
+    pub created_at:      Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +168,12 @@ struct GoalRow {
     content:    String,
     #[serde(default)]
     properties: serde_json::Value,
+    #[serde(default)]
+    created_by: Option<String>,
+    #[serde(default)]
+    created_by_name: Option<String>,
+    #[serde(default)]
+    created_at: Option<SurrealDatetime>,
 }
 
 /// A goal before its status and links are computed.
@@ -174,6 +184,9 @@ struct RawGoal {
     title:       String,
     description: String,
     props:       GoalProps,
+    created_by:      String,
+    created_by_name: Option<String>,
+    created_at:      Option<String>,
 }
 
 impl From<GoalRow> for RawGoal {
@@ -185,6 +198,9 @@ impl From<GoalRow> for RawGoal {
             title: r.title,
             description: r.content,
             props: serde_json::from_value(r.properties).unwrap_or_default(),
+            created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
+            created_by_name: r.created_by_name,
+            created_at: r.created_at.map(|d| d.0.to_rfc3339()),
         }
     }
 }
@@ -858,6 +874,9 @@ fn compute_goals(
             stalled: status == GoalStatus::InProgress && last.is_some_and(|l| l < stale_cutoff),
             overlap: recent_people.len() >= 2,
             source: g.props.source.clone(),
+            created_by: g.created_by.clone(),
+            created_by_name: g.created_by_name.clone(),
+            created_at: g.created_at.clone(),
         });
     }
 

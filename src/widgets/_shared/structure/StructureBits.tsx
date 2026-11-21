@@ -4,6 +4,20 @@ import type { Module, Person } from "../../../lib/types/structure";
 import { personHue, personInitials } from "../../../lib/types/structure";
 import "./StructureBits.css";
 
+/** Who recorded an entry. Only agent entries get a mark: the user's own work needs none. */
+export function ProvenanceBadge({ createdBy, createdByName, agentContext, date }: {
+  createdBy?:      string;
+  createdByName?:  string | null;
+  agentContext?:   string | null;
+  date?:           string | null;
+}) {
+  if (createdBy !== "agent") return null;
+  const who  = createdByName || "Claude";
+  const when = date ? new Date(date).toLocaleDateString("es", { day: "numeric", month: "short" }) : "";
+  const tooltip = [`Registrado por ${who}${when ? ` el ${when}` : ""}`, agentContext].filter(Boolean).join("\n");
+  return <span className="sb-provenance" title={tooltip}>{who}</span>;
+}
+
 /** Max module chips shown on a task card before collapsing into "+N". */
 const MAX_CARD_MODULE_CHIPS = 2;
 
