@@ -29,11 +29,12 @@ use tower_http::cors::CorsLayer;
 use tracing_subscriber::EnvFilter;
 
 mod agent_config;
+mod git_reader;
 mod local_only;
 mod routes;
 mod state;
 
-use routes::{admin, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
+use routes::{activity, admin, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -72,6 +73,7 @@ async fn main() -> anyhow::Result<()> {
     let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
     let modules         = Arc::new(elodyne_memory::ModuleStore::new(surreal.clone(), (*store).clone()));
     let people          = Arc::new(elodyne_memory::PersonStore::new(surreal.clone()));
+    let activity        = Arc::new(elodyne_memory::ActivityStore::new(surreal.clone()));
     let tasks           = Arc::new(elodyne_memory::TaskStore::new(surreal.clone()));
     let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal.clone()));
     let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal.clone()));
@@ -85,6 +87,8 @@ async fn main() -> anyhow::Result<()> {
         projects,
         modules,
         people,
+        activity,
+        git_import_lock: Arc::new(tokio::sync::Mutex::new(())),
         tasks,
         learnings,
         users: users_store,
@@ -142,6 +146,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/modules",    get(modules::list).post(modules::create))
         .route("/api/v1/modules/{id}",             axum::routing::patch(modules::update).delete(modules::delete))
         .route("/api/v1/people",                   get(people::list).post(people::create))
+        .route("/api/v1/projects/{id}/activity",   get(activity::list))
+        .route("/api/v1/projects/{id}/activity/refresh", post(activity::refresh))
+        .route("/api/v1/projects/{id}/branches",   get(activity::branches))
         .route("/api/v1/people/{id}",              axum::routing::patch(people::update))
         .route("/api/v1/people/{id}/merge",        post(people::merge))
         // Tasks (flat — individual knowledge_node records with node_type='task')

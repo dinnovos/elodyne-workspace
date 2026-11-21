@@ -314,6 +314,46 @@ struct ProjectFolderRemoveArgs {
     project_name: Option<String>,
 }
 
+// ── Activity arg structs ────────────────────────────────────────────────────
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ProjectActivityArgs {
+    /// Only the last N days (default 14).
+    #[schemars(default)]
+    days: Option<u32>,
+    /// Only this person's work (id, email, name/alias, or "self").
+    #[schemars(default)]
+    person: Option<String>,
+    /// Only work touching this module (id or name).
+    #[schemars(default)]
+    module: Option<String>,
+    /// Max events (default 50, max 300).
+    #[schemars(default)]
+    limit: Option<u32>,
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct ProjectGitRefreshArgs {
+    /// Also run `git fetch --all` first, to see colleagues' branches not pulled yet. It only
+    /// updates refs under .git, never working files. Only when the user asks for it.
+    #[schemars(default)]
+    fetch: Option<bool>,
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
 // ── People arg structs ──────────────────────────────────────────────────────
 
 #[allow(dead_code)]
@@ -990,6 +1030,24 @@ const TOOL_DEFS: &[ToolDef] = &[
         description: "Delete a module. Its member nodes and tasks are kept — they just stop \
                       belonging to it. Use only when the user asks.",
         schema_fn: || schema::<ModuleDeleteArgs>(),
+    },
+    // ── Activity (git) ────────────────────────────────────────────────────────
+    ToolDef {
+        name: "project_activity",
+        description: "What actually happened in a project, read from its git history: commits and \
+                      merges by everyone (not only the user), newest first, with author, modules \
+                      touched and the active branches (who is working on what). Use it to catch up \
+                      (\"what changed since...\"), before starting work (\"is anyone already on \
+                      this?\") and to see what a colleague did. Imports new commits automatically \
+                      when the data is a few minutes old.",
+        schema_fn: || schema::<ProjectActivityArgs>(),
+    },
+    ToolDef {
+        name: "project_git_refresh",
+        description: "Re-import a project's git history now. fetch=true also runs `git fetch --all` \
+                      (refs under .git only) to see branches pushed by others — use only when the \
+                      user asks to update or to see work not yet pulled.",
+        schema_fn: || schema::<ProjectGitRefreshArgs>(),
     },
     // ── People ────────────────────────────────────────────────────────────────
     ToolDef {
@@ -2069,6 +2127,78 @@ async fn dispatch(
         }
 
         // ── Projects (master) ──────────────────────────────────────────────────
+
+        "project_activity" => {
+            const DEFAULT_DAYS: u32 = 14;
+            const DEFAULT_LIMIT: u32 = 50;
+            const MAX_LIMIT: u32 = 300;
+            const MAX_BRANCHES_SHOWN: usize = 15;
+
+            let project_id = require_project_arg(&args, state).await?;
+            let import_error = crate::routes::activity::refresh_if_stale(state, &project_id).await;
+
+            let days = get::<u32>(&args, "days").unwrap_or(DEFAULT_DAYS).max(1);
+            let since = (chrono::Utc::now() - chrono::Duration::days(i64::from(days))).to_rfc3339();
+            let person_id = author_filter_arg(&args, state).await?;
+            let module_id = resolve_module_filter(&args, state, Some(&project_id)).await?;
+            let limit = get::<u32>(&args, "limit").unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
+            let filter = elodyne_memory::ActivityFilter {
+                since: Some(since), until: None, person_id, module_id, limit: Some(limit),
+            };
+            let events = state.activity.list(user_id, &project_id, filter).await.map_err(|e| e.to_string())?;
+            let branches = state.activity.list_branches(user_id, &project_id).await.map_err(|e| e.to_string())?;
+            let people = state.people.list(user_id).await.map_err(|e| e.to_string())?;
+            let modules = state.modules.list(user_id, &project_id).await.map_err(|e| e.to_string())?;
+            let who = |pid: &Option<String>, fallback: &str| pid.as_deref()
+                .and_then(|id| people.iter().find(|p| p.id == id))
+                .map_or_else(|| fallback.to_string(), |p| p.name.clone());
+            let module_names = |ids: &[String]| ids.iter()
+                .filter_map(|id| modules.iter().find(|m| &m.id == id).map(|m| m.title.clone()))
+                .collect::<Vec<_>>();
+
+            let mut out = Vec::new();
+            if let Some(e) = &import_error {
+                out.push(format!("(git import note: {e})"));
+            }
+            if events.is_empty() {
+                out.push(format!("No commits in the last {days} day(s) with these filters."));
+            } else {
+                out.push(format!("{} event(s) in the last {days} day(s), newest first:", events.len()));
+                let mut current_day = String::new();
+                for e in &events {
+                    let day = e.occurred_at.get(..10).unwrap_or(&e.occurred_at).to_string();
+                    if day != current_day {
+                        out.push(format!("\n{day}"));
+                        current_day = day;
+                    }
+                    let mods = module_names(&e.module_ids);
+                    let mods = if mods.is_empty() { String::new() } else { format!(" [{}]", mods.join(", ")) };
+                    let merge = if e.kind == elodyne_memory::ACTIVITY_KIND_MERGE { " (merge)" } else { "" };
+                    out.push(format!(
+                        "  {} · {}{merge}: {}{mods} — {} file(s)",
+                        &e.sha[..e.sha.len().min(9)], who(&e.person_id, &e.author_name), e.title, e.files_total
+                    ));
+                }
+            }
+            if !branches.is_empty() {
+                out.push("\nActive branches (most recent first):".to_string());
+                for b in branches.iter().take(MAX_BRANCHES_SHOWN) {
+                    let day = b.last_commit_at.get(..10).unwrap_or(&b.last_commit_at);
+                    out.push(format!("  {} — {} · {day} · {}", b.name, who(&b.person_id, &b.author_name), b.title));
+                }
+            }
+            Ok(out.join("\n"))
+        }
+
+        "project_git_refresh" => {
+            let project_id = require_project_arg(&args, state).await?;
+            let fetch = get::<bool>(&args, "fetch").unwrap_or(false);
+            let summary = crate::routes::activity::import_project(state, &project_id, fetch).await?;
+            Ok(format!(
+                "Imported {} commit(s) and {} active branch(es){}.",
+                summary.commits, summary.branches, if summary.fetched { " after git fetch" } else { "" }
+            ))
+        }
 
         "person_list" => {
             let project_id = resolve_project_arg(&args, state).await?;

@@ -1,6 +1,6 @@
 # Phase 2 — The living project map
 
-> Status: **approved** (2026-11-21) — open questions resolved with the proposals below.
+> Status: **approved** (2026-11-21) — step 1 (git reader + Actividad timeline) implemented.
 > Builds on phase 1 (folders, modules, people, decisions, one desktop per project).
 
 ## 1. The problem

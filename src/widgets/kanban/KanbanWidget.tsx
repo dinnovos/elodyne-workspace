@@ -25,6 +25,7 @@ import { PROJECT_COLORS, type KanbanProject } from "../../lib/types/project";
 import { ProjectGraphTab } from "./ProjectGraphTab";
 import { ProjectHubTab }   from "./ProjectHubTab";
 import { ProjectStructureTab } from "./ProjectStructureTab";
+import { ActivityTab } from "./ActivityTab";
 import { ProjectStructureContext, useProjectStructure, useStructureContext } from "../_shared/structure/useProjectStructure";
 import { ModuleChips, ModulePicker, PersonBadge, PersonPicker } from "../_shared/structure/StructureBits";
 import { pickFolder } from "../_shared/structure/pickFolder";
@@ -1015,7 +1016,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
   const rootRef   = useRef<HTMLDivElement>(null);
   const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  type ProjectTab = "tareas" | "estructura" | "grafo" | "info";
+  type ProjectTab = "tareas" | "estructura" | "actividad" | "grafo" | "info";
 
   const [isNarrow,         setIsNarrow]         = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -1300,7 +1301,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
           {/* Project-level tabs — only when a project is selected */}
           {selectedProject ? (
             <div className="km-project-tabs">
-              {(["tareas", "estructura", "grafo", "info"] as const).map(tab => (
+              {(["tareas", "estructura", "actividad", "grafo", "info"] as const).map(tab => (
                 <button
                   key={tab}
                   className={`km-project-tab${projectTab === tab ? " km-project-tab--active" : ""}`}
@@ -1308,6 +1309,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
                 >
                   {tab === "tareas"     ? "Tareas"     :
                    tab === "estructura" ? "Estructura" :
+                   tab === "actividad"  ? "Actividad"  :
                    tab === "grafo"      ? "Grafo"      :
                    "Info"}
                 </button>
@@ -1385,6 +1387,11 @@ export function KanbanWidget({ id, config }: WidgetProps) {
         {/* Tab: Estructura */}
         {projectTab === "estructura" && selectedProject && (
           <ProjectStructureTab project={selectedProject} structure={structure} tasks={kanban.visibleTasks} />
+        )}
+
+        {/* Tab: Actividad */}
+        {projectTab === "actividad" && selectedProject && (
+          <ActivityTab project={selectedProject} structure={structure} />
         )}
 
         {/* Tab: Grafo */}

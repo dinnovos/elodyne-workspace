@@ -509,6 +509,64 @@ impl PersonStore {
         Ok(!found.is_empty())
     }
 
+    // ── Git identities ────────────────────────────────────────────────────────
+
+    /// Maps a git author to a person: by email first; else a person whose name or alias is
+    /// exactly the author name (and who has no email yet) gets this email; else a new
+    /// `auto_created` person. Unknown commit authors are real collaborators, so they are
+    /// created rather than dropped — duplicates are fixed with `merge`.
+    pub async fn resolve_git_author(&self, user_id: &str, name: &str, email: &str) -> Result<String, MemoryError> {
+        let email = email.trim().to_lowercase();
+        let people = self.list(user_id).await?;
+        if !email.is_empty() {
+            if let Some(p) = people.iter().find(|p| p.emails.contains(&email)) {
+                return Ok(p.id.clone());
+            }
+        }
+        let emails = if looks_like_email(&email) { clean_emails(&[email.clone()]).unwrap_or_default() } else { Vec::new() };
+
+        let lower = name.trim().to_lowercase();
+        let by_name: Vec<&Person> = people.iter()
+            .filter(|p| p.emails.is_empty()
+                && (p.name.to_lowercase() == lower || p.aliases.iter().any(|a| a.to_lowercase() == lower)))
+            .collect();
+        if let [one] = by_name.as_slice() {
+            if !emails.is_empty() {
+                self.write(&one.id, &one.name, &one.aliases, &emails, one.is_self, one.auto_created).await?;
+            }
+            return Ok(one.id.clone());
+        }
+
+        let display = clean_name(name).or_else(|_| clean_name(&email))?;
+        Ok(self.insert(user_id, &display, &[], &emails, false, true).await?.id)
+    }
+
+    /// The repository's configured `user.email` is the Elodyne user: attach it to the self
+    /// person. If an auto-created person already holds it (created from an earlier import),
+    /// that person is merged into the self person. A reviewed person holding it is left
+    /// alone — that is a decision for the user.
+    pub async fn link_self_email(&self, user_id: &str, email: &str, self_name: &str) -> Result<(), MemoryError> {
+        let Ok(emails) = clean_emails(&[email.to_string()]) else { return Ok(()) };
+        let Some(email) = emails.into_iter().next() else { return Ok(()) };
+        let me = self.ensure_self(user_id, self_name).await?;
+        if me.emails.contains(&email) {
+            return Ok(());
+        }
+        let owner = self.list(user_id).await?.into_iter().find(|p| p.emails.contains(&email));
+        match owner {
+            Some(p) if p.auto_created => {
+                self.merge(user_id, &p.id, &me.id).await?;
+            }
+            Some(_) => {}
+            None => {
+                let mut all = me.emails.clone();
+                all.push(email);
+                self.write(&me.id, &me.name, &me.aliases, &all, true, false).await?;
+            }
+        }
+        Ok(())
+    }
+
     // ── Author resolution ─────────────────────────────────────────────────────
 
     /// Resolves an author reference to a person id, in order: `self`/`me`/`user` → the
@@ -745,6 +803,37 @@ mod tests {
         assert!(target.content.contains("## Ana P.") && target.content.contains("Prefiere reuniones cortas"));
         let child = knowledge.get_node(&child.id).await.unwrap().unwrap();
         assert_eq!(child.parent_id.as_deref(), Some(ana.id.as_str()), "child re-parented, not orphaned");
+    }
+
+    #[tokio::test]
+    async fn git_authors_map_by_email_then_name_then_create() {
+        let (_d, people, _) = stores().await;
+        let ana = people.upsert(UID, PersonUpsert { name: Some("Ana Pérez".into()), ..Default::default() }).await.unwrap();
+
+        // Exact name, no email yet → the email is attached to her.
+        let id = people.resolve_git_author(UID, "Ana Pérez", "Ana@Corp.io").await.unwrap();
+        assert_eq!(id, ana.id);
+        assert_eq!(people.get(UID, &ana.id).await.unwrap().unwrap().emails, vec!["ana@corp.io".to_string()]);
+        // Same email again → same person, whatever the name.
+        assert_eq!(people.resolve_git_author(UID, "ana", "ana@corp.io").await.unwrap(), ana.id);
+
+        let bob = people.resolve_git_author(UID, "Bob", "bob@corp.io").await.unwrap();
+        let bob = people.get(UID, &bob).await.unwrap().unwrap();
+        assert!(bob.auto_created);
+        assert_eq!(bob.emails, vec!["bob@corp.io".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn the_repos_email_becomes_the_users_and_absorbs_an_imported_duplicate() {
+        let (_d, people, _) = stores().await;
+        // An earlier import created "Jorge Gaitan" from a commit before we knew it was the user.
+        let dup = people.resolve_git_author(UID, "Jorge Gaitan", "jorge@corp.io").await.unwrap();
+        people.link_self_email(UID, "jorge@corp.io", "Jorge").await.unwrap();
+
+        let me = people.get_self(UID).await.unwrap().unwrap();
+        assert!(me.emails.contains(&"jorge@corp.io".to_string()));
+        assert!(people.get(UID, &dup).await.unwrap().is_none(), "duplicate merged into the user");
+        assert_eq!(people.resolve_git_author(UID, "whatever", "jorge@corp.io").await.unwrap(), me.id);
     }
 
     #[tokio::test]

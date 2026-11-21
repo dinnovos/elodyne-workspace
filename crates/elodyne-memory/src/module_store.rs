@@ -169,6 +169,27 @@ fn validate_paths(paths: &[ModulePath], root_ids: &[String]) -> Result<(), Memor
     Ok(())
 }
 
+/// Maps file paths (relative to one root of the project) to the modules whose path globs
+/// match them. Built once per import with `ModuleStore::matcher`.
+pub struct ModuleMatcher {
+    entries: Vec<(String, globset::GlobSet)>,
+}
+
+impl ModuleMatcher {
+    /// Ids of every module with at least one glob matching one of `files`.
+    pub fn modules_for(&self, files: &[String]) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|(_, set)| files.iter().any(|f| set.is_match(f)))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 pub struct ModuleStore {
     db:        SurrealDb,
     knowledge: KnowledgeStore,
@@ -401,6 +422,28 @@ impl ModuleStore {
         Ok(true)
     }
 
+    /// Matcher for files under the root `root_id` of a project. Globs that fail to compile
+    /// are skipped (they were validated on save, so this only guards against old data).
+    pub async fn matcher(&self, user_id: &str, project_id: &str, root_id: &str) -> Result<ModuleMatcher, MemoryError> {
+        let modules = self.list(user_id, project_id).await?;
+        let entries = modules
+            .into_iter()
+            .filter_map(|m| {
+                let mut builder = globset::GlobSetBuilder::new();
+                let mut any = false;
+                for p in m.paths.iter().filter(|p| p.root == root_id) {
+                    if let Ok(glob) = globset::Glob::new(&p.glob) {
+                        builder.add(glob);
+                        any = true;
+                    }
+                }
+                let set = builder.build().ok()?;
+                any.then_some((m.id, set))
+            })
+            .collect();
+        Ok(ModuleMatcher { entries })
+    }
+
     // ── Membership ────────────────────────────────────────────────────────────
 
     /// Resolves module references (ids or names, case-insensitive) to module ids of the
@@ -593,6 +636,25 @@ mod tests {
         assert_eq!(overview.modules.len(), 1);
         assert!(overview.relations.is_empty());
         assert!(!f.modules.delete(UID, &helper.id).await.unwrap(), "already gone");
+    }
+
+    #[tokio::test]
+    async fn matcher_maps_files_to_every_matching_module() {
+        let f = fixture().await;
+        let pay = f.modules.create(new_module(&f.project, "Payments",
+            vec![ModulePath { root: "main".into(), glob: "src/payments/**".into() }])).await.unwrap();
+        let auth = f.modules.create(new_module(&f.project, "Auth",
+            vec![ModulePath { root: "main".into(), glob: "**/login*".into() }])).await.unwrap();
+        f.modules.create(new_module(&f.project, "No paths", vec![])).await.unwrap();
+
+        let m = f.modules.matcher(UID, &f.project, "main").await.unwrap();
+        let mut hit = m.modules_for(&["src/payments/login.rs".into()]);
+        hit.sort();
+        let mut expected = vec![pay.id.clone(), auth.id.clone()];
+        expected.sort();
+        assert_eq!(hit, expected, "a file can belong to several modules");
+        assert_eq!(m.modules_for(&["README.md".into()]), Vec::<String>::new());
+        assert!(f.modules.matcher(UID, &f.project, "other-root").await.unwrap().is_empty());
     }
 
     #[tokio::test]

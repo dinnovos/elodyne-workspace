@@ -237,6 +237,18 @@ cycles) and `uses` links.
 | `module_update` | Rename, describe, or change path globs |
 | `module_delete` | Delete a module (members are kept) |
 
+### Activity from git (2 tools)
+
+What actually happened in a project, read **read-only** from the git history of its folder:
+commits and merges by everyone, linked to people (by git email) and to modules (by their path
+globs), plus the active branches — who is working on what. Nobody has to record anything for
+their work to show up. The Kanban's **Actividad** tab shows it as a timeline.
+
+| Tool | Description |
+|------|-------------|
+| `project_activity` | Recent commits (filter by days, person, module) and active branches |
+| `project_git_refresh` | Re-import now; `fetch: true` also runs `git fetch --all` (refs under `.git` only) |
+
 ### People (3 tools)
 
 Every node and task can record its **author** — who decided or did it — separately from who
@@ -340,6 +352,15 @@ POST  /:id/merge   — merge into {"into": "<person id>"}
 
 Nodes and tasks accept `author` (id, email, name or `"self"`; `null` clears it on update) and
 filter with `?author_id=`. Created from the UI without an author, they are attributed to you.
+
+### Activity — `/api/v1/projects/:id/...`
+
+```text
+GET  /activity          — events, newest first (?since&until&person_id&module_id&limit);
+                          imports new commits first when the last import is > 5 min old
+POST /activity/refresh  — import now; {"fetch": true} also runs git fetch
+GET  /branches          — active branch heads, most recent first
+```
 
 ### Modules — `/api/v1/modules`
 

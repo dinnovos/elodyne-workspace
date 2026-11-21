@@ -453,6 +453,17 @@ impl ProjectStore {
             .bind(("pid", id.to_string()))
             .await
             .map_err(|e| MemoryError::Storage(format!("cascade delete work_session_logs failed: {e}")))?;
+        // Imported git activity of this project.
+        self.db
+            .query(
+                "DELETE activity_event WHERE project_id = $pid;
+                 DELETE git_branch WHERE project_id = $pid;
+                 DELETE type::thing('git_import_state', $pid);",
+            )
+            .bind(("pid", id.to_string()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("cascade delete activity failed: {e}")))?;
+
         for table in ["agent_learnings", "work_sessions"] {
             self.db
                 .query(format!("DELETE FROM {table} WHERE project_id = $pid"))

@@ -60,6 +60,52 @@ DEFINE INDEX span_summary_fts ON TABLE span_buffer
 ";
 
 // ---------------------------------------------------------------------------
+// Schema SQL — project activity (read from git)
+// ---------------------------------------------------------------------------
+
+const ACTIVITY_SCHEMA: &str = "
+DEFINE TABLE activity_event SCHEMAFULL;
+DEFINE FIELD user_id      ON TABLE activity_event TYPE string;
+DEFINE FIELD project_id   ON TABLE activity_event TYPE string;
+DEFINE FIELD source       ON TABLE activity_event TYPE string DEFAULT 'git';
+DEFINE FIELD kind         ON TABLE activity_event TYPE string;
+DEFINE FIELD sha          ON TABLE activity_event TYPE string;
+DEFINE FIELD author_name  ON TABLE activity_event TYPE string;
+DEFINE FIELD author_email ON TABLE activity_event TYPE string;
+DEFINE FIELD person_id    ON TABLE activity_event TYPE option<string>;
+DEFINE FIELD occurred_at  ON TABLE activity_event TYPE datetime;
+DEFINE FIELD title        ON TABLE activity_event TYPE string;
+DEFINE FIELD body         ON TABLE activity_event TYPE string DEFAULT '';
+DEFINE FIELD files        ON TABLE activity_event TYPE array<string> DEFAULT [];
+DEFINE FIELD files_total  ON TABLE activity_event TYPE int DEFAULT 0;
+DEFINE FIELD module_ids   ON TABLE activity_event TYPE array<string> DEFAULT [];
+DEFINE FIELD imported_at  ON TABLE activity_event TYPE datetime;
+DEFINE INDEX ae_project_time_idx ON TABLE activity_event FIELDS project_id, occurred_at;
+DEFINE INDEX ae_person_idx       ON TABLE activity_event FIELDS person_id;
+DEFINE INDEX ae_module_idx       ON TABLE activity_event FIELDS module_ids;
+
+DEFINE TABLE git_branch SCHEMAFULL;
+DEFINE FIELD user_id        ON TABLE git_branch TYPE string;
+DEFINE FIELD project_id     ON TABLE git_branch TYPE string;
+DEFINE FIELD name           ON TABLE git_branch TYPE string;
+DEFINE FIELD remote         ON TABLE git_branch TYPE bool;
+DEFINE FIELD sha            ON TABLE git_branch TYPE string;
+DEFINE FIELD last_commit_at ON TABLE git_branch TYPE datetime;
+DEFINE FIELD author_name    ON TABLE git_branch TYPE string;
+DEFINE FIELD author_email   ON TABLE git_branch TYPE string;
+DEFINE FIELD person_id      ON TABLE git_branch TYPE option<string>;
+DEFINE FIELD title          ON TABLE git_branch TYPE string;
+DEFINE INDEX gb_project_idx ON TABLE git_branch FIELDS project_id;
+
+DEFINE TABLE git_import_state SCHEMAFULL;
+DEFINE FIELD user_id        ON TABLE git_import_state TYPE string;
+DEFINE FIELD project_id     ON TABLE git_import_state TYPE string;
+DEFINE FIELD last_import_at ON TABLE git_import_state TYPE option<datetime>;
+DEFINE FIELD last_fetch_at  ON TABLE git_import_state TYPE option<datetime>;
+DEFINE FIELD last_error     ON TABLE git_import_state TYPE option<string>;
+";
+
+// ---------------------------------------------------------------------------
 // Schema SQL — knowledge graph
 // ---------------------------------------------------------------------------
 
@@ -297,6 +343,14 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         .await
         .map_err(|e| {
             let msg = format!("canvas_settings schema init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
+    db.query(ACTIVITY_SCHEMA)
+        .await
+        .map_err(|e| {
+            let msg = format!("activity schema init failed: {e}");
             tracing::error!("{msg}");
             MemoryError::Storage(msg)
         })?;
