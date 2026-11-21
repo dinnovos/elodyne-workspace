@@ -641,8 +641,9 @@ async fn run_migration_005_local_only_embeddings(db: &Surreal<Db>) -> Result<(),
 ///
 /// - Every project with a legacy `properties.path` and no `properties.roots` gets a single
 ///   primary root `main` pointing at that path; projects without a path get `roots = []`.
-/// - Nodes written before `module_ids` existed get an explicit empty list, so filters and
-///   `array::complement` behave the same on old and new rows.
+/// - Nodes written before `module_ids` existed get an explicit empty list (and any other
+///   defaulted field they lack), so they can be updated at all — see the comment below —
+///   and filters / `array::complement` behave the same on old and new rows.
 ///
 /// No data is rewritten beyond that, and nothing is deleted. Idempotent: sentinel
 /// `_schema_meta:006_project_foundations` prevents re-running.
@@ -666,8 +667,22 @@ async fn run_migration_006_project_foundations(db: &Surreal<Db>) -> Result<(), M
 
     tracing::info!("running migration 006_project_foundations");
 
+    // Heal first. Field DEFAULTs only apply when a record is created, and an UPDATE
+    // re-validates the whole record: rows written before `module_ids` existed (or before
+    // other defaulted fields were added) would otherwise make every UPDATE below fail with
+    // "Found NONE for field ...". `??` keeps any value already present.
     db.query(
-        "UPDATE knowledge_node SET properties.roots = [{
+        "UPDATE knowledge_node SET
+             module_ids = module_ids ?? [],
+             tags       = tags ?? [],
+             aliases    = aliases ?? [],
+             properties = properties ?? {},
+             content    = content ?? '',
+             status     = status ?? 'active',
+             created_by = created_by ?? 'user'
+         WHERE module_ids = NONE
+         RETURN NONE;
+         UPDATE knowledge_node SET properties.roots = [{
              id: 'main', path: properties.path, label: title, role: 'primary',
              index_documents: false, exclude: []
          }]
@@ -676,8 +691,7 @@ async fn run_migration_006_project_foundations(db: &Surreal<Db>) -> Result<(), M
          RETURN NONE;
          UPDATE knowledge_node SET properties.roots = []
          WHERE node_type = 'project' AND properties.roots = NONE
-         RETURN NONE;
-         UPDATE knowledge_node SET module_ids = [] WHERE module_ids = NONE RETURN NONE;",
+         RETURN NONE;",
     )
     .await
     .and_then(surrealdb::Response::check)
@@ -901,20 +915,39 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let db = open_surreal_connection(dir.path()).await.unwrap();
 
+        // Recreate a real pre-006 database: rows written while `module_ids` (and, on very
+        // old rows, `created_by`) did not exist yet, so they lack those fields entirely.
+        // DEFAULT does not backfill existing rows, which is what broke the first version
+        // of this migration on a real database.
+        db.query(
+            "REMOVE FIELD module_ids ON TABLE knowledge_node;
+             REMOVE FIELD created_by ON TABLE knowledge_node;
+             CREATE knowledge_node CONTENT {
+                 title: 'Old note', content: 'x', node_type: 'atomic', status: 'active',
+                 tags: [], aliases: [], properties: {}, user_id: 'alice',
+                 created_at: time::now(), updated_at: time::now()
+             };",
+        )
+        .await
+        .and_then(surrealdb::Response::check)
+        .unwrap();
+
         db.query(
             "CREATE knowledge_node CONTENT {
                  title: 'Legacy', content: '', node_type: 'project', status: 'active', tags: [],
                  aliases: [], properties: { color: '#6366f1', path: 'D:/work/legacy' },
-                 user_id: 'alice', project_id: 'p1', created_by: 'user',
+                 user_id: 'alice', project_id: 'p1',
                  created_at: time::now(), updated_at: time::now()
              };
              CREATE knowledge_node CONTENT {
                  title: 'No folder', content: '', node_type: 'project', status: 'active', tags: [],
                  aliases: [], properties: { color: '#6366f1' },
-                 user_id: 'alice', project_id: 'p2', created_by: 'user',
+                 user_id: 'alice', project_id: 'p2',
                  created_at: time::now(), updated_at: time::now()
              };
-             DELETE _schema_meta:`006_project_foundations`;",
+             DELETE _schema_meta:`006_project_foundations`;
+             DEFINE FIELD module_ids ON TABLE knowledge_node TYPE array<string> DEFAULT [];
+             DEFINE FIELD created_by ON TABLE knowledge_node TYPE string DEFAULT 'user';",
         )
         .await
         .and_then(surrealdb::Response::check)
@@ -945,6 +978,19 @@ mod tests {
         assert_eq!(root.role, crate::project_roots::RootRole::Primary);
         assert!(!root.index_documents, "document indexing stays opt-in");
         assert!(rows[1].roots.is_empty());
+
+        // Every legacy row was healed and can be updated again.
+        let unhealed: Vec<serde_json::Value> = db
+            .query("SELECT VALUE id FROM knowledge_node WHERE module_ids = NONE OR created_by = NONE")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert!(unhealed.is_empty(), "rows left without module_ids/created_by");
+        db.query("UPDATE knowledge_node SET updated_at = time::now() RETURN NONE")
+            .await
+            .and_then(surrealdb::Response::check)
+            .expect("legacy rows must be updatable after migration 006");
     }
 
     #[tokio::test]
