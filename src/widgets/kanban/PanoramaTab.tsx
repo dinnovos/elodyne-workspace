@@ -12,6 +12,7 @@ import {
   daysSince, summarize,
   type PanoramaEvent, type PanoramaGoal, type PanoramaReview,
 } from "./panoramaSummary";
+import { PanoramaTimeline } from "./PanoramaTimeline";
 import "./PanoramaTab.css";
 
 export type PanoramaTarget = "estructura" | "actividad";
@@ -49,6 +50,7 @@ export function PanoramaTab({ project, structure, onOpenTab }: {
   const [events, setEvents]   = useState<PanoramaEvent[]>([]);
   const [loaded, setLoaded]   = useState(false);
   const [error, setError]     = useState<string | null>(null);
+  const [view, setView]       = useState<"resumen" | "linea">("resumen");
 
   // The previous visit is fixed for this session so the "what changed" list doesn't vanish
   // the moment the tab opens; the new visit is stored when the tab closes.
@@ -119,6 +121,17 @@ export function PanoramaTab({ project, structure, onOpenTab }: {
 
   return (
     <div className="pn-root">
+      <div className="pn-views" role="tablist" aria-label="Vista del panorama">
+        {([["resumen", "Resumen"], ["linea", "Línea de tiempo"]] as const).map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={view === id}
+            className={`pn-view${view === id ? " pn-view--active" : ""}`} onClick={() => setView(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === "linea" && <PanoramaTimeline project={project} structure={structure} />}
+      {view === "resumen" && <>
       {error && <div className="ps-error" role="alert">{error}</div>}
 
       {/* Where the project stands */}
@@ -240,6 +253,7 @@ export function PanoramaTab({ project, structure, onOpenTab }: {
           ))}
         </ul>
       </section>
+      </>}
     </div>
   );
 }

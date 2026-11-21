@@ -18,7 +18,7 @@ import { CAN_PICK_FOLDER, pickFolder } from "../_shared/structure/pickFolder";
  * (modules, people) and so are goals, which have their own section. Typed as strings because
  * goals are not part of the knowledge widget's `NodeType`.
  */
-const HIDDEN_NODE_TYPES = new Set<string>(["project", "module", "person", "task", "goal"]);
+export const STRUCTURAL_NODE_TYPES = new Set<string>(["project", "module", "person", "task", "goal"]);
 /** Upper bound of nodes fetched for the list; filtering happens client-side. */
 const MAX_PROJECT_NODES = 500;
 
@@ -54,7 +54,7 @@ export function DecisionsSection({ project, structure }: {
   const load = useCallback(async () => {
     try {
       const all = await listNodes({ project_id: project.id, limit: MAX_PROJECT_NODES });
-      setNodes(all.filter(n => !HIDDEN_NODE_TYPES.has(n.node_type)));
+      setNodes(all.filter(n => !STRUCTURAL_NODE_TYPES.has(n.node_type)));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

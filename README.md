@@ -245,7 +245,9 @@ globs), plus the active branches — who is working on what. Nobody has to recor
 their work to show up. The Kanban's **Actividad** tab shows it as a timeline, and the
 **Panorama** tab (the default of a project) sums it up: goal progress, what needs attention
 (goals with two people on them, stalled goals, the review inbox), what others did since your
-last visit, and your own work that went quiet.
+last visit, and your own work that went quiet. Its **timeline** view tells what happened day by
+day — commits grouped by person and goal, decisions, new goals — filterable by period, person,
+module and goal.
 
 | Tool | Description |
 |------|-------------|
