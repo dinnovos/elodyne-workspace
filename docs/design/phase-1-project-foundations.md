@@ -1,6 +1,6 @@
 # Phase 1 — Project foundations: modules, people, documents
 
-> Status: **approved** — step 1 (roots + modules) implemented; steps 2-5 pending.
+> Status: **approved** — steps 1 (roots + modules) and 2 (people + attribution) implemented; steps 3-5 pending.
 > Scope: data model + backend + MCP + minimal UI. No timeline, no command-center view, no graphs (later phases).
 
 ## 1. Motivation
@@ -427,7 +427,7 @@ default `[]`) + index; each project's legacy `path` becomes
 index_documents: false, exclude: [] }]` (projects without a path get `[]`); existing nodes get
 `module_ids = []`.
 
-**`007_people`** (step 2): field `author_id` (`option<string>`) + index.
+**`007_people`** (step 2, implemented): field `author_id` (`option<string>`) + index.
 
 1. For each user, create the `is_self` person if it doesn't exist, named after the user profile.
 2. Backfill `author_id = <self>` on existing nodes with `created_by = 'user'`. Agent-created

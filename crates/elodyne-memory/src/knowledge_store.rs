@@ -129,6 +129,8 @@ pub enum RelationType {
     PartOf,
     /// The source relies on the target, e.g. a module using a shared helper module.
     Uses,
+    /// From a person to a module or node they look after (ongoing responsibility).
+    Maintains,
 }
 
 impl RelationType {
@@ -145,6 +147,7 @@ impl RelationType {
             Self::Supersedes => "supersedes",
             Self::PartOf => "part_of",
             Self::Uses => "uses",
+            Self::Maintains => "maintains",
         }
     }
 }
@@ -171,8 +174,9 @@ impl TryFrom<&str> for RelationType {
             "supersedes" => Ok(Self::Supersedes),
             "part_of" => Ok(Self::PartOf),
             "uses" => Ok(Self::Uses),
+            "maintains" => Ok(Self::Maintains),
             other => Err(format!(
-                "invalid relation '{other}'; valid: wikilink, parent, child, related, cites, tagged_with, supports, contradicts, supersedes, part_of, uses"
+                "invalid relation '{other}'; valid: wikilink, parent, child, related, cites, tagged_with, supports, contradicts, supersedes, part_of, uses, maintains"
             )),
         }
     }
@@ -201,6 +205,10 @@ pub struct KnowledgeNode {
     /// Modules (`knowledge_node:<uuid>` ids) this node belongs to; any number.
     #[serde(default)]
     pub module_ids: Vec<String>,
+    /// Person (`knowledge_node:<uuid>`) who decided or did this; `None` = unknown.
+    #[serde(default)]
+    pub author_id: Option<String>,
+    /// Who recorded it: "user" or "agent" (see `created_by_name`).
     #[serde(default = "default_created_by")]
     pub created_by: String,
     pub created_by_name: Option<String>,
@@ -241,6 +249,8 @@ pub struct NewKnowledgeNode {
     pub parent_id: Option<String>,
     /// Must already be validated against the node's project (`ModuleStore::resolve_module_refs`).
     pub module_ids: Vec<String>,
+    /// Must already be resolved to a person id (`PersonStore::resolve_author`).
+    pub author_id: Option<String>,
     pub created_by: Option<String>,
     pub created_by_name: Option<String>,
     pub agent_context: Option<String>,
@@ -263,6 +273,8 @@ pub struct NodePatch {
     pub parent_id: Option<String>,
     /// Replaces the whole membership list. Must already be validated against the project.
     pub module_ids: Option<Vec<String>>,
+    /// `None` keeps the author, `Some(None)` clears it, `Some(Some(id))` sets it.
+    pub author_id: Option<Option<String>>,
 }
 
 /// Filter for listing nodes.
@@ -276,6 +288,8 @@ pub struct NodeFilter {
     pub project_id: Option<String>,
     /// Only nodes belonging to this module (any of their memberships).
     pub module_id: Option<String>,
+    /// Only nodes authored by this person.
+    pub author_id: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
 }
@@ -285,6 +299,7 @@ pub struct NodeFilter {
 pub struct SearchScope<'a> {
     pub project_id: Option<&'a str>,
     pub module_id: Option<&'a str>,
+    pub author_id: Option<&'a str>,
 }
 
 impl SearchScope<'_> {
@@ -296,6 +311,9 @@ impl SearchScope<'_> {
         }
         if self.module_id.is_some() {
             clause.push_str(" AND module_ids CONTAINS $mid");
+        }
+        if self.author_id.is_some() {
+            clause.push_str(" AND author_id = $aid");
         }
         clause
     }
@@ -352,6 +370,8 @@ struct NodeRecord {
     #[serde(default)]
     module_ids: Option<Vec<String>>,
     #[serde(default)]
+    author_id: Option<String>,
+    #[serde(default)]
     created_by: Option<String>,
     #[serde(default)]
     created_by_name: Option<String>,
@@ -376,6 +396,7 @@ impl NodeRecord {
             project_id: self.project_id,
             parent_id: self.parent_id,
             module_ids: self.module_ids.unwrap_or_default(),
+            author_id: self.author_id,
             created_by: self.created_by.unwrap_or_else(|| "user".to_string()),
             created_by_name: self.created_by_name,
             agent_context: self.agent_context,
@@ -427,6 +448,9 @@ fn bind_scope<'q, C: surrealdb::Connection>(
     }
     if let Some(mid) = scope.module_id {
         q = q.bind(("mid", mid.to_owned()));
+    }
+    if let Some(aid) = scope.author_id {
+        q = q.bind(("aid", aid.to_owned()));
     }
     q
 }
@@ -523,6 +547,7 @@ impl KnowledgeStore {
                     project_id:    $project_id,
                     parent_id:     $parent_id,
                     module_ids:    $module_ids,
+                    author_id:     $author_id,
                     created_by:      $created_by,
                     created_by_name: $created_by_name,
                     agent_context:   $agent_context,
@@ -542,6 +567,7 @@ impl KnowledgeStore {
             .bind(("project_id", project_id_val))
             .bind(("parent_id", parent_id_val))
             .bind(("module_ids", node.module_ids))
+            .bind(("author_id", node.author_id.map_or(serde_json::Value::Null, serde_json::Value::String)))
             .bind(("created_by", created_by))
             .bind(("created_by_name", node.created_by_name))
             .bind(("agent_context", node.agent_context))
@@ -660,6 +686,11 @@ impl KnowledgeStore {
             // Modules belong to a project: moving the node invalidates its memberships.
             sets.push("module_ids = []".into());
         }
+        match &patch.author_id {
+            Some(Some(_)) => sets.push("author_id = $author_id".into()),
+            Some(None) => sets.push("author_id = NONE".into()),
+            None => {}
+        }
 
         let sql = format!(
             "UPDATE type::thing('knowledge_node', $id) SET {} RETURN AFTER",
@@ -727,6 +758,7 @@ impl KnowledgeStore {
             .bind(("project_id", project_id_val))
             .bind(("parent_id", parent_id_val))
             .bind(("module_ids", patch.module_ids.unwrap_or_default()))
+            .bind(("author_id", patch.author_id.flatten().unwrap_or_default()))
             .await
             .map_err(|e| MemoryError::Storage(format!("update_node failed: {e}")))?;
         drop(index_dim);
@@ -833,6 +865,9 @@ impl KnowledgeStore {
         if relation == RelationType::PartOf {
             self.ensure_no_part_of_cycle(&from_clean, &to_clean).await?;
         }
+        if relation == RelationType::Maintains {
+            self.ensure_is_person(&from_clean).await?;
+        }
 
         let from_thing = surrealdb::sql::thing(&format!("knowledge_node:`{}`", from_clean))
             .map_err(|e| MemoryError::Storage(format!("invalid from_id: {e}")))?;
@@ -909,6 +944,23 @@ impl KnowledgeStore {
                     frontier.push(id);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// `maintains` links always start at a person.
+    async fn ensure_is_person(&self, node_clean: &str) -> Result<(), MemoryError> {
+        let mut res = self
+            .db
+            .query("SELECT VALUE node_type FROM type::thing('knowledge_node', $id)")
+            .bind(("id", node_clean.to_string()))
+            .await
+            .map_err(|e| MemoryError::Storage(format!("maintains check failed: {e}")))?;
+        let types: Vec<String> = res
+            .take(0)
+            .map_err(|e| MemoryError::Storage(format!("maintains check deserialize: {e}")))?;
+        if types.first().map(String::as_str) != Some("person") {
+            return Err(MemoryError::Invalid("'maintains' links must start at a person".into()));
         }
         Ok(())
     }
@@ -1042,6 +1094,8 @@ impl KnowledgeStore {
             #[serde(default)]
             module_ids: Option<Vec<String>>,
             #[serde(default)]
+            author_id: Option<String>,
+            #[serde(default)]
             created_by: Option<String>,
             #[serde(default)]
             created_by_name: Option<String>,
@@ -1075,6 +1129,7 @@ impl KnowledgeStore {
                     project_id: r.project_id,
                     parent_id: r.parent_id,
                     module_ids: r.module_ids.unwrap_or_default(),
+                    author_id: r.author_id,
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
                     created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
@@ -1145,6 +1200,8 @@ impl KnowledgeStore {
             #[serde(default)]
             module_ids: Option<Vec<String>>,
             #[serde(default)]
+            author_id: Option<String>,
+            #[serde(default)]
             created_by: Option<String>,
             #[serde(default)]
             created_by_name: Option<String>,
@@ -1176,6 +1233,7 @@ impl KnowledgeStore {
                     project_id: r.project_id,
                     parent_id: r.parent_id,
                     module_ids: r.module_ids.unwrap_or_default(),
+                    author_id: r.author_id,
                     created_by: r.created_by.unwrap_or_else(|| "user".to_string()),
                     created_by_name: r.created_by_name,
                     agent_context: r.agent_context,
@@ -1352,6 +1410,7 @@ impl KnowledgeStore {
         let mut bind_title: Option<String>    = None;
         let mut bind_project: Option<String>  = None;
         let mut bind_module: Option<String>   = None;
+        let mut bind_author: Option<String>   = None;
 
         if let Some(ref uid) = filter.user_id {
             clauses.push(format!("user_id = '{}'", uid.replace('\'', "''")));
@@ -1383,6 +1442,10 @@ impl KnowledgeStore {
             clauses.push("module_ids CONTAINS $module_id".to_string());
             bind_module = filter.module_id.clone();
         }
+        if filter.author_id.is_some() {
+            clauses.push("author_id = $author_id".to_string());
+            bind_author = filter.author_id.clone();
+        }
 
         let where_clause = if clauses.is_empty() {
             String::new()
@@ -1400,6 +1463,7 @@ impl KnowledgeStore {
         if let Some(v) = bind_title   { q = q.bind(("title_q",    v)); }
         if let Some(v) = bind_project { q = q.bind(("project_id", v)); }
         if let Some(v) = bind_module  { q = q.bind(("module_id",  v)); }
+        if let Some(v) = bind_author  { q = q.bind(("author_id",  v)); }
 
         let mut res = q
             .await
@@ -1716,6 +1780,7 @@ impl KnowledgeStore {
             project_id: None,
             parent_id: None,
             module_ids: Vec::new(),
+            author_id: None,
             created_by: None,
             created_by_name: None,
             agent_context: None,
@@ -1939,6 +2004,7 @@ mod tests {
             project_id: None,
             parent_id: None,
             module_ids: Vec::new(),
+            author_id: None,
             created_by: None,
             created_by_name: None,
             agent_context: None,

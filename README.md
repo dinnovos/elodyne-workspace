@@ -175,10 +175,10 @@ Connect any MCP-compatible agent to `http://localhost:3335/api/v1/mcp/sse`.
 |------|-------------|
 | `knowledge_search` | Hybrid search: full-text (BM25) + semantic similarity when a local embedding model is configured |
 | `knowledge_read` | Read a node by id or title |
-| `knowledge_save` | Create a node (`atomic`, `concept`, `research`, `moc`, `daily`, `decision`, ...), optionally in several modules |
-| `knowledge_update` | Update title, content, tags, status, or modules |
-| `knowledge_list` | List nodes with filters (type, tag, status, title, project, module) |
-| `knowledge_link` | Create a named relationship between two nodes (incl. `part_of` / `uses` between modules) |
+| `knowledge_save` | Create a node (`atomic`, `concept`, `research`, `moc`, `daily`, `decision`, ...), optionally in several modules and with its author |
+| `knowledge_update` | Update title, content, tags, status, modules, or author |
+| `knowledge_list` | List nodes with filters (type, tag, status, title, project, module, author) |
+| `knowledge_link` | Create a named relationship between two nodes (incl. `part_of` / `uses` between modules, `maintains` from a person) |
 | `knowledge_edges` | Get all outgoing and incoming links of a node |
 | `knowledge_unlink` | Delete a specific relationship |
 | `knowledge_delete` | Archive a node |
@@ -236,6 +236,19 @@ cycles) and `uses` links.
 | `module_create` | Create a module (name unique per project, optional path globs) |
 | `module_update` | Rename, describe, or change path globs |
 | `module_delete` | Delete a module (members are kept) |
+
+### People (3 tools)
+
+Every node and task can record its **author** — who decided or did it — separately from who
+recorded it (you or Claude). People are shared across projects; you are always one of them.
+Authors are given as a person id, an email, a name/alias, or `self`. Unknown names create a
+person (flagged `auto_created`) so an attribution is never lost; fix duplicates by merging.
+
+| Tool | Description |
+|------|-------------|
+| `person_list` | People, or only those who participate in a project |
+| `person_upsert` | Create or update a person (name, aliases, emails) |
+| `person_merge` | Merge a duplicate into another person (authorship and links move over) |
 
 ### Canvas (3 tools)
 
@@ -309,6 +322,18 @@ DELETE /:id/roots/:root_id    — remove a folder
 GET    /:id/modules           — modules + relations
 POST   /:id/modules           — create a module
 ```
+
+### People — `/api/v1/people`
+
+```text
+GET   /            — every person (?project_id= → only participants)
+POST  /            — create a person
+PATCH /:id         — update name, aliases, emails
+POST  /:id/merge   — merge into {"into": "<person id>"}
+```
+
+Nodes and tasks accept `author` (id, email, name or `"self"`; `null` clears it on update) and
+filter with `?author_id=`. Created from the UI without an author, they are attributed to you.
 
 ### Modules — `/api/v1/modules`
 

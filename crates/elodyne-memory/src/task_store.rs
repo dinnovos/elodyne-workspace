@@ -56,6 +56,8 @@ pub struct KanbanTask {
     pub position:        i64,
     /// Modules (`knowledge_node:<uuid>`) the task belongs to.
     pub module_ids:      Vec<String>,
+    /// Person who did / owns the task; `None` = unknown.
+    pub author_id:       Option<String>,
     pub created_by:      String,
     pub created_by_name: Option<String>,
     pub agent_context:   Option<String>,
@@ -75,6 +77,8 @@ pub struct NewKanbanTask {
     pub due_date:        Option<String>,
     /// Must already be validated against the task's project (`ModuleStore::resolve_module_refs`).
     pub module_ids:      Vec<String>,
+    /// Must already be resolved to a person id (`PersonStore::resolve_author`).
+    pub author_id:       Option<String>,
     pub created_by:      Option<String>,
     pub created_by_name: Option<String>,
     pub agent_context:   Option<String>,
@@ -92,6 +96,8 @@ pub struct PatchKanbanTask {
     /// Replaces the membership list. When `project_id` changes and this is `None`, the
     /// memberships are cleared: modules belong to the old project.
     pub module_ids:  Option<Vec<String>>,
+    /// `None` keeps the author, `Some(None)` clears it, `Some(Some(id))` sets it.
+    pub author_id:   Option<Option<String>>,
 }
 
 /// Filters for `TaskStore::list_tasks_filtered`; every field is optional.
@@ -104,6 +110,8 @@ pub struct TaskFilter<'a> {
     pub tags:        Option<&'a [String]>,
     /// Tasks belonging to this module.
     pub module_id:   Option<&'a str>,
+    /// Tasks authored by this person.
+    pub author_id:   Option<&'a str>,
     pub limit:       Option<usize>,
 }
 
@@ -148,6 +156,8 @@ struct TaskRow {
     #[serde(default)]
     module_ids:      Option<Vec<String>>,
     #[serde(default)]
+    author_id:       Option<String>,
+    #[serde(default)]
     created_by:      Option<String>,
     #[serde(default)]
     created_by_name: Option<String>,
@@ -171,6 +181,7 @@ impl From<TaskRow> for KanbanTask {
             due_date:        r.properties.due_date,
             position:        r.properties.position,
             module_ids:      r.module_ids.unwrap_or_default(),
+            author_id:       r.author_id,
             created_by:      r.created_by.unwrap_or_else(|| "user".to_string()),
             created_by_name: r.created_by_name,
             agent_context:   r.agent_context,
@@ -201,7 +212,7 @@ impl TaskStore {
         user_id: &str,
         filter:  TaskFilter<'_>,
     ) -> Result<Vec<KanbanTask>, MemoryError> {
-        let TaskFilter { project_id, task_status, priority, tags, module_id, limit } = filter;
+        let TaskFilter { project_id, task_status, priority, tags, module_id, author_id, limit } = filter;
         let mut conditions = vec![
             "user_id = $uid".to_string(),
             "node_type = 'task'".to_string(),
@@ -213,6 +224,7 @@ impl TaskStore {
             conditions.push("tags CONTAINSANY $tags".to_string());
         }
         if module_id.is_some()   { conditions.push("module_ids CONTAINS $mid".to_string()); }
+        if author_id.is_some()   { conditions.push("author_id = $aid".to_string()); }
 
         let effective_limit = limit.unwrap_or(500).min(1000);
         let sql = format!(
@@ -229,6 +241,7 @@ impl TaskStore {
             q = q.bind(("tags", v.to_vec()));
         }
         if let Some(v) = module_id { q = q.bind(("mid", v.to_string())); }
+        if let Some(v) = author_id { q = q.bind(("aid", v.to_string())); }
 
         let mut res = q.await
             .map_err(|e| MemoryError::Storage(format!("task list failed: {e}")))?;
@@ -277,7 +290,7 @@ impl TaskStore {
         let created_by  = input.created_by.unwrap_or_else(|| "user".to_string());
 
         let mut res = self.db
-            .query("CREATE knowledge_node CONTENT { id: type::thing('knowledge_node', $id), user_id: $uid, project_id: $pid, parent_id: NONE, title: $title, content: $content, node_type: 'task', status: 'active', tags: $tags, aliases: [], properties: { task_status: $ts, priority: $pri, due_date: $due, position: $pos }, module_ids: $mids, embedding: NONE, created_by: $cb, created_by_name: $cbn, agent_context: $ac, created_at: time::now(), updated_at: time::now() } RETURN *")
+            .query("CREATE knowledge_node CONTENT { id: type::thing('knowledge_node', $id), user_id: $uid, project_id: $pid, parent_id: NONE, title: $title, content: $content, node_type: 'task', status: 'active', tags: $tags, aliases: [], properties: { task_status: $ts, priority: $pri, due_date: $due, position: $pos }, module_ids: $mids, author_id: $aid, embedding: NONE, created_by: $cb, created_by_name: $cbn, agent_context: $ac, created_at: time::now(), updated_at: time::now() } RETURN *")
             .bind(("id",    id))
             .bind(("uid",   input.user_id))
             .bind(("pid",   input.project_id))
@@ -289,6 +302,7 @@ impl TaskStore {
             .bind(("due",   input.due_date))
             .bind(("pos",   position))
             .bind(("mids",  input.module_ids))
+            .bind(("aid",   input.author_id.map_or(serde_json::Value::Null, serde_json::Value::String)))
             .bind(("cb",    created_by))
             .bind(("cbn",   input.created_by_name))
             .bind(("ac",    input.agent_context))
@@ -343,6 +357,11 @@ impl TaskStore {
         } else if project_id_changed {
             sets.push("module_ids = []".to_string());
         }
+        match &patch.author_id {
+            Some(Some(_)) => sets.push("author_id = $aid".to_string()),
+            Some(None)    => sets.push("author_id = NONE".to_string()),
+            None          => {}
+        }
 
         let sql = format!(
             "UPDATE type::thing('knowledge_node', $id) SET {} WHERE user_id = $uid AND node_type = 'task' RETURN *",
@@ -361,6 +380,7 @@ impl TaskStore {
         if let Some(v) = patch.due_date    { q = q.bind(("due",     v)); }
         if let Some(v) = patch.project_id  { q = q.bind(("pid",     v)); }
         if let Some(v) = patch.module_ids  { q = q.bind(("mids",    v)); }
+        if let Some(Some(v)) = patch.author_id { q = q.bind(("aid",   v)); }
 
         let mut res = q.await
             .map_err(|e| MemoryError::Storage(format!("task update failed: {e}")))?;
@@ -763,6 +783,7 @@ mod tests {
             priority:        None,
             due_date:        None,
             module_ids:      Vec::new(),
+            author_id:       None,
             created_by:      None,
             created_by_name: None,
             agent_context:   None,

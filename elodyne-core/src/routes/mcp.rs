@@ -36,6 +36,9 @@ struct EmptyArgs {}
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct SearchArgs {
+    /// Only results authored by this person (id, email, name/alias, or "self").
+    #[schemars(default)]
+    author: Option<String>,
     /// Only results in this module (id or name; a name needs the project).
     #[schemars(default)]
     module: Option<String>,
@@ -62,6 +65,11 @@ struct ReadArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct SaveArgs {
+    /// Who DECIDED or DID it (not who records it): person id, email, name/alias, or
+    /// "self" for the user. Unknown names create a person (merge duplicates with person_merge).
+    /// Omit when unknown — never guess.
+    #[schemars(default)]
+    author: Option<String>,
     /// Modules of the node's project to put it in, by id or name (any number).
     /// Create them first with module_create. Requires the node to belong to a project.
     #[schemars(default)]
@@ -110,6 +118,11 @@ struct SaveArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct UpdateArgs {
+    /// Who DECIDED or DID it (not who records it): person id, email, name/alias, or
+    /// "self" for the user. Unknown names create a person (merge duplicates with person_merge).
+    /// Pass null to clear; omit to keep — never guess.
+    #[schemars(default)]
+    author: Option<String>,
     /// Replaces the node's modules (of its project), by id or name (any number).
     /// Create them first with module_create. Requires the node to belong to a project.
     #[schemars(default)]
@@ -143,6 +156,9 @@ struct DeleteArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct ListArgs {
+    /// Only results authored by this person (id, email, name/alias, or "self").
+    #[schemars(default)]
+    author: Option<String>,
     /// Only results in this module (id or name; a name needs the project).
     #[schemars(default)]
     module: Option<String>,
@@ -298,6 +314,47 @@ struct ProjectFolderRemoveArgs {
     project_name: Option<String>,
 }
 
+// ── People arg structs ──────────────────────────────────────────────────────
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct PersonListArgs {
+    /// Only people who participate in this project (authored or maintain something in it).
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct PersonUpsertArgs {
+    /// Person id to update; omit to create a new person.
+    #[schemars(default)]
+    id: Option<String>,
+    /// Display name (required when creating).
+    #[schemars(default)]
+    name: Option<String>,
+    /// Other names / handles (replaces the list).
+    #[schemars(default)]
+    aliases: Option<Vec<String>>,
+    /// Emails, e.g. the ones used in git commits (replaces the list). An email belongs
+    /// to one person only.
+    #[schemars(default)]
+    emails: Option<Vec<String>>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct PersonMergeArgs {
+    /// Duplicate person to merge away (deleted afterwards).
+    from: String,
+    /// Person that keeps everything (authorship, links, aliases, emails).
+    into: String,
+}
+
 // ── Project arg structs (master entity) ──────────────────────────────────────
 
 #[allow(dead_code)]
@@ -387,6 +444,9 @@ struct ProjectSetupAgentsArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct KanbanListTasksArgs {
+    /// Only results authored by this person (id, email, name/alias, or "self").
+    #[schemars(default)]
+    author: Option<String>,
     /// Only results in this module (id or name; a name needs the project).
     #[schemars(default)]
     module: Option<String>,
@@ -415,6 +475,11 @@ struct KanbanListTasksArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct KanbanCreateTaskArgs {
+    /// Who DECIDED or DID it (not who records it): person id, email, name/alias, or
+    /// "self" for the user. Unknown names create a person (merge duplicates with person_merge).
+    /// Omit when unknown — never guess.
+    #[schemars(default)]
+    author: Option<String>,
     /// Modules of the task's project to put it in, by id or name (any number).
     /// Create them first with module_create. Requires the task to belong to a project.
     #[schemars(default)]
@@ -452,6 +517,11 @@ struct KanbanCreateTaskArgs {
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
 struct KanbanUpdateTaskArgs {
+    /// Who DECIDED or DID it (not who records it): person id, email, name/alias, or
+    /// "self" for the user. Unknown names create a person (merge duplicates with person_merge).
+    /// Pass null to clear; omit to keep — never guess.
+    #[schemars(default)]
+    author: Option<String>,
     /// Replaces the task's modules (of its project), by id or name (any number).
     /// Create them first with module_create. Requires the task to belong to a project.
     #[schemars(default)]
@@ -830,7 +900,9 @@ const TOOL_DEFS: &[ToolDef] = &[
                       \"superseded\" via knowledge_update (it stays searchable, unlike \"archived\"). \
                       Set modules (ids or names) to file the node under any number of the project's \
                       modules, e.g. a decision that concerns both \"frontend\" and \"authentication\". \
-                      To create a module use module_create, not node_type='module'.",
+                      To create a module use module_create, not node_type='module'. \
+                      Set author to who DECIDED it when known (e.g. \"Ana\", an email, or \"self\" \
+                      for the user) — created_by_name stays your model name (who recorded it).",
         schema_fn: || schema::<SaveArgs>(),
     },
     ToolDef {
@@ -848,6 +920,7 @@ const TOOL_DEFS: &[ToolDef] = &[
                       Use \"supersedes\" from a new decision node to the decision it replaces. \
                       Between modules: \"part_of\" groups (a module may be part of several; cycles are \
                       rejected), \"uses\" means the source relies on the target (e.g. checkout uses a helper). \
+                      \"maintains\" goes from a person to the module/node they look after. \
                       Check knowledge_edges first to avoid duplicates.",
         schema_fn: || schema::<LinkArgs>(),
     },
@@ -906,6 +979,26 @@ const TOOL_DEFS: &[ToolDef] = &[
         description: "Delete a module. Its member nodes and tasks are kept — they just stop \
                       belonging to it. Use only when the user asks.",
         schema_fn: || schema::<ModuleDeleteArgs>(),
+    },
+    // ── People ────────────────────────────────────────────────────────────────
+    ToolDef {
+        name: "person_list",
+        description: "List people (name, aliases, emails). With a project reference, only the people \
+                      who participate in it. People flagged auto_created came from an unknown author \
+                      name — check them for duplicates (person_merge).",
+        schema_fn: || schema::<PersonListArgs>(),
+    },
+    ToolDef {
+        name: "person_upsert",
+        description: "Create a person (omit id) or update one (name, aliases, emails). Use when the \
+                      user tells you who someone is, e.g. their git email or nickname.",
+        schema_fn: || schema::<PersonUpsertArgs>(),
+    },
+    ToolDef {
+        name: "person_merge",
+        description: "Merge a duplicate person into another: authorship and links move over, aliases \
+                      and emails are combined, the duplicate is deleted. Confirm with the user first.",
+        schema_fn: || schema::<PersonMergeArgs>(),
     },
     // ── Projects ──────────────────────────────────────────────────────────────
     ToolDef {
@@ -1178,6 +1271,10 @@ const MODULE_WRITE_TOOLS: &[&str] = &[
     "module_create", "module_update", "module_delete",
 ];
 
+const PEOPLE_WRITE_TOOLS: &[&str] = &[
+    "person_upsert", "person_merge",
+];
+
 const LEARNING_WRITE_TOOLS: &[&str] = &[
     "learning_save", "learning_update", "learning_delete",
 ];
@@ -1191,6 +1288,7 @@ fn tool_resource(name: &str) -> Option<&'static str> {
     if KNOWLEDGE_WRITE_TOOLS.contains(&name) { return Some("knowledge"); }
     if PROJECT_WRITE_TOOLS.contains(&name)   { return Some("projects"); }
     if MODULE_WRITE_TOOLS.contains(&name)    { return Some("modules"); }
+    if PEOPLE_WRITE_TOOLS.contains(&name)    { return Some("people"); }
     if KANBAN_WRITE_TOOLS.contains(&name)    { return Some("kanban"); }
     if LEARNING_WRITE_TOOLS.contains(&name)  { return Some("learnings"); }
     if SESSION_WRITE_TOOLS.contains(&name)   { return Some("sessions"); }
@@ -1390,6 +1488,46 @@ async fn resolve_module_filter(
     Ok(ids.into_iter().next())
 }
 
+/// Resolves an optional `author` write arg (creates unknown people).
+async fn author_arg(args: &Value, state: &AppState) -> Result<Option<String>, String> {
+    match args.get("author") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(r)) => crate::routes::people::resolve_author_ref(state, r).await
+            .map(Some).map_err(|e| e.to_string()),
+        Some(_) => Err("'author' must be a string".to_string()),
+    }
+}
+
+/// `author` on update tools: absent keeps, `null` clears, a string sets.
+async fn author_patch_arg(args: &Value, state: &AppState) -> Result<Option<Option<String>>, String> {
+    match args.get("author") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(_) => author_arg(args, state).await.map(Some),
+    }
+}
+
+/// Resolves an optional `author` filter arg without creating anyone.
+async fn author_filter_arg(args: &Value, state: &AppState) -> Result<Option<String>, String> {
+    let Some(raw) = args.get("author").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) else {
+        return Ok(None);
+    };
+    crate::routes::people::find_author_ref(state, raw).await
+        .map_err(|e| e.to_string())?
+        .map(Some)
+        .ok_or_else(|| format!("unknown person '{raw}' — see person_list"))
+}
+
+fn format_person(p: &elodyne_memory::Person) -> String {
+    let mut extra = Vec::new();
+    if p.is_self { extra.push("you".to_string()); }
+    if p.auto_created { extra.push("auto-created".to_string()); }
+    if !p.aliases.is_empty() { extra.push(format!("aliases: {}", p.aliases.join(", "))); }
+    if !p.emails.is_empty() { extra.push(format!("emails: {}", p.emails.join(", "))); }
+    let extra = if extra.is_empty() { String::new() } else { format!(" ({})", extra.join("; ")) };
+    format!("- [{}] {}{extra}", p.id, p.name)
+}
+
 /// Parses the `paths` arg of module_create / module_update.
 fn module_paths_arg(args: &Value) -> Result<Option<Vec<elodyne_memory::ModulePath>>, String> {
     match args.get("paths") {
@@ -1472,10 +1610,12 @@ async fn dispatch(
             let limit: usize = get::<u32>(&args, "limit").unwrap_or(10).min(50) as usize;
             let project_id = resolve_project_arg(&args, state).await?;
             let module_id = resolve_module_filter(&args, state, project_id.as_deref()).await?;
+            let author_id = author_filter_arg(&args, state).await?;
             let provider = state.embedding_provider.read().await.clone();
             let scope = elodyne_memory::SearchScope {
                 project_id: project_id.as_deref(),
                 module_id:  module_id.as_deref(),
+                author_id:  author_id.as_deref(),
             };
             let hits = store.search_hybrid(&query, user_id, limit, scope, provider)
                 .await.map_err(|e| e.to_string())?;
@@ -1500,9 +1640,20 @@ async fn dispatch(
                     let proj = node.project_id.as_deref()
                         .map(|p| format!(" | Project: {p}"))
                         .unwrap_or_default();
+                    let author = match node.author_id.as_deref() {
+                        Some(aid) => state.people.get(user_id, aid).await.ok().flatten()
+                            .map(|p| format!(" | Author: {} ({aid})", p.name))
+                            .unwrap_or_default(),
+                        None => String::new(),
+                    };
+                    let modules = if node.module_ids.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" | Modules: {}", node.module_ids.join(", "))
+                    };
                     Ok(format!(
-                        "# {}\n\nType: {} | Status: {} | Tags: {}{}\n\n{}",
-                        node.title, node.node_type, node.status, tags, proj, node.content
+                        "# {}\n\nType: {} | Status: {} | Tags: {}{}{}{}\n\n{}",
+                        node.title, node.node_type, node.status, tags, proj, author, modules, node.content
                     ))
                 }
             }
@@ -1561,6 +1712,7 @@ async fn dispatch(
 
             let module_refs = string_list_arg(&args, "modules")?.unwrap_or_default();
             let module_ids = resolve_modules(state, project_id.as_deref(), &module_refs).await?;
+            let author_id = author_arg(&args, state).await?;
 
             let embedding = crate::routes::knowledge::embed_node_text(state, &title, &content).await;
             let new_node = elodyne_memory::NewKnowledgeNode {
@@ -1575,6 +1727,7 @@ async fn dispatch(
                 project_id,
                 parent_id: parent_id.clone(),
                 module_ids,
+                author_id,
                 created_by: Some("agent".to_string()),
                 created_by_name,
                 agent_context,
@@ -1616,6 +1769,8 @@ async fn dispatch(
                 }
             };
 
+            let author_id = author_patch_arg(&args, state).await?;
+
             let embedding = crate::routes::knowledge::embed_for_update(
                 state, &id, title_arg.as_deref(), content_arg.as_deref(),
             ).await;
@@ -1632,6 +1787,7 @@ async fn dispatch(
                 project_id: None,
                 parent_id: get(&args, "parent_id"),
                 module_ids,
+                author_id,
             };
             let node = store.update_node(&id, patch).await.map_err(|e| e.to_string())?;
             Ok(format!("Updated: '{}' (id: {})", node.title, node.id))
@@ -1659,6 +1815,7 @@ async fn dispatch(
         "knowledge_list" => {
             let project_id = resolve_project_arg(&args, state).await?;
             let module_id = resolve_module_filter(&args, state, project_id.as_deref()).await?;
+            let author_id = author_filter_arg(&args, state).await?;
             let filter = elodyne_memory::NodeFilter {
                 user_id: Some(user_id.to_string()),
                 node_type: get(&args, "node_type"),
@@ -1667,6 +1824,7 @@ async fn dispatch(
                 title_contains: get(&args, "title_contains"),
                 project_id,
                 module_id,
+                author_id,
                 limit: get::<u32>(&args, "limit").map(|v| v as usize).or(Some(20)),
                 offset: get::<u32>(&args, "offset").map(|v| v as usize),
             };
@@ -1872,6 +2030,42 @@ async fn dispatch(
         }
 
         // ── Projects (master) ──────────────────────────────────────────────────
+
+        "person_list" => {
+            let project_id = resolve_project_arg(&args, state).await?;
+            crate::routes::people::self_person_id(state).await.map_err(|e| e.to_string())?;
+            let people = match project_id.as_deref() {
+                Some(pid) => state.people.list_for_project(user_id, pid).await,
+                None => state.people.list(user_id).await,
+            }.map_err(|e| e.to_string())?;
+            if people.is_empty() {
+                return Ok("No people found.".to_string());
+            }
+            let lines: Vec<String> = people.iter().map(format_person).collect();
+            Ok(format!("{} person(s):\n{}", people.len(), lines.join("\n")))
+        }
+
+        "person_upsert" => {
+            let input = elodyne_memory::PersonUpsert {
+                id:      get(&args, "id"),
+                name:    get(&args, "name"),
+                aliases: string_list_arg(&args, "aliases")?,
+                emails:  string_list_arg(&args, "emails")?,
+            };
+            let creating = input.id.is_none();
+            let person = state.people.upsert(user_id, input).await.map_err(|e| e.to_string())?;
+            let verb = if creating { "Created" } else { "Updated" };
+            Ok(format!("{verb} person:\n{}", format_person(&person)))
+        }
+
+        "person_merge" => {
+            let from: String = get(&args, "from").ok_or("missing 'from'")?;
+            let into: String = get(&args, "into").ok_or("missing 'into'")?;
+            let person = state.people.merge(user_id, &from, &into).await.map_err(|e| e.to_string())?;
+            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "knowledge");
+            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "kanban");
+            Ok(format!("Merged into:\n{}", format_person(&person)))
+        }
 
         "module_list" => {
             let project_id = require_project_arg(&args, state).await?;
@@ -2164,6 +2358,7 @@ async fn dispatch(
                 .unwrap_or_default();
 
             let module_id = resolve_module_filter(&args, state, project_id.as_deref()).await?;
+            let author_id = author_filter_arg(&args, state).await?;
 
             let filter = elodyne_memory::TaskFilter {
                 project_id:  project_id.as_deref(),
@@ -2171,6 +2366,7 @@ async fn dispatch(
                 priority:    priority.as_deref(),
                 tags:        if tags.is_empty() { None } else { Some(&tags) },
                 module_id:   module_id.as_deref(),
+                author_id:   author_id.as_deref(),
                 limit:       Some(limit),
             };
             let tasks = state.tasks.list_tasks_filtered(user_id, filter)
@@ -2232,6 +2428,7 @@ async fn dispatch(
 
             let module_refs = string_list_arg(&args, "modules")?.unwrap_or_default();
             let module_ids = resolve_modules(state, project_id.as_deref(), &module_refs).await?;
+            let author_id = author_arg(&args, state).await?;
 
             let input = elodyne_memory::NewKanbanTask {
                 user_id:         user_id.to_string(),
@@ -2243,6 +2440,7 @@ async fn dispatch(
                 priority:        get(&args, "priority"),
                 due_date:        get(&args, "due_date"),
                 module_ids,
+                author_id,
                 created_by:      Some("agent".to_string()),
                 created_by_name: get(&args, "created_by_name"),
                 agent_context:   get(&args, "agent_context"),
@@ -2298,6 +2496,8 @@ async fn dispatch(
                 }
             };
 
+            let author_id = author_patch_arg(&args, state).await?;
+
             let patch = elodyne_memory::PatchKanbanTask {
                 title:       get(&args, "title"),
                 description: if args.get("description").is_some() { Some(get(&args, "description")) } else { None },
@@ -2307,6 +2507,7 @@ async fn dispatch(
                 due_date:    if args.get("due_date").is_some() { Some(get(&args, "due_date")) } else { None },
                 project_id:  resolved_project_id,
                 module_ids,
+                author_id,
             };
             match state.tasks.update_task(&id, user_id, patch)
                 .await.map_err(|e| e.to_string())?

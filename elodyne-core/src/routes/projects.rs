@@ -300,6 +300,7 @@ async fn find_or_create_hub(state: &AppState) -> Result<elodyne_memory::Knowledg
         properties:      serde_json::Value::Object(Default::default()),
         embedding:       None,
         module_ids:      Vec::new(),
+        author_id:       None,
         created_by:      Some("system".to_string()),
         created_by_name: None,
         agent_context:   None,

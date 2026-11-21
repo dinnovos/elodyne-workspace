@@ -33,6 +33,8 @@ pub struct ListTasksQuery {
     pub tags:        Option<String>,
     /// Only tasks belonging to this module (`knowledge_node:<uuid>`).
     pub module_id:   Option<String>,
+    /// Only tasks authored by this person (`knowledge_node:<uuid>`).
+    pub author_id:   Option<String>,
     pub limit:       Option<usize>,
 }
 
@@ -56,6 +58,8 @@ pub struct CreateTaskBody {
     /// Modules of the task's project, by id or name.
     #[serde(default)]
     pub module_ids:      Vec<String>,
+    /// Who does / owns it: person id, email, name or "self". Defaults to the user.
+    pub author:          Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,7 +73,19 @@ pub struct UpdateTaskBody {
     pub project_id:  Option<Option<String>>,
     /// Replaces the task's modules (ids or names of modules in the task's project).
     pub module_ids:  Option<Vec<String>>,
+    /// Person reference; `null` clears the author.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub author:      Option<Option<String>>,
 }
+
+/// Distinguishes an absent field (`None`) from an explicit `null` (`Some(None)`).
+fn deserialize_double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
 
 #[derive(Debug, Deserialize)]
 pub struct MoveTaskBody {
@@ -144,6 +160,7 @@ pub async fn list_tasks(
         priority:    q.priority.as_deref(),
         tags:        if tags.is_empty() { None } else { Some(&tags) },
         module_id:   q.module_id.as_deref(),
+        author_id:   q.author_id.as_deref(),
         limit:       q.limit,
     };
     match state.tasks.list_tasks_filtered(&state.user_id, filter).await {
@@ -178,6 +195,14 @@ pub async fn create_task(
         Ok(ids) => ids,
         Err(e) => return unprocessable(&e.to_string()).into_response(),
     };
+    let author_id = match body.author.as_deref() {
+        Some(reference) => crate::routes::people::resolve_author_ref(&state, reference).await,
+        None => crate::routes::people::self_person_id(&state).await,
+    };
+    let author_id = match author_id {
+        Ok(id) => Some(id),
+        Err(e) => return unprocessable(&e.to_string()).into_response(),
+    };
 
     let input = NewKanbanTask {
         user_id:         state.user_id.clone(),
@@ -189,6 +214,7 @@ pub async fn create_task(
         priority:        body.priority,
         due_date:        body.due_date,
         module_ids,
+        author_id,
         created_by:      body.created_by,
         created_by_name: body.created_by_name,
         agent_context:   body.agent_context,
@@ -226,6 +252,15 @@ pub async fn update_task(
         }
     };
 
+    let author_id = match body.author {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(reference)) => match crate::routes::people::resolve_author_ref(&state, &reference).await {
+            Ok(id) => Some(Some(id)),
+            Err(e) => return unprocessable(&e.to_string()).into_response(),
+        },
+    };
+
     let patch = PatchKanbanTask {
         title:       body.title.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
         description: body.description,
@@ -235,6 +270,7 @@ pub async fn update_task(
         due_date:    body.due_date,
         project_id:  body.project_id,
         module_ids,
+        author_id,
     };
 
     match state.tasks.update_task(&id, &state.user_id, patch).await {

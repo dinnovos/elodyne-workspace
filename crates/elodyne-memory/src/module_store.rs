@@ -322,6 +322,7 @@ impl ModuleStore {
             project_id:      Some(input.project_id),
             parent_id:       None,
             module_ids:      Vec::new(),
+            author_id:       None,
             created_by:      input.created_by,
             created_by_name: input.created_by_name,
             agent_context:   None,
@@ -482,7 +483,7 @@ mod tests {
             title: title.into(), content: String::new(), node_type: NodeType::Decision,
             tags: vec![], aliases: vec![], properties: serde_json::json!({}), embedding: None,
             user_id: UID.into(), project_id: Some(project.into()), parent_id: None, module_ids,
-            created_by: None, created_by_name: None, agent_context: None,
+            author_id: None, created_by: None, created_by_name: None, agent_context: None,
         }
     }
 

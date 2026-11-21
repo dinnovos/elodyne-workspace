@@ -136,6 +136,8 @@ pub struct ListNodesQuery {
     pub project_id: Option<String>,
     /// Only nodes belonging to this module (`knowledge_node:<uuid>`).
     pub module_id: Option<String>,
+    /// Only nodes authored by this person (`knowledge_node:<uuid>`).
+    pub author_id: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
 }
@@ -147,6 +149,7 @@ pub struct SearchQuery {
     pub limit: Option<usize>,
     pub project_id: Option<String>,
     pub module_id: Option<String>,
+    pub author_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -173,6 +176,8 @@ pub struct CreateNodeRequest {
     pub parent_id: Option<String>,
     /// Modules of the node's project, by id or name.
     pub module_ids: Option<Vec<String>>,
+    /// Who decided / did it: person id, email, name or "self". Defaults to the user.
+    pub author: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -188,7 +193,19 @@ pub struct UpdateNodeRequest {
     pub parent_id: Option<String>,
     /// Replaces the node's modules (ids or names of modules in the node's project).
     pub module_ids: Option<Vec<String>>,
+    /// Person reference; `null` clears the author.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub author: Option<Option<String>>,
 }
+
+/// Distinguishes an absent field (`None`) from an explicit `null` (`Some(None)`).
+fn deserialize_double_option<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(Some)
+}
+
 
 #[derive(Debug, Deserialize)]
 pub struct CreateLinkRequest {
@@ -224,6 +241,7 @@ pub async fn list_nodes(
         title_contains: q.title_contains,
         project_id: q.project_id,
         module_id: q.module_id,
+        author_id: q.author_id,
         limit,
         offset: q.offset,
     };
@@ -268,6 +286,15 @@ pub async fn create_node(
         Ok(ids) => ids,
         Err(e) => return bad_request(e).into_response(),
     };
+    // What the user creates in the UI is theirs unless another author is named.
+    let author_id = match body.author.as_deref() {
+        Some(reference) => crate::routes::people::resolve_author_ref(&state, reference).await,
+        None => crate::routes::people::self_person_id(&state).await,
+    };
+    let author_id = match author_id {
+        Ok(id) => Some(id),
+        Err(e) => return bad_request(e).into_response(),
+    };
     let title = body.title;
     let content = body.content.unwrap_or_default();
     let embedding = embed_node_text(&state, &title, &content).await;
@@ -283,6 +310,7 @@ pub async fn create_node(
         project_id: body.project_id,
         parent_id: body.parent_id,
         module_ids,
+        author_id,
         created_by: None,
         created_by_name: None,
         agent_context: None,
@@ -356,6 +384,15 @@ pub async fn update_node(
         }
     };
 
+    let author_id = match body.author {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(reference)) => match crate::routes::people::resolve_author_ref(&state, &reference).await {
+            Ok(id) => Some(Some(id)),
+            Err(e) => return bad_request(e).into_response(),
+        },
+    };
+
     let embedding = embed_for_update(&state, &id, body.title.as_deref(), body.content.as_deref()).await;
 
     let patch = NodePatch {
@@ -370,6 +407,7 @@ pub async fn update_node(
         project_id: body.project_id,
         parent_id: body.parent_id,
         module_ids,
+        author_id,
     };
     match state.store.update_node(&id, patch).await {
         Ok(node) => {
@@ -499,7 +537,11 @@ pub async fn search_nodes(
     let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
     let limit = q.limit.unwrap_or(10).clamp(1, 50);
     let provider = state.embedding_provider.read().await.clone();
-    let scope = SearchScope { project_id: q.project_id.as_deref(), module_id: q.module_id.as_deref() };
+    let scope = SearchScope {
+        project_id: q.project_id.as_deref(),
+        module_id:  q.module_id.as_deref(),
+        author_id:  q.author_id.as_deref(),
+    };
     match state.store.search_hybrid(&query, &uid, limit, scope, provider).await {
         Ok(hits) => {
             let results: Vec<SearchHitResponse> = hits

@@ -77,6 +77,7 @@ DEFINE FIELD user_id       ON TABLE knowledge_node TYPE string;
 DEFINE FIELD project_id    ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD parent_id     ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD module_ids    ON TABLE knowledge_node TYPE array<string> DEFAULT [];
+DEFINE FIELD author_id     ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD created_by      ON TABLE knowledge_node TYPE string DEFAULT 'user';
 DEFINE FIELD created_by_name ON TABLE knowledge_node TYPE option<string>;
 DEFINE FIELD agent_context   ON TABLE knowledge_node TYPE option<string>;
@@ -92,6 +93,7 @@ DEFINE INDEX kn_tags_idx      ON TABLE knowledge_node FIELDS tags;
 DEFINE INDEX kn_project_idx   ON TABLE knowledge_node FIELDS project_id;
 DEFINE INDEX kn_parent_idx    ON TABLE knowledge_node FIELDS parent_id;
 DEFINE INDEX kn_module_idx    ON TABLE knowledge_node FIELDS module_ids;
+DEFINE INDEX kn_author_idx    ON TABLE knowledge_node FIELDS author_id;
 
 DEFINE ANALYZER kn_analyzer TOKENIZERS class FILTERS lowercase, ascii;
 DEFINE INDEX kn_title_fts   ON TABLE knowledge_node
@@ -339,6 +341,10 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
     // Migration 006 — project foundations: projects get a `roots` list (their legacy
     // `path` becomes the primary root) and every node gets an explicit `module_ids` list.
     run_migration_006_project_foundations(&db).await?;
+
+    // Migration 007 — people: every user gets their own person, and what they created
+    // themselves is attributed to it. Agent-created nodes stay "unknown author".
+    run_migration_007_people(&db).await?;
 
     db.query(AGENT_LEARNINGS_SCHEMA)
         .await
@@ -685,6 +691,75 @@ async fn run_migration_006_project_foundations(db: &Surreal<Db>) -> Result<(), M
     Ok(())
 }
 
+/// Migration 007: people (docs/design/phase-1-project-foundations.md §8).
+///
+/// For each user owning nodes: create their self person (named after the `users:local`
+/// profile) if missing, and attribute to it the nodes they created themselves
+/// (`created_by = 'user'`, no author yet). Agent-created nodes keep `author_id = NONE`:
+/// guessing who decided them would invent history.
+///
+/// Idempotent: sentinel `_schema_meta:007_people` prevents re-running.
+async fn run_migration_007_people(db: &Surreal<Db>) -> Result<(), MemoryError> {
+    #[derive(serde::Deserialize)]
+    struct Applied {
+        #[allow(dead_code)]
+        applied_at: surrealdb::sql::Datetime,
+    }
+
+    let mut res = db
+        .query("SELECT applied_at FROM _schema_meta:`007_people`")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 007 check failed: {e}")))?;
+    let applied: Vec<Applied> = res
+        .take(0)
+        .map_err(|e| MemoryError::Storage(format!("migration 007 check deserialize: {e}")))?;
+    if !applied.is_empty() {
+        return Ok(());
+    }
+
+    tracing::info!("running migration 007_people");
+
+    let mut res = db
+        .query(
+            "RETURN array::distinct((SELECT VALUE user_id FROM knowledge_node));
+             SELECT VALUE name FROM users:local;",
+        )
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 007 lookup failed: {e}")))?;
+    let user_ids: Vec<String> = res
+        .take(0)
+        .map_err(|e| MemoryError::Storage(format!("migration 007 users deserialize: {e}")))?;
+    let profile_names: Vec<Option<String>> = res
+        .take(1)
+        .map_err(|e| MemoryError::Storage(format!("migration 007 profile deserialize: {e}")))?;
+    let self_name = profile_names.into_iter().flatten()
+        .find(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| crate::person_store::DEFAULT_SELF_NAME.to_string());
+
+    let people = crate::person_store::PersonStore::new(std::sync::Arc::new(db.clone()));
+    for uid in user_ids {
+        let me = people.ensure_self(&uid, &self_name).await?;
+        db.query(
+            "UPDATE knowledge_node SET author_id = $me
+             WHERE user_id = $uid AND created_by = 'user' AND author_id = NONE
+               AND node_type != 'person'
+             RETURN NONE",
+        )
+        .bind(("me", me.id))
+        .bind(("uid", uid))
+        .await
+        .and_then(surrealdb::Response::check)
+        .map_err(|e| MemoryError::Storage(format!("migration 007 backfill failed: {e}")))?;
+    }
+
+    db.query("CREATE _schema_meta:`007_people` SET applied_at = time::now()")
+        .await
+        .map_err(|e| MemoryError::Storage(format!("migration 007 mark failed: {e}")))?;
+
+    tracing::info!("migration 007_people done");
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // HNSW vector index helpers
 // ---------------------------------------------------------------------------
@@ -870,5 +945,53 @@ mod tests {
         assert_eq!(root.role, crate::project_roots::RootRole::Primary);
         assert!(!root.index_documents, "document indexing stays opt-in");
         assert!(rows[1].roots.is_empty());
+    }
+
+    #[tokio::test]
+    async fn migration_007_attributes_user_created_nodes_to_the_self_person() {
+        let dir = TempDir::new().unwrap();
+        let db = open_surreal_connection(dir.path()).await.unwrap();
+
+        db.query(
+            "CREATE users:local CONTENT { name: 'Jorge', onboarding_completed: true,
+                 created_at: time::now(), updated_at: time::now() };
+             CREATE knowledge_node CONTENT {
+                 title: 'Mine', content: '', node_type: 'decision', status: 'active', tags: [],
+                 aliases: [], properties: {}, user_id: 'alice', created_by: 'user',
+                 created_at: time::now(), updated_at: time::now()
+             };
+             CREATE knowledge_node CONTENT {
+                 title: 'By Claude', content: '', node_type: 'decision', status: 'active', tags: [],
+                 aliases: [], properties: {}, user_id: 'alice', created_by: 'agent',
+                 created_at: time::now(), updated_at: time::now()
+             };
+             DELETE _schema_meta:`007_people`;",
+        )
+        .await
+        .and_then(surrealdb::Response::check)
+        .unwrap();
+
+        run_migration_007_people(&db).await.unwrap();
+        run_migration_007_people(&db).await.unwrap();
+
+        let people = crate::person_store::PersonStore::new(db.clone());
+        let me = people.get_self("alice").await.unwrap().expect("self person created");
+        assert_eq!(me.name, "Jorge");
+        assert_eq!(people.list("alice").await.unwrap().len(), 1, "idempotent");
+
+        #[derive(serde::Deserialize)]
+        struct Row {
+            title: String,
+            author_id: Option<String>,
+        }
+        let rows: Vec<Row> = db
+            .query("SELECT title, author_id FROM knowledge_node WHERE node_type = 'decision' ORDER BY title")
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        assert_eq!(rows[0].title, "By Claude");
+        assert_eq!(rows[0].author_id, None, "agent-created stays unknown");
+        assert_eq!(rows[1].author_id.as_deref(), Some(me.id.as_str()));
     }
 }

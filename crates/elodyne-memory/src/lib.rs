@@ -17,6 +17,7 @@ pub mod canvas_settings;
 pub mod project_store;
 pub mod project_roots;
 pub mod module_store;
+pub mod person_store;
 pub mod task_store;
 pub mod knowledge_store;
 pub mod span_buffer;
@@ -41,6 +42,7 @@ pub use project_store::{
     ProjectStore, ResolveError,
 };
 pub use project_roots::{NewProjectRoot, ProjectRoot, ProjectRootPatch, RootRole};
+pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};
 pub use module_store::{
     Module, ModuleOverview, ModulePatch, ModulePath, ModuleRelation, ModuleStore, NewModule,
 };

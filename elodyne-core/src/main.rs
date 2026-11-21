@@ -33,7 +33,7 @@ mod local_only;
 mod routes;
 mod state;
 
-use routes::{admin, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, modules, projects, settings, terminal, users, work_sessions};
+use routes::{admin, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -71,6 +71,7 @@ async fn main() -> anyhow::Result<()> {
     let app_settings    = Arc::new(elodyne_memory::AppSettingsStore::new(surreal.clone()));
     let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
     let modules         = Arc::new(elodyne_memory::ModuleStore::new(surreal.clone(), (*store).clone()));
+    let people          = Arc::new(elodyne_memory::PersonStore::new(surreal.clone()));
     let tasks           = Arc::new(elodyne_memory::TaskStore::new(surreal.clone()));
     let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal.clone()));
     let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal.clone()));
@@ -83,6 +84,7 @@ async fn main() -> anyhow::Result<()> {
         app_settings,
         projects,
         modules,
+        people,
         tasks,
         learnings,
         users: users_store,
@@ -139,6 +141,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/roots/{root_id}", axum::routing::patch(projects::update_root).delete(projects::remove_root))
         .route("/api/v1/projects/{id}/modules",    get(modules::list).post(modules::create))
         .route("/api/v1/modules/{id}",             axum::routing::patch(modules::update).delete(modules::delete))
+        .route("/api/v1/people",                   get(people::list).post(people::create))
+        .route("/api/v1/people/{id}",              axum::routing::patch(people::update))
+        .route("/api/v1/people/{id}/merge",        post(people::merge))
         // Tasks (flat — individual knowledge_node records with node_type='task')
         .route("/api/v1/tasks",              get(kanban::list_tasks).post(kanban::create_task))
         .route("/api/v1/tasks/tags",         get(kanban::list_tags))

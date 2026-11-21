@@ -236,6 +236,7 @@ knowledge_search / read / save / update / link / delete / list / edges / unlink 
 project_list / create / update / delete / resolve / get_claude_md / setup_agents
 project_folder_add / project_folder_update / project_folder_remove
 module_list / module_create / module_update / module_delete
+person_list / person_upsert / person_merge
 kanban_list_tasks / get_task / create_task / update_task / move_task / delete_task / next_task
 learning_save / list / search / update / delete
 session_save / list / read / delete
@@ -254,6 +255,11 @@ Design: `docs/design/phase-1-project-foundations.md`.
   node/task (many-to-many) — always resolve refs with `ModuleStore::resolve_module_refs`
   (same-project check). Module ↔ module relations are `part_of` (DAG, cycle-checked in
   `create_link`) and `uses` links. Moving a node/task to another project clears its modules.
+- **People**: `node_type = 'person'`, no project. `author_id` (who decided/did it) is
+  separate from `created_by`/`created_by_name` (who recorded it). Resolve write refs with
+  `PersonStore::resolve_author` (auto-creates unknown names) and filter refs with
+  `PersonStore::find` (never creates). UI-created nodes/tasks default to the self person;
+  agent-created ones stay unknown unless `author` is given. `maintains` links start at a person.
 
 Adding a new MCP tool requires:
 1. A schema struct in `mcp.rs` (with `#[allow(dead_code)]`)
