@@ -242,7 +242,10 @@ cycles) and `uses` links.
 What actually happened in a project, read **read-only** from the git history of its folder:
 commits and merges by everyone, linked to people (by git email) and to modules (by their path
 globs), plus the active branches — who is working on what. Nobody has to record anything for
-their work to show up. The Kanban's **Actividad** tab shows it as a timeline.
+their work to show up. The Kanban's **Actividad** tab shows it as a timeline, and the
+**Panorama** tab (the default of a project) sums it up: goal progress, what needs attention
+(goals with two people on them, stalled goals, the review inbox), what others did since your
+last visit, and your own work that went quiet.
 
 | Tool | Description |
 |------|-------------|

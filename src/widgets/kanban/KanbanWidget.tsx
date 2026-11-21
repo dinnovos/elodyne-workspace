@@ -26,6 +26,7 @@ import { ProjectGraphTab } from "./ProjectGraphTab";
 import { ProjectHubTab }   from "./ProjectHubTab";
 import { ProjectStructureTab } from "./ProjectStructureTab";
 import { ActivityTab } from "./ActivityTab";
+import { PanoramaTab } from "./PanoramaTab";
 import { ProjectStructureContext, useProjectStructure, useStructureContext } from "../_shared/structure/useProjectStructure";
 import { ModuleChips, ModulePicker, PersonBadge, PersonPicker } from "../_shared/structure/StructureBits";
 import { pickFolder } from "../_shared/structure/pickFolder";
@@ -1016,11 +1017,11 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
   const rootRef   = useRef<HTMLDivElement>(null);
   const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  type ProjectTab = "tareas" | "estructura" | "actividad" | "grafo" | "info";
+  type ProjectTab = "panorama" | "tareas" | "estructura" | "actividad" | "grafo" | "info";
 
   const [isNarrow,         setIsNarrow]         = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [projectTab,       setProjectTab]       = useState<ProjectTab>("tareas");
+  const [projectTab,       setProjectTab]       = useState<ProjectTab>("panorama");
   const [agentActive,      setAgentActive]      = useState(false);
   const [showCreateModal,  setShowCreateModal]  = useState(false);
   const [activeTab,        setActiveTab]        = useState<TaskStatus>("todo");
@@ -1225,6 +1226,8 @@ export function KanbanWidget({ id, config }: WidgetProps) {
   const selectedProject = kanban.selectedProjectId
     ? kanban.projects.find(p => p.id === kanban.selectedProjectId) ?? null
     : null;
+  // Without a project there is nothing to show a panorama of: the board is the only view.
+  const effectiveTab: ProjectTab = selectedProject ? projectTab : "tareas";
 
   async function handleRunAgent() {
     if (!selectedProject) return;
@@ -1301,13 +1304,14 @@ export function KanbanWidget({ id, config }: WidgetProps) {
           {/* Project-level tabs — only when a project is selected */}
           {selectedProject ? (
             <div className="km-project-tabs">
-              {(["tareas", "estructura", "actividad", "grafo", "info"] as const).map(tab => (
+              {(["panorama", "tareas", "estructura", "actividad", "grafo", "info"] as const).map(tab => (
                 <button
                   key={tab}
-                  className={`km-project-tab${projectTab === tab ? " km-project-tab--active" : ""}`}
+                  className={`km-project-tab${effectiveTab === tab ? " km-project-tab--active" : ""}`}
                   onClick={() => setProjectTab(tab)}
                 >
-                  {tab === "tareas"     ? "Tareas"     :
+                  {tab === "panorama"   ? "Panorama"   :
+                   tab === "tareas"     ? "Tareas"     :
                    tab === "estructura" ? "Estructura" :
                    tab === "actividad"  ? "Actividad"  :
                    tab === "grafo"      ? "Grafo"      :
@@ -1347,7 +1351,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
           )}
 
           <div className="km-header-right">
-            {projectTab === "tareas" && totalCards > 0 && (
+            {effectiveTab === "tareas" && totalCards > 0 && (
               <span className="km-global-stat">
                 <span className="km-global-done">{doneCards}</span>
                 <span className="km-global-sep">/</span>
@@ -1372,7 +1376,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
                 ▶
               </button>
             )}
-            {projectTab === "tareas" && (
+            {effectiveTab === "tareas" && (
               <button
                 className="km-header-add"
                 title="Nueva tarea"
@@ -1384,23 +1388,28 @@ export function KanbanWidget({ id, config }: WidgetProps) {
           </div>
         </div>
 
+        {/* Tab: Panorama */}
+        {effectiveTab === "panorama" && selectedProject && (
+          <PanoramaTab project={selectedProject} structure={structure} onOpenTab={setProjectTab} />
+        )}
+
         {/* Tab: Estructura */}
-        {projectTab === "estructura" && selectedProject && (
+        {effectiveTab === "estructura" && selectedProject && (
           <ProjectStructureTab project={selectedProject} structure={structure} tasks={kanban.visibleTasks} />
         )}
 
         {/* Tab: Actividad */}
-        {projectTab === "actividad" && selectedProject && (
+        {effectiveTab === "actividad" && selectedProject && (
           <ActivityTab project={selectedProject} structure={structure} />
         )}
 
         {/* Tab: Grafo */}
-        {projectTab === "grafo" && selectedProject && (
+        {effectiveTab === "grafo" && selectedProject && (
           <ProjectGraphTab projectId={selectedProject.id} />
         )}
 
         {/* Tab: Info */}
-        {projectTab === "info" && selectedProject && (
+        {effectiveTab === "info" && selectedProject && (
           <ProjectHubTab
             project={selectedProject}
             onPathSaved={pid => void kanban.setupAgents(pid)}
@@ -1408,7 +1417,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
         )}
 
         {/* Tab: Tareas (default board view) */}
-        {projectTab === "tareas" && (
+        {effectiveTab === "tareas" && (
           <>
             {projectAgentSlots.length > 0 && (() => {
               const allOps = projectAgentSlots.flatMap(s => Object.values(s.progress));
