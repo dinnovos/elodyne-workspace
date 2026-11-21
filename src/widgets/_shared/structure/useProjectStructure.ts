@@ -57,7 +57,15 @@ export function useProjectStructure(projectId: string | null) {
       setPeople(ppl ?? []);
       setParticipantIds(new Set((participants ?? []).map(p => p.id)));
     } catch (e) {
-      setError(errorText(e));
+      const message = errorText(e);
+      // The project was just deleted (its desktop is about to close): nothing to show,
+      // and not an error worth surfacing.
+      if (requested && message.includes("not found")) {
+        setOverview(EMPTY_OVERVIEW);
+        setParticipantIds(new Set());
+        return;
+      }
+      setError(message);
     }
   }, []);
 

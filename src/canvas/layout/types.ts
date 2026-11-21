@@ -22,6 +22,18 @@ export interface BackgroundWidgetConfig {
 export interface CanvasTab {
   id: string;
   label: string;
+  /**
+   * Project this desktop belongs to (at most one desktop per project). Its widgets are
+   * scoped to that project. Absent for free desktops like "Principal".
+   */
+  projectId?: string;
+  /** The user renamed this project desktop: its label no longer follows the project name. */
+  customLabel?: boolean;
+  /**
+   * Closed project desktop: hidden from the tab bar but its layout is kept, so reopening
+   * the project brings it back as it was. Free desktops are removed instead.
+   */
+  hidden?: boolean;
   backgroundWidget?: BackgroundWidgetConfig;
   widgets: WidgetRecord[];
   viewport: ViewportState;

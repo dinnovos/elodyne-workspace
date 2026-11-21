@@ -267,3 +267,33 @@
   height: 14px;
   fill: currentColor;
 }
+
+/* ── Project desktops ───────────────────────────────────────────────────────── */
+
+.ct-project-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ct-add-menu { min-width: 200px; }
+
+.ct-project-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.ct-project-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.ct-project-open {
+  font-size: 8px;
+  color: var(--success);
+}

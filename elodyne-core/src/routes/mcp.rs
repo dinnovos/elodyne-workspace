@@ -774,6 +774,17 @@ struct CanvasSetLayoutArgs {
 
 #[allow(dead_code)]
 #[derive(schemars::JsonSchema)]
+struct CanvasOpenProjectArgs {
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
 struct CanvasSendEventArgs {
     /// Event type. Allowed values:
     /// "chat.inject"    — inject a message into the chat widget;
@@ -1181,6 +1192,14 @@ const TOOL_DEFS: &[ToolDef] = &[
                       x, y, w, h, window_state (normal|minimized|maximized). \
                       Omit widgets to change only theme/background.",
         schema_fn: || schema::<CanvasSetLayoutArgs>(),
+    },
+    ToolDef {
+        name: "canvas_open_project",
+        description: "Show a project's desktop in Elodyne: every project has one desktop whose \
+                      widgets (Kanban, knowledge graph) are scoped to it. The first time, it is \
+                      created with the project's Kanban and graph; afterwards it reopens as the user \
+                      left it. Use when the user asks to open or look at a project.",
+        schema_fn: || schema::<CanvasOpenProjectArgs>(),
     },
     ToolDef {
         name: "canvas_send_event",
@@ -2009,6 +2028,24 @@ async fn dispatch(
                 Ok("Layout saved. No desktop client connected — will apply when it connects.".to_string())
             } else {
                 Ok(format!("Layout sent to {clients} client(s)."))
+            }
+        }
+
+        "canvas_open_project" => {
+            let project_id = require_project_arg(&args, state).await?;
+            let project = state.projects.get(&project_id).await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("project '{project_id}' not found"))?;
+            let msg = json!({
+                "type": "event",
+                "event_type": "project.open",
+                "payload": { "project_id": project.id, "name": project.name },
+            }).to_string();
+            let clients = state.canvas_channel.send(msg).unwrap_or(0);
+            if clients == 0 {
+                Err("No desktop client connected.".to_string())
+            } else {
+                Ok(format!("Opened the desktop of '{}'.", project.name))
             }
         }
 

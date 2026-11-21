@@ -10,7 +10,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { apiGet } from "../../lib/api/client";
 import { updateNode } from "./api";
 import type { Project } from "../../lib/types/project";
-import { useDesktopStore } from "../../canvas/layout/store";
+import { useDesktopProjectId, useDesktopStore } from "../../canvas/layout/store";
 import "./KnowledgeWidget.css";
 
 // ── Draft helpers (localStorage) ─────────────────────────────────────────────
@@ -81,7 +81,8 @@ class KnowledgeErrorBoundary extends Component<
 
 export function KnowledgeWidget({ id, config }: WidgetProps) {
   const userId = (config.userId as string | undefined) ?? "default";
-  const kg = useKnowledge(userId);
+  // On a project's desktop the graph shows only that project.
+  const kg = useKnowledge(userId, useDesktopProjectId());
   const { state, searchNodes, selectNode, createNodeDirect, loadGraph } = kg;
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
   const [graphModal, setGraphModal] = useState(false);

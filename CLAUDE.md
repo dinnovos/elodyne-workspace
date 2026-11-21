@@ -240,7 +240,7 @@ person_list / person_upsert / person_merge
 kanban_list_tasks / get_task / create_task / update_task / move_task / delete_task / next_task
 learning_save / list / search / update / delete
 session_save / list / read / delete
-canvas_get_state / canvas_set_layout / canvas_send_event
+canvas_get_state / canvas_set_layout / canvas_send_event / canvas_open_project
 terminal_exec
 ```
 

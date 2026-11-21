@@ -15,7 +15,7 @@ import type { WidgetProps } from "../../canvas/registry/types";
 import { useWidgetReport } from "../../canvas/hooks/useWidgetReport";
 import { useKanban } from "./useKanban";
 import { useAgentPresence, type AgentSlot } from "../../canvas/sync/agentPresenceStore";
-import { useDesktopStore } from "../../canvas/layout/store";
+import { useDesktopProjectId, useDesktopStore } from "../../canvas/layout/store";
 import { getSystemInfo } from "../../lib/api/systemInfo";
 import {
   COLUMNS, PRIORITY_META,
@@ -912,6 +912,12 @@ function ProjectSidebar({
               style={{ position: "fixed", left: menuAnchor.x, top: menuAnchor.y, zIndex: 99999 }}
               onPointerDown={e => e.stopPropagation()}
             >
+              <button
+                className="km-nav-menu-item"
+                onClick={() => { useDesktopStore.getState().openProjectDesktop(p.id, p.name); setMenuAnchor(null); }}
+              >
+                ▣ Abrir escritorio del proyecto
+              </button>
               <button className="km-nav-menu-item" onClick={() => { setEditingProject(p); setMenuAnchor(null); }}>
                 ✎ Editar proyecto
               </button>
@@ -998,6 +1004,13 @@ export function KanbanWidget({ id, config }: WidgetProps) {
   const initialProjectId = config.initialProjectId as string | undefined;
   const kanban = useKanban(initialProjectId);
   const { bringToFront } = useDesktopStore();
+  // On a project's desktop the board is locked to that project and the project list hides.
+  const desktopProjectId = useDesktopProjectId();
+  useEffect(() => {
+    if (desktopProjectId && kanban.selectedProjectId !== desktopProjectId) {
+      kanban.selectProject(desktopProjectId);
+    }
+  }, [desktopProjectId, kanban.selectedProjectId, kanban.selectProject]); // eslint-disable-line react-hooks/exhaustive-deps
   const allAgentSlots = useAgentPresence(s => s.agentSlots);
 
   const rootRef   = useRef<HTMLDivElement>(null);
@@ -1071,12 +1084,14 @@ export function KanbanWidget({ id, config }: WidgetProps) {
     function handler(e: Event) {
       const projectId = (e as CustomEvent<{ projectId: string }>).detail?.projectId;
       if (!projectId) return;
+      // A project desktop's board stays on its own project.
+      if (desktopProjectId && projectId !== desktopProjectId) return;
       kanban.selectProject(projectId);
       bringToFront(id);
     }
     window.addEventListener("kanban:select-project", handler);
     return () => window.removeEventListener("kanban:select-project", handler);
-  }, [id, kanban.selectProject, bringToFront]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, kanban.selectProject, bringToFront, desktopProjectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync localTasks when server state changes (but not during drag)
   useEffect(() => {
@@ -1204,7 +1219,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
   }
 
   const visibleColumns = isNarrow ? COLUMNS.filter(c => c.id === activeTab) : COLUMNS;
-  const hasSidebar     = !isNarrow;
+  const hasSidebar     = !isNarrow && !desktopProjectId;
 
   const selectedProject = kanban.selectedProjectId
     ? kanban.projects.find(p => p.id === kanban.selectedProjectId) ?? null

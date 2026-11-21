@@ -178,6 +178,15 @@ function handleEvent(eventType: string, payload: unknown): void {
       break;
     }
 
+    case "project.open": {
+      // An agent asked to show a project's desktop (MCP canvas_open_project).
+      const p = payload as { project_id?: unknown; name?: unknown } | null;
+      if (typeof p?.project_id === "string" && typeof p.name === "string") {
+        useDesktopStore.getState().openProjectDesktop(p.project_id, p.name);
+      }
+      break;
+    }
+
     case "system.reset": {
       // Server wiped the DB — clear ALL persisted frontend state then reload.
       // 1. Nuke every elodyne:* key and any kg-draft:* keys from localStorage.

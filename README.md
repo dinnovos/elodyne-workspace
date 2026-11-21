@@ -250,13 +250,19 @@ person (flagged `auto_created`) so an attribution is never lost; fix duplicates 
 | `person_upsert` | Create or update a person (name, aliases, emails) |
 | `person_merge` | Merge a duplicate into another person (authorship and links move over) |
 
-### Canvas (3 tools)
+### Canvas (4 tools)
 
 | Tool | Description |
 |------|-------------|
 | `canvas_get_state` | Read current canvas state (widgets, viewport, widget states) |
 | `canvas_set_layout` | Declaratively set theme, background, and widget positions |
 | `canvas_send_event` | Send a real-time event (`chat.inject`, `data.changed`, etc.) |
+| `canvas_open_project` | Show a project's desktop (created on first use with its Kanban and graph) |
+
+Every project has its own desktop: open it from the **+** of the desktop bar or a project's
+**⋮** menu. Its widgets are scoped to the project (the Kanban hides the project list, the
+graph shows only the project's nodes). Closing the tab keeps its layout for next time;
+deleting the project removes its desktop.
 
 ---
 

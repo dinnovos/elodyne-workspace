@@ -4,6 +4,8 @@ import type { Project } from "../types/project";
 
 interface State {
   items:   Project[];
+  /** True once the list has been fetched successfully at least once. */
+  loaded:  boolean;
   loading: boolean;
   error:   string | null;
 }
@@ -18,7 +20,7 @@ type Action =
 
 function reducer(s: State, a: Action): State {
   switch (a.type) {
-    case "SET":    return { ...s, items: a.items };
+    case "SET":    return { ...s, items: a.items, loaded: true };
     case "ADD":    return { ...s, items: [...s.items, a.item] };
     case "UPDATE": return { ...s, items: s.items.map(p => p.id === a.item.id ? a.item : p) };
     case "REMOVE": return { ...s, items: s.items.filter(p => p.id !== a.id) };
@@ -44,7 +46,7 @@ export interface UpdateProjectInput {
 
 export function useProjects() {
   const [state, dispatch] = useReducer(reducer, {
-    items: [], loading: false, error: null,
+    items: [], loaded: false, loading: false, error: null,
   });
 
   const fetchAll = useCallback(async () => {

@@ -54,7 +54,10 @@ const INITIAL: KnowledgeState = {
   error: null,
 };
 
-export function useKnowledge(userId: string) {
+/**
+ * `projectId` scopes the graph to one project (a project's desktop); `null` shows everything.
+ */
+export function useKnowledge(userId: string, projectId: string | null = null) {
   const [state, setState] = useState<KnowledgeState>(INITIAL);
   const linkDebounce   = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadGenRef     = useRef(0);
@@ -68,14 +71,23 @@ export function useKnowledge(userId: string) {
     const gen = ++loadGenRef.current;
     setState(s => ({ ...s, isLoading: true, error: null }));
     try {
-      const [graphData, stats] = await Promise.all([api.getFullGraph(), api.getStats()]);
+      const [graphData, globalStats] = await Promise.all([
+        api.getFullGraph(projectId ?? undefined),
+        projectId ? Promise.resolve(null) : api.getStats(),
+      ]);
       if (gen !== loadGenRef.current) return;
+      // Scoped: count what is shown, not the whole graph.
+      const stats = globalStats ?? {
+        total_nodes: graphData.nodes.length,
+        total_edges: graphData.edges.length,
+        by_type: {},
+      };
       setState(s => ({ ...s, graphData, stats, isLoading: false }));
     } catch (err) {
       if (gen !== loadGenRef.current) return;
       setState(s => ({ ...s, isLoading: false, error: (err as Error).message }));
     }
-  }, []);
+  }, [projectId]);
 
   const loadNode = useCallback(async (id: string) => {
     const gen = ++loadNodeGenRef.current;
@@ -293,7 +305,7 @@ export function useKnowledge(userId: string) {
   useEffect(() => {
     void loadGraph();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+  }, [userId, projectId]);
 
   // ── Cleanup ───────────────────────────────────────────────────────────────
 

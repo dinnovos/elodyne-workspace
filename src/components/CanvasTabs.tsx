@@ -1,8 +1,9 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { createPortal }     from "react-dom";
 import { useDesktopStore }  from "../canvas/layout/store";
 import { registry }         from "../canvas/registry/registry";
 import { useClickOutside }  from "../hooks/useClickOutside";
+import { useProjects }      from "../lib/hooks/useProjects";
 import "./CanvasTabs.css";
 
 interface ContextMenu {
@@ -10,6 +11,12 @@ interface ContextMenu {
   x: number;
   y: number;
   mode: "main" | "bg-picker";
+}
+
+/** Anchor of the "+" menu (new free desktop / open a project's desktop). */
+interface AddMenu {
+  x: number;
+  y: number;
 }
 
 // Opens the menu anchored to a point, always above it (tabs live at the bottom).
@@ -21,9 +28,28 @@ function menuPos(clientX: number, clientY: number) {
 }
 
 export function CanvasTabs() {
-  const canvases       = useDesktopStore(s => s.canvases);
+  const allCanvases    = useDesktopStore(s => s.canvases);
   const activeCanvasId = useDesktopStore(s => s.activeCanvasId);
-  const { switchCanvas, addCanvas, removeCanvas, renameCanvas, setBackgroundWidget } = useDesktopStore();
+  const {
+    switchCanvas, addCanvas, closeCanvas, renameCanvas, setBackgroundWidget,
+    openProjectDesktop, syncProjectDesktops,
+  } = useDesktopStore();
+  const { items: projects, loaded: projectsLoaded } = useProjects();
+
+  // Closed project desktops keep their layout but leave the tab bar.
+  const canvases = allCanvases.filter(c => !c.hidden);
+  const projectColor = (projectId?: string) =>
+    projectId ? projects.find(p => p.id === projectId)?.color : undefined;
+
+  // Deleted projects take their desktop with them; renamed ones rename it.
+  useEffect(() => {
+    if (projectsLoaded) syncProjectDesktops(projects);
+  }, [projects, projectsLoaded, syncProjectDesktops]);
+
+  const [addMenu, setAddMenu] = useState<AddMenu | null>(null);
+  const addMenuRef    = useRef<HTMLDivElement>(null);
+  const closeAddMenu  = useCallback(() => setAddMenu(null), []);
+  useClickOutside(addMenuRef, closeAddMenu, addMenu !== null);
 
   const [ctx,       setCtx]       = useState<ContextMenu | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -72,6 +98,13 @@ export function CanvasTabs() {
               onContextMenu={e => openMenu(e, canvas.id)}
               onDoubleClick={e => { e.stopPropagation(); startEdit(canvas.id, canvas.label); }}
             >
+              {canvas.projectId && (
+                <span
+                  className="ct-project-dot"
+                  style={{ background: projectColor(canvas.projectId) ?? "var(--accent)" }}
+                  title="Escritorio de proyecto"
+                />
+              )}
               {bgLabel && <span className="ct-bg-dot" title={`Fondo: ${bgLabel}`} />}
 
               {editingId === canvas.id ? (
@@ -105,9 +138,9 @@ export function CanvasTabs() {
                 <span
                   className="ct-close"
                   role="button"
-                  title="Cerrar canvas"
+                  title={canvas.projectId ? "Cerrar (se conserva su disposición)" : "Cerrar escritorio"}
                   onPointerDown={e => e.stopPropagation()}
-                  onClick={e => { e.stopPropagation(); removeCanvas(canvas.id); }}
+                  onClick={e => { e.stopPropagation(); closeCanvas(canvas.id); }}
                 >
                   ×
                 </span>
@@ -116,10 +149,45 @@ export function CanvasTabs() {
           );
         })}
 
-        <button className="ct-add" title="Nuevo canvas" onClick={() => addCanvas()}>
+        <button
+          className="ct-add"
+          title="Nuevo escritorio o abrir un proyecto"
+          onClick={e => { e.stopPropagation(); setAddMenu({ x: e.clientX, y: e.clientY }); }}
+        >
           +
         </button>
       </div>
+
+      {addMenu && createPortal(
+        <div ref={addMenuRef} className="ct-context-menu ct-add-menu" style={menuPos(addMenu.x, addMenu.y)}>
+          <button className="ct-menu-item" onClick={() => { addCanvas(); setAddMenu(null); }}>
+            Nuevo escritorio libre
+          </button>
+          {projects.length > 0 && (
+            <>
+              <div className="ct-menu-divider" />
+              <div className="ct-bg-picker-title">Abrir proyecto</div>
+              <div className="ct-project-list">
+                {[...projects].sort((a, b) => a.name.localeCompare(b.name)).map(p => {
+                  const open = canvases.some(c => c.projectId === p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      className="ct-menu-item"
+                      onClick={() => { openProjectDesktop(p.id, p.name); setAddMenu(null); }}
+                    >
+                      <span className="ct-project-dot" style={{ background: p.color }} />
+                      <span className="ct-project-name">{p.name}</span>
+                      {open && <span className="ct-project-open" title="Ya abierto">●</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>,
+        document.body,
+      )}
 
       {ctx && createPortal(
         <div
@@ -144,17 +212,20 @@ export function CanvasTabs() {
               >
                 Cambiar fondo →
               </button>
-              {canvases.length > 1 && (
-                <>
-                  <div className="ct-menu-divider" />
-                  <button
-                    className="ct-menu-item ct-menu-item--danger"
-                    onClick={() => { removeCanvas(ctx.canvasId); setCtx(null); }}
-                  >
-                    Eliminar canvas
-                  </button>
-                </>
-              )}
+              {canvases.length > 1 && (() => {
+                const isProject = !!canvases.find(c => c.id === ctx.canvasId)?.projectId;
+                return (
+                  <>
+                    <div className="ct-menu-divider" />
+                    <button
+                      className={`ct-menu-item${isProject ? "" : " ct-menu-item--danger"}`}
+                      onClick={() => { closeCanvas(ctx.canvasId); setCtx(null); }}
+                    >
+                      {isProject ? "Cerrar escritorio" : "Eliminar escritorio"}
+                    </button>
+                  </>
+                );
+              })()}
             </>
           ) : (
             <>

@@ -55,6 +55,15 @@ export interface DesktopStore {
   // Canvas management
   addCanvas: (label?: string) => string;
   removeCanvas: (id: string) => void;
+  /** Closes a tab: project desktops are hidden (layout kept), free desktops removed. */
+  closeCanvas: (id: string) => void;
+  /** Shows the project's desktop, creating it (with scoped Kanban + Knowledge) on first use. */
+  openProjectDesktop: (projectId: string, projectName: string) => string;
+  /**
+   * Reconciles project desktops with the current project list: desktops of deleted
+   * projects are removed, labels follow renamed projects unless renamed by the user.
+   */
+  syncProjectDesktops: (projects: { id: string; name: string }[]) => void;
   switchCanvas: (id: string) => void;
   renameCanvas: (id: string, label: string) => void;
   setBackgroundWidget: (canvasId: string, type: string | null, config?: Record<string, unknown>) => void;
@@ -119,6 +128,65 @@ function syncActive(
   );
 }
 
+/** Margins that keep a new project desktop's widgets clear of the title bar and the dock. */
+const PROJECT_DESKTOP_TOP = 48;
+const PROJECT_DESKTOP_BOTTOM = 110;
+const PROJECT_DESKTOP_GAP = 16;
+/** Share of the width given to the Kanban; the Knowledge graph gets the rest. */
+const PROJECT_DESKTOP_KANBAN_SHARE = 0.6;
+
+/**
+ * A new project desktop: the project's Kanban next to its knowledge graph. Both widgets
+ * read the project from the desktop, so they need no config of their own.
+ */
+function makeProjectCanvas(id: string, projectId: string, projectName: string): CanvasTab {
+  const width = typeof window !== "undefined" ? window.innerWidth : 1440;
+  const height = typeof window !== "undefined" ? window.innerHeight : 900;
+  const usableH = Math.max(320, height - PROJECT_DESKTOP_TOP - PROJECT_DESKTOP_BOTTOM);
+  const kanbanW = Math.round((width - PROJECT_DESKTOP_GAP * 3) * PROJECT_DESKTOP_KANBAN_SHARE);
+  const graphW = width - PROJECT_DESKTOP_GAP * 3 - kanbanW;
+  const widget = (type: string, x: number, w: number, z: number): WidgetRecord => ({
+    id: uid(), type,
+    pos: [x, PROJECT_DESKTOP_TOP], size: [w, usableH],
+    zIndex: z, minimized: false, maximized: false, savedRect: null, config: {},
+  });
+  return {
+    id,
+    label: projectName,
+    projectId,
+    widgets: [
+      widget("kanban", PROJECT_DESKTOP_GAP, kanbanW, 11),
+      widget("knowledge", PROJECT_DESKTOP_GAP * 2 + kanbanW, graphW, 12),
+    ],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    maxZ: 12,
+  };
+}
+
+/**
+ * Activates the nearest visible desktop after `leavingId` was closed or removed.
+ * `before` is the list as it was (for the position), `after` the new list.
+ */
+function activateAfterLeaving(
+  set: (partial: Partial<DesktopStore>) => void,
+  before: CanvasTab[],
+  leavingId: string,
+  after: CanvasTab[],
+): void {
+  const idx = Math.max(0, before.findIndex(c => c.id === leavingId));
+  const visible = after.filter(c => !c.hidden);
+  const next = visible.find(c => after.indexOf(c) >= idx) ?? visible[visible.length - 1];
+  if (!next) return;
+  set({
+    canvases: after,
+    activeCanvasId: next.id,
+    widgets: next.widgets,
+    viewport: PAN_ENABLED ? next.viewport : { x: 0, y: 0, zoom: 1 },
+    maxZ: next.maxZ,
+    widgetStates: {},
+  });
+}
+
 export const useDesktopStore = create<DesktopStore>((set, get) => ({
   canvases: [makeDefaultCanvas(DEFAULT_CANVAS_ID, "Principal")],
   activeCanvasId: DEFAULT_CANVAS_ID,
@@ -151,24 +219,93 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
 
   removeCanvas(id) {
     const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
-    if (canvases.length <= 1) return;
-
     const synced = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
     const remaining = synced.filter(c => c.id !== id);
+    if (!remaining.some(c => !c.hidden)) return; // always keep one visible desktop
 
     if (id !== activeCanvasId) {
       set({ canvases: remaining });
     } else {
-      const removedIdx = canvases.findIndex(c => c.id === id);
-      const next = remaining[Math.min(removedIdx, remaining.length - 1)];
-      set({
-        canvases: remaining,
-        activeCanvasId: next.id,
-        widgets: next.widgets,
-        viewport: PAN_ENABLED ? next.viewport : { x: 0, y: 0, zoom: 1 },
-        maxZ: next.maxZ,
-        widgetStates: {},
+      activateAfterLeaving(set, canvases, id, remaining);
+    }
+    debouncedSave(get());
+  },
+
+  closeCanvas(id) {
+    const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
+    const target = canvases.find(c => c.id === id);
+    if (!target) return;
+    if (!target.projectId) {
+      get().removeCanvas(id);
+      return;
+    }
+    const synced = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ)
+      .map(c => (c.id === id ? { ...c, hidden: true } : c));
+    if (!synced.some(c => !c.hidden)) return; // always keep one visible desktop
+
+    if (id !== activeCanvasId) {
+      set({ canvases: synced });
+    } else {
+      activateAfterLeaving(set, canvases, id, synced);
+    }
+    debouncedSave(get());
+  },
+
+  openProjectDesktop(projectId, projectName) {
+    const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
+    const synced = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
+    const existing = synced.find(c => c.projectId === projectId);
+
+    const desktop: CanvasTab = existing
+      ? { ...existing, hidden: false }
+      : makeProjectCanvas(cid(), projectId, projectName);
+    const nextCanvases = existing
+      ? synced.map(c => (c.id === existing.id ? desktop : c))
+      : [...synced, desktop];
+
+    set({
+      canvases: nextCanvases,
+      activeCanvasId: desktop.id,
+      widgets: desktop.widgets,
+      viewport: PAN_ENABLED ? desktop.viewport : { x: 0, y: 0, zoom: 1 },
+      maxZ: desktop.maxZ,
+      widgetStates: existing && existing.id === activeCanvasId ? get().widgetStates : {},
+    });
+    debouncedSave(get());
+    return desktop.id;
+  },
+
+  syncProjectDesktops(projects) {
+    const names = new Map(projects.map(p => [p.id, p.name]));
+    const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
+    let changed = false;
+    const synced = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
+    const kept = synced
+      .filter(c => {
+        const orphan = !!c.projectId && !names.has(c.projectId);
+        if (orphan) changed = true;
+        return !orphan;
+      })
+      .map(c => {
+        const name = c.projectId ? names.get(c.projectId) : undefined;
+        if (name && !c.customLabel && c.label !== name) {
+          changed = true;
+          return { ...c, label: name };
+        }
+        return c;
       });
+    if (!changed) return;
+
+    // Never end up without a visible desktop (e.g. the only open one belonged to a
+    // project that was just deleted).
+    const withVisible = kept.some(c => !c.hidden)
+      ? kept
+      : [...kept, makeDefaultCanvas(cid(), "Principal")];
+
+    if (withVisible.some(c => c.id === activeCanvasId && !c.hidden)) {
+      set({ canvases: withVisible });
+    } else {
+      activateAfterLeaving(set, canvases, activeCanvasId, withVisible);
     }
     debouncedSave(get());
   },
@@ -189,7 +326,10 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   },
 
   renameCanvas(id, label) {
-    set(s => ({ canvases: s.canvases.map(c => c.id === id ? { ...c, label } : c) }));
+    // A renamed project desktop keeps the user's name instead of following the project's.
+    set(s => ({
+      canvases: s.canvases.map(c => c.id === id ? { ...c, label, customLabel: c.projectId ? true : c.customLabel } : c),
+    }));
     debouncedSave(get());
   },
 
@@ -424,7 +564,9 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     if (layout.canvases && layout.canvases.length > 0) {
       // v1.1+ multi-canvas format
       const activeId = layout.activeCanvasId ?? layout.canvases[0].id;
-      const active = layout.canvases.find(c => c.id === activeId) ?? layout.canvases[0];
+      const active = layout.canvases.find(c => c.id === activeId && !c.hidden)
+        ?? layout.canvases.find(c => !c.hidden)
+        ?? layout.canvases[0];
       // Sanitize all canvases so off-screen widgets are clamped regardless of activation order
       const allSanitized = layout.canvases.map(c => ({ ...c, widgets: sanitizeWidgets(c.widgets) }));
       const sanitizedActive = allSanitized.find(c => c.id === active.id)!;
@@ -482,3 +624,11 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     };
   },
 }));
+
+/**
+ * Project of the active desktop, or `null` on a free desktop. Widgets render on the active
+ * desktop only, so this is "the project this widget is scoped to".
+ */
+export function useDesktopProjectId(): string | null {
+  return useDesktopStore(s => s.canvases.find(c => c.id === s.activeCanvasId)?.projectId ?? null);
+}
