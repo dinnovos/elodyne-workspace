@@ -250,6 +250,11 @@ day — commits grouped by person and goal, decisions, new goals — filterable 
 module and goal. Its **nodes** view draws how goals, modules, decisions and people connect,
 narrowed by goal, module or person so it stays readable.
 
+With several projects, add the **Inicio** widget from the launcher: one card per project,
+the ones that need you first — blocked goals, goals with two people on them, your own work
+that went quiet, what others did this week, what waits in the review inbox. A click opens that
+project's desktop.
+
 | Tool | Description |
 |------|-------------|
 | `project_activity` | Recent commits (filter by days, person, module, goal, or `unlinked` = not on any goal yet) and active branches |
@@ -400,6 +405,12 @@ GET  /activity          — events, newest first (?since&until&person_id&module_
                           first call imports; later ones refresh in the background when > 5 min old
 POST /activity/refresh  — import now; {"fetch": true} also runs git fetch
 GET  /branches          — active branch heads, most recent first
+```
+
+### Home — `/api/v1/home`
+
+```text
+GET /home    every project with its progress, alerts and recent work by others, most urgent first
 ```
 
 ### Review inbox — `/api/v1/...`

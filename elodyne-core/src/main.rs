@@ -34,7 +34,7 @@ mod local_only;
 mod routes;
 mod state;
 
-use routes::{activity, admin, goals, reviews, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
+use routes::{activity, admin, goals, home, reviews, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -157,6 +157,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/goals/{id}",               axum::routing::patch(goals::update).delete(goals::delete))
         .route("/api/v1/goals/{id}/activity",      post(goals::link_activity))
         .route("/api/v1/projects/{id}/reviews",    get(reviews::list))
+        .route("/api/v1/home",                     get(home::home))
         .route("/api/v1/reviews/{id}/resolve",     post(reviews::resolve))
         .route("/api/v1/people/{id}",              axum::routing::patch(people::update))
         .route("/api/v1/people/{id}/merge",        post(people::merge))
