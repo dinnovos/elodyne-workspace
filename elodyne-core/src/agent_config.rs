@@ -1,17 +1,35 @@
 // Claude Code configuration generator.
 //
-// Generates a ready-to-use `.claude/settings.json` for a project so Claude Code
-// connects to Elodyne with zero manual setup. The hooks call
-// /hooks/session-start, /hooks/post-tool-use, and /hooks/session-end.
+// Connects a project folder to Elodyne without interfering with it:
 //
-// Files are written to project.path when available.
+// - Elodyne's hooks (/hooks/session-start, /hooks/post-tool-use, /hooks/session-end) go to
+//   `.claude/settings.local.json` — Claude Code's personal, non-shared settings file — and
+//   are MERGED into it: only Elodyne's own hook entries are replaced, everything else in the
+//   file is kept. The project's shared `.claude/settings.json` is never written.
+// - Older Elodyne versions wrote `.claude/settings.json`; only Elodyne's own entries are
+//   removed from it (and the file deleted if nothing else was in it).
+// - The personal file is excluded from git locally (`.git/info/exclude`), never via the
+//   project's `.gitignore`.
+// - A file that exists but isn't valid JSON is never overwritten: the user's data wins and
+//   the setup reports an error instead. Writes are atomic (temp file + rename).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use elodyne_memory::{AgentLearning, KnowledgeNode, Project};
+use serde_json::{json, Value};
 
-/// Relative path of the Claude Code settings file within the project root.
-const CLAUDE_SETTINGS_PATH: &str = ".claude/settings.json";
+/// Claude Code's personal settings file, read on top of `settings.json` and not shared.
+const CLAUDE_LOCAL_SETTINGS_PATH: &str = ".claude/settings.local.json";
+/// Shared settings file older Elodyne versions wrote to (cleanup only).
+const CLAUDE_SHARED_SETTINGS_PATH: &str = ".claude/settings.json";
+/// Local, non-committed git ignore list of a repository.
+const GIT_EXCLUDE_PATH: &str = ".git/info/exclude";
+/// Every Elodyne hook calls an endpoint under this path — how our own entries are recognized.
+const ELODYNE_HOOK_MARKER: &str = "/api/v1/hooks/";
+/// Hook events Elodyne installs.
+const HOOK_EVENTS: [&str; 3] = ["SessionStart", "PostToolUse", "SessionEnd"];
+/// Name of Elodyne's MCP server entry in Claude Code configs.
+const MCP_SERVER_NAME: &str = "elodyne";
 
 // ---------------------------------------------------------------------------
 // Result type
@@ -32,43 +50,50 @@ pub struct SetupResult {
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Generate the Claude Code config files for a project.
-/// If `project.path` is set, also write them to disk.
+/// Generate the Claude Code config for a project and, when `project.path` is set, install it
+/// (merged, never overwriting anything that isn't Elodyne's).
 pub async fn setup_agents(project: &Project, server_url: &str) -> SetupResult {
+    let hooks = build_hook_config(project, server_url);
     let generated = vec![GeneratedFile {
-        relative_path: CLAUDE_SETTINGS_PATH.to_string(),
-        content:       build_hook_config(project, server_url),
+        relative_path: CLAUDE_LOCAL_SETTINGS_PATH.to_string(),
+        content:       serde_json::to_string_pretty(&hooks).unwrap_or_default(),
     }];
 
     let mut written:      Vec<String> = Vec::new();
     let mut write_errors: Vec<String> = Vec::new();
 
     if let Some(base_path) = &project.path {
-        for file in &generated {
-            match write_file(base_path, &file.relative_path, &file.content).await {
-                Ok(abs_path) => written.push(abs_path),
-                Err(e)       => write_errors.push(format!("{}: {e}", file.relative_path)),
-            }
-        }
+        let (w, e) = install_project_config(Path::new(base_path), &hooks).await;
+        written.extend(w);
+        write_errors.extend(e);
 
-        // Register elodyne MCP server in ~/.claude.json so Claude Code picks it up
-        // without requiring the user to run `claude mcp add` manually.
-        if let Err(e) = register_in_claude_json(base_path, server_url).await {
-            write_errors.push(format!("~/.claude.json: {e}"));
-        } else {
-            written.push("~/.claude.json (elodyne MCP registered)".to_string());
+        // Claude Code reads per-project MCP servers from its own ~/.claude.json, not from the
+        // settings files, so register Elodyne there (merged, see `register_mcp_server`).
+        match dirs::home_dir() {
+            Some(home) => match register_mcp_server(&home.join(".claude.json"), base_path, server_url).await {
+                Ok(())  => written.push("~/.claude.json (elodyne MCP registered)".to_string()),
+                Err(e)  => write_errors.push(format!("~/.claude.json: {e}")),
+            },
+            None => write_errors.push("~/.claude.json: cannot determine home directory".to_string()),
         }
     }
 
     SetupResult { generated, written, write_errors }
 }
 
-/// Generate the hook config for Claude Code (returns JSON content as String).
-pub fn build_hook_config(project: &Project, server_url: &str) -> String {
+/// Elodyne's hook configuration for Claude Code: `{ "hooks": { <event>: [group] } }`.
+pub fn build_hook_config(project: &Project, server_url: &str) -> Value {
     let start_cmd = build_session_start_cmd(project, server_url);
     let tool_cmd  = build_post_tool_use_cmd(server_url);
     let end_cmd   = build_session_end_cmd(server_url);
-    build_claude_settings(server_url, &start_cmd, &tool_cmd, &end_cmd)
+    let group = |cmd: &str| json!([{ "matcher": "", "hooks": [{ "type": "command", "command": cmd }] }]);
+    json!({
+        "hooks": {
+            "SessionStart": group(&start_cmd),
+            "PostToolUse":  group(&tool_cmd),
+            "SessionEnd":   group(&end_cmd),
+        }
+    })
 }
 
 /// Generate the CLAUDE.md context file for a project.
@@ -238,62 +263,6 @@ fn build_session_end_cmd(server_url: &str) -> String {
     }
 }
 
-fn build_claude_settings(server_url: &str, start_cmd: &str, tool_cmd: &str, end_cmd: &str) -> String {
-    let esc_start = start_cmd.replace('"', "\\\"");
-    let esc_tool  = tool_cmd.replace('"', "\\\"");
-    let esc_end   = end_cmd.replace('"', "\\\"");
-    format!(
-        r#"{{
-  "mcpServers": {{
-    "elodyne": {{
-      "type": "sse",
-      "url": "{server_url}/api/v1/mcp/sse"
-    }}
-  }},
-  "hooks": {{
-    "SessionStart": [
-      {{
-        "matcher": "",
-        "hooks": [
-          {{
-            "type": "command",
-            "command": "{esc_start}"
-          }}
-        ]
-      }}
-    ],
-    "PostToolUse": [
-      {{
-        "matcher": "",
-        "hooks": [
-          {{
-            "type": "command",
-            "command": "{esc_tool}"
-          }}
-        ]
-      }}
-    ],
-    "SessionEnd": [
-      {{
-        "matcher": "",
-        "hooks": [
-          {{
-            "type": "command",
-            "command": "{esc_end}"
-          }}
-        ]
-      }}
-    ]
-  }}
-}}"#,
-        server_url = server_url,
-        esc_start  = esc_start,
-        esc_tool   = esc_tool,
-        esc_end    = esc_end,
-    )
-}
-
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -369,90 +338,336 @@ fn slugify(name: &str) -> String {
     result.trim_matches('-').to_string()
 }
 
-/// Register the Elodyne MCP server in `~/.claude.json` under the project's path key.
-///
-/// Claude Code stores per-project MCP servers in its own internal config rather than
-/// reading them from `.claude/settings.json`. This function writes directly to that
-/// config so the server appears immediately without requiring `claude mcp add`.
-async fn register_in_claude_json(project_path: &str, server_url: &str) -> Result<(), String> {
-    let home = dirs::home_dir()
-        .ok_or_else(|| "cannot determine home directory".to_string())?;
-    let claude_json_path = home.join(".claude.json");
+// ---------------------------------------------------------------------------
+// Installing into the project (merge, never overwrite)
+// ---------------------------------------------------------------------------
 
-    // Read existing config (or start with an empty object).
-    let raw = match tokio::fs::read_to_string(&claude_json_path).await {
-        Ok(s)  => s,
-        Err(_) => "{}".to_string(),
+/// True when a hook group contains one of Elodyne's hook commands.
+fn is_elodyne_hook_group(group: &Value) -> bool {
+    group.get("hooks").and_then(Value::as_array).is_some_and(|hooks| {
+        hooks.iter().any(|h| {
+            h.get("command").and_then(Value::as_str).is_some_and(|c| c.contains(ELODYNE_HOOK_MARKER))
+        })
+    })
+}
+
+/// Removes Elodyne's hook groups from a Claude Code settings object, dropping event lists
+/// and the `hooks` object if they end up empty. Everything else is left as is.
+fn strip_elodyne_hooks(settings: &mut Value) {
+    let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else { return };
+    for event in HOOK_EVENTS {
+        if let Some(groups) = hooks.get_mut(event).and_then(Value::as_array_mut) {
+            groups.retain(|g| !is_elodyne_hook_group(g));
+            if groups.is_empty() {
+                hooks.remove(event);
+            }
+        }
+    }
+    if hooks.is_empty() {
+        if let Some(obj) = settings.as_object_mut() {
+            obj.remove("hooks");
+        }
+    }
+}
+
+/// Merges Elodyne's hooks into existing settings: previous Elodyne entries are replaced,
+/// every other key and hook is kept. Idempotent.
+fn merge_elodyne_hooks(mut existing: Value, ours: &Value) -> Result<Value, String> {
+    if !existing.is_object() {
+        return Err("settings file is not a JSON object".to_string());
+    }
+    strip_elodyne_hooks(&mut existing);
+    let target = existing
+        .as_object_mut()
+        .and_then(|o| o.entry("hooks").or_insert_with(|| json!({})).as_object_mut())
+        .ok_or("\"hooks\" is not a JSON object")?;
+    if let Some(our_hooks) = ours.get("hooks").and_then(Value::as_object) {
+        for (event, groups) in our_hooks {
+            let list = target.entry(event.clone()).or_insert_with(|| json!([]));
+            let list = list.as_array_mut().ok_or(format!("hooks.{event} is not a list"))?;
+            list.extend(groups.as_array().into_iter().flatten().cloned());
+        }
+    }
+    Ok(existing)
+}
+
+/// Reads a JSON object file. `Ok(None)` when it doesn't exist; an error when it exists but
+/// can't be read or isn't a JSON object — callers must then leave it untouched.
+async fn read_json_object(path: &Path) -> Result<Option<Value>, String> {
+    let raw = match tokio::fs::read_to_string(path).await {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
-    let mut config: serde_json::Value = serde_json::from_str(&raw)
-        .unwrap_or(serde_json::json!({}));
+    if raw.trim().is_empty() {
+        return Ok(Some(json!({})));
+    }
+    match serde_json::from_str::<Value>(&raw) {
+        Ok(v) if v.is_object() => Ok(Some(v)),
+        _ => Err(format!("{} is not a valid JSON object — left untouched", path.display())),
+    }
+}
 
-    // Normalize project path to forward slashes (Claude Code uses forward slashes on Windows too).
+/// Writes through a sibling temp file + rename, so an interrupted write never leaves a
+/// half-written file behind.
+async fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await.map_err(|e| format!("create {}: {e}", parent.display()))?;
+    }
+    let mut tmp: PathBuf = path.to_path_buf();
+    tmp.set_extension("elodyne-tmp");
+    tokio::fs::write(&tmp, content).await.map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    tokio::fs::rename(&tmp, path).await.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("replace {}: {e}", path.display())
+    })
+}
+
+/// Installs Elodyne's Claude Code hooks into a project folder. Returns (written, errors).
+async fn install_project_config(base: &Path, hooks: &Value) -> (Vec<String>, Vec<String>) {
+    let mut written = Vec::new();
+    let mut errors = Vec::new();
+
+    match tokio::fs::metadata(base).await {
+        Ok(meta) if meta.is_dir() => {}
+        _ => {
+            errors.push(format!("project path does not exist or is not a directory: '{}'", base.display()));
+            return (written, errors);
+        }
+    }
+
+    // 1. Personal settings: merge our hooks in.
+    let local = base.join(CLAUDE_LOCAL_SETTINGS_PATH);
+    match read_json_object(&local).await {
+        Err(e) => errors.push(e),
+        Ok(existing) => match merge_elodyne_hooks(existing.unwrap_or_else(|| json!({})), hooks) {
+            Err(e) => errors.push(format!("{CLAUDE_LOCAL_SETTINGS_PATH}: {e}")),
+            Ok(merged) => {
+                let content = serde_json::to_string_pretty(&merged).unwrap_or_default();
+                match write_atomic(&local, &content).await {
+                    Ok(()) => written.push(local.to_string_lossy().into_owned()),
+                    Err(e) => errors.push(e),
+                }
+            }
+        },
+    }
+
+    // 2. Shared settings written by older versions: remove only what was ours.
+    match cleanup_legacy_shared_settings(&base.join(CLAUDE_SHARED_SETTINGS_PATH)).await {
+        Ok(Some(note)) => written.push(note),
+        Ok(None) => {}
+        Err(e) => errors.push(e),
+    }
+
+    // 3. Keep the personal file out of commits — locally, not via the project's .gitignore.
+    match exclude_from_git(base).await {
+        Ok(true) => written.push(base.join(GIT_EXCLUDE_PATH).to_string_lossy().into_owned()),
+        Ok(false) => {}
+        Err(e) => errors.push(e),
+    }
+
+    (written, errors)
+}
+
+/// Removes Elodyne's hooks and MCP entry from a `.claude/settings.json` older versions
+/// wrote. Deletes the file when nothing else is left in it. `Ok(None)` = nothing to do.
+async fn cleanup_legacy_shared_settings(path: &Path) -> Result<Option<String>, String> {
+    let Some(mut settings) = read_json_object(path).await? else { return Ok(None) };
+    let before = settings.clone();
+
+    strip_elodyne_hooks(&mut settings);
+    if let Some(obj) = settings.as_object_mut() {
+        let servers_empty = obj.get_mut("mcpServers").and_then(Value::as_object_mut).is_some_and(|servers| {
+            servers.remove(MCP_SERVER_NAME);
+            servers.is_empty()
+        });
+        if servers_empty {
+            obj.remove("mcpServers");
+        }
+    }
+
+    if settings == before {
+        return Ok(None);
+    }
+    if settings.as_object().is_some_and(serde_json::Map::is_empty) {
+        tokio::fs::remove_file(path).await.map_err(|e| format!("remove {}: {e}", path.display()))?;
+        return Ok(Some(format!("{} (removed: it only held Elodyne's old config)", path.display())));
+    }
+    let content = serde_json::to_string_pretty(&settings).unwrap_or_default();
+    write_atomic(path, &content).await?;
+    Ok(Some(format!("{} (Elodyne's old entries removed, the rest kept)", path.display())))
+}
+
+/// Adds the personal settings file to `.git/info/exclude` when the folder is a git
+/// repository and it isn't listed yet. Returns whether the file was changed.
+async fn exclude_from_git(base: &Path) -> Result<bool, String> {
+    let git_dir = base.join(".git");
+    if !tokio::fs::metadata(&git_dir).await.is_ok_and(|m| m.is_dir()) {
+        return Ok(false); // not a repo (or a worktree/submodule whose .git is a file)
+    }
+    let exclude = base.join(GIT_EXCLUDE_PATH);
+    let current = match tokio::fs::read_to_string(&exclude).await {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("cannot read {}: {e}", exclude.display())),
+    };
+    if current.lines().any(|l| l.trim() == CLAUDE_LOCAL_SETTINGS_PATH) {
+        return Ok(false);
+    }
+    let separator = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
+    let updated = format!("{current}{separator}# Elodyne: personal Claude Code settings\n{CLAUDE_LOCAL_SETTINGS_PATH}\n");
+    write_atomic(&exclude, &updated).await?;
+    Ok(true)
+}
+
+/// Registers Elodyne's MCP server in Claude Code's `~/.claude.json` under the project's
+/// path key, keeping everything else. If the file exists but isn't valid JSON it is left
+/// untouched and an error is returned — it holds the user's whole Claude Code config.
+async fn register_mcp_server(claude_json: &Path, project_path: &str, server_url: &str) -> Result<(), String> {
+    let mut config = read_json_object(claude_json).await?.unwrap_or_else(|| json!({}));
+
+    // Claude Code keys projects by forward-slash paths, on Windows too.
     let key = project_path.replace('\\', "/");
 
-    // Ensure projects[key].mcpServers.elodyne is set.
     let projects = config
         .as_object_mut()
-        .ok_or("~/.claude.json is not a JSON object")?
+        .ok_or("not a JSON object")?
         .entry("projects")
-        .or_insert(serde_json::json!({}));
-
+        .or_insert_with(|| json!({}));
     let project_entry = projects
         .as_object_mut()
-        .ok_or("projects is not an object")?
+        .ok_or("\"projects\" is not an object")?
         .entry(key)
-        .or_insert(serde_json::json!({ "allowedTools": [], "mcpContextUris": [], "mcpServers": {}, "enabledMcpjsonServers": [], "disabledMcpjsonServers": [] }));
-
-    let mcp_servers = project_entry
+        .or_insert_with(|| json!({ "allowedTools": [], "mcpContextUris": [], "mcpServers": {}, "enabledMcpjsonServers": [], "disabledMcpjsonServers": [] }));
+    project_entry
         .as_object_mut()
         .ok_or("project entry is not an object")?
         .entry("mcpServers")
-        .or_insert(serde_json::json!({}));
-
-    mcp_servers
+        .or_insert_with(|| json!({}))
         .as_object_mut()
-        .ok_or("mcpServers is not an object")?
+        .ok_or("\"mcpServers\" is not an object")?
         .insert(
-            "elodyne".to_string(),
-            serde_json::json!({ "type": "sse", "url": format!("{server_url}/api/v1/mcp/sse") }),
+            MCP_SERVER_NAME.to_string(),
+            json!({ "type": "sse", "url": format!("{server_url}/api/v1/mcp/sse") }),
         );
 
-    let updated = serde_json::to_string_pretty(&config)
-        .map_err(|e| format!("serialize error: {e}"))?;
-
-    tokio::fs::write(&claude_json_path, updated)
-        .await
-        .map_err(|e| format!("write error: {e}"))?;
-
-    Ok(())
+    let updated = serde_json::to_string_pretty(&config).map_err(|e| format!("serialize error: {e}"))?;
+    write_atomic(claude_json, &updated).await
 }
 
-/// Write `content` to `{base_path}/{relative_path}`, creating parent dirs as needed.
-/// Returns the absolute path written, or an error message.
-async fn write_file(base_path: &str, relative_path: &str, content: &str) -> Result<String, String> {
-    // Guard: base_path must exist and be a directory before we write anything.
-    let base_meta = tokio::fs::metadata(base_path).await
-        .map_err(|_| format!("project path does not exist or is not accessible: '{base_path}'"))?;
-    if !base_meta.is_dir() {
-        return Err(format!("project path is not a directory: '{base_path}'"));
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn ours() -> Value {
+        let group = |ep: &str| json!([{ "matcher": "", "hooks": [{ "type": "command",
+            "command": format!("curl http://localhost:3335/api/v1/hooks/{ep}") }] }]);
+        json!({ "hooks": { "SessionStart": group("session-start"), "PostToolUse": group("post-tool-use"), "SessionEnd": group("session-end") } })
     }
 
-    // Guard: reject relative_path components that would escape the project root.
-    if Path::new(relative_path).components().any(|c| c == std::path::Component::ParentDir) {
-        return Err(format!("path traversal rejected: '{relative_path}' contains '..'"));
+    fn foreign_settings() -> Value {
+        json!({
+            "permissions": { "allow": ["Bash(npm test)"] },
+            "hooks": { "PostToolUse": [{ "matcher": "Write", "hooks": [{ "type": "command", "command": "prettier --write" }] }] }
+        })
     }
 
-    let abs = Path::new(base_path).join(relative_path);
-
-    if let Some(parent) = abs.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| format!("create_dir_all failed: {e}"))?;
+    async fn read(path: &Path) -> Value {
+        serde_json::from_str(&tokio::fs::read_to_string(path).await.unwrap()).unwrap()
     }
 
-    tokio::fs::write(&abs, content)
-        .await
-        .map_err(|e| format!("write failed: {e}"))?;
+    #[tokio::test]
+    async fn merges_into_existing_local_settings_and_is_idempotent() {
+        let dir = TempDir::new().unwrap();
+        let local = dir.path().join(CLAUDE_LOCAL_SETTINGS_PATH);
+        write_atomic(&local, &foreign_settings().to_string()).await.unwrap();
 
-    Ok(abs.to_string_lossy().into_owned())
+        let (_, errors) = install_project_config(dir.path(), &ours()).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        install_project_config(dir.path(), &ours()).await;
+
+        let merged = read(&local).await;
+        assert_eq!(merged["permissions"], foreign_settings()["permissions"], "foreign keys kept");
+        let post = merged["hooks"]["PostToolUse"].as_array().unwrap();
+        assert_eq!(post.len(), 2, "user's hook kept + exactly one Elodyne hook after two runs");
+        assert_eq!(post[0]["hooks"][0]["command"], "prettier --write");
+        assert_eq!(merged["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
+        assert!(!dir.path().join(CLAUDE_SHARED_SETTINGS_PATH).exists(), "shared settings never created");
+    }
+
+    #[tokio::test]
+    async fn invalid_json_is_left_untouched() {
+        let dir = TempDir::new().unwrap();
+        let local = dir.path().join(CLAUDE_LOCAL_SETTINGS_PATH);
+        write_atomic(&local, "{ not json").await.unwrap();
+
+        let (written, errors) = install_project_config(dir.path(), &ours()).await;
+        assert!(errors.iter().any(|e| e.contains("left untouched")), "{errors:?}");
+        assert!(!written.iter().any(|w| w.ends_with("settings.local.json")));
+        assert_eq!(tokio::fs::read_to_string(&local).await.unwrap(), "{ not json");
+    }
+
+    #[tokio::test]
+    async fn legacy_shared_settings_lose_only_elodyne_entries() {
+        let dir = TempDir::new().unwrap();
+        // Shared file mixing the user's config with what an older Elodyne wrote.
+        let mut shared = foreign_settings();
+        shared["mcpServers"] = json!({ "elodyne": { "type": "sse", "url": "x" }, "other": { "type": "sse", "url": "y" } });
+        shared["hooks"]["SessionStart"] = ours()["hooks"]["SessionStart"].clone();
+        let shared_path = dir.path().join(CLAUDE_SHARED_SETTINGS_PATH);
+        write_atomic(&shared_path, &shared.to_string()).await.unwrap();
+
+        install_project_config(dir.path(), &ours()).await;
+
+        let cleaned = read(&shared_path).await;
+        assert_eq!(cleaned["permissions"], foreign_settings()["permissions"]);
+        assert_eq!(cleaned["hooks"], foreign_settings()["hooks"], "user's hooks kept, ours removed");
+        assert!(cleaned["mcpServers"].get("elodyne").is_none());
+        assert!(cleaned["mcpServers"].get("other").is_some());
+    }
+
+    #[tokio::test]
+    async fn legacy_shared_settings_with_only_elodyne_content_are_removed() {
+        let dir = TempDir::new().unwrap();
+        let mut legacy = ours();
+        legacy["mcpServers"] = json!({ "elodyne": { "type": "sse", "url": "x" } });
+        let shared_path = dir.path().join(CLAUDE_SHARED_SETTINGS_PATH);
+        write_atomic(&shared_path, &legacy.to_string()).await.unwrap();
+
+        install_project_config(dir.path(), &ours()).await;
+        assert!(!shared_path.exists());
+    }
+
+    #[tokio::test]
+    async fn git_exclude_is_appended_once_and_gitignore_is_never_touched() {
+        let dir = TempDir::new().unwrap();
+        tokio::fs::create_dir_all(dir.path().join(".git/info")).await.unwrap();
+        tokio::fs::write(dir.path().join(".git/info/exclude"), "*.log").await.unwrap();
+
+        install_project_config(dir.path(), &ours()).await;
+        install_project_config(dir.path(), &ours()).await;
+
+        let exclude = tokio::fs::read_to_string(dir.path().join(GIT_EXCLUDE_PATH)).await.unwrap();
+        assert!(exclude.starts_with("*.log\n"), "existing rules kept");
+        assert_eq!(exclude.matches(CLAUDE_LOCAL_SETTINGS_PATH).count(), 1);
+        assert!(!dir.path().join(".gitignore").exists());
+    }
+
+    #[tokio::test]
+    async fn claude_json_is_merged_and_never_clobbered() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(".claude.json");
+
+        tokio::fs::write(&path, r#"{"theme":"dark","projects":{"D:/other":{"mcpServers":{}}}}"#).await.unwrap();
+        register_mcp_server(&path, r"D:\work\shop", "http://localhost:3335").await.unwrap();
+        let cfg = read(&path).await;
+        assert_eq!(cfg["theme"], "dark");
+        assert!(cfg["projects"]["D:/other"].is_object());
+        assert_eq!(cfg["projects"]["D:/work/shop"]["mcpServers"]["elodyne"]["url"], "http://localhost:3335/api/v1/mcp/sse");
+
+        tokio::fs::write(&path, "{ broken").await.unwrap();
+        assert!(register_mcp_server(&path, "D:/work/shop", "http://localhost:3335").await.is_err());
+        assert_eq!(tokio::fs::read_to_string(&path).await.unwrap(), "{ broken", "left untouched");
+    }
 }

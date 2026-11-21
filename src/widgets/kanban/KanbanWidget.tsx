@@ -604,7 +604,7 @@ function ProjectCreateModal({
             </div>
             {path && (
               <p className="km-modal-hint">
-                Se generará <code>.claude/settings.json</code> con los hooks de Elodyne para Claude Code automáticamente.
+                Elodyne añadirá sus hooks a <code>.claude/settings.local.json</code> (tu configuración personal, no se comparte). La configuración del proyecto no se toca.
               </p>
             )}
           </div>

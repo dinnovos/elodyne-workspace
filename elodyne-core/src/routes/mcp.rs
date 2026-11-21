@@ -1043,8 +1043,10 @@ const TOOL_DEFS: &[ToolDef] = &[
     },
     ToolDef {
         name: "project_setup_agents",
-        description: "Write the Claude Code config (.claude/settings.json with Elodyne hooks) \
-                      to project.path and register the Elodyne MCP server for that project. \
+        description: "Install Elodyne's Claude Code hooks into project.path, merged into the personal, \
+                      non-shared .claude/settings.local.json (the project's shared .claude/settings.json \
+                      is never written; anything not Elodyne's is kept), and register the Elodyne MCP \
+                      server for that project. \
                       Does not write CLAUDE.md — use project_get_claude_md for that. \
                       Requires project.path set.",
         schema_fn: || schema::<ProjectSetupAgentsArgs>(),
@@ -2349,9 +2351,9 @@ async fn dispatch(
                         ));
                     }
                     if result.written.is_empty() {
-                        lines.push("Generated (no path to write — set project path first)".to_string());
+                        lines.push("Generated (no path to write — set project path first):".to_string());
                         for f in &result.generated {
-                            lines.push(format!("  {}", f.relative_path));
+                            lines.push(format!("  {}:\n{}", f.relative_path, f.content));
                         }
                     }
                     Ok(lines.join("\n"))
