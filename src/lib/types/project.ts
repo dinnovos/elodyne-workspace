@@ -1,11 +1,16 @@
 // Master project type — slim schema (kind/status/description live in knowledge node).
 
+import type { ProjectRoot } from "./structure";
+
 export interface Project {
   id:         string;
   user_id:    string;
   name:       string;
   color:      string;
+  /** Primary folder path (alias of the primary root). */
   path?:      string;
+  /** Every folder of the project; at most one is `primary` (the code). */
+  roots?:     ProjectRoot[];
   created_at: string;
   updated_at: string;
 }

@@ -58,8 +58,10 @@ pub struct ModuleRelation {
 /// Every module of a project plus the relations between them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModuleOverview {
-    pub modules:   Vec<Module>,
-    pub relations: Vec<ModuleRelation>,
+    pub modules:     Vec<Module>,
+    pub relations:   Vec<ModuleRelation>,
+    /// `maintains` links from a person (`from_id`) to one of these modules (`to_id`).
+    pub maintainers: Vec<ModuleRelation>,
 }
 
 #[derive(Debug, Clone)]
@@ -220,26 +222,33 @@ impl ModuleStore {
             .map(|uuid| Thing::from((NODE_TABLE, uuid.as_str())))
             .collect();
         if things.is_empty() {
-            return Ok(ModuleOverview { modules, relations: Vec::new() });
+            return Ok(ModuleOverview { modules, relations: Vec::new(), maintainers: Vec::new() });
         }
         let mut res = self.db
             .query(
                 "SELECT * FROM links
-                 WHERE relation_type IN $rels AND in IN $ids AND out IN $ids",
+                 WHERE relation_type IN $rels AND in IN $ids AND out IN $ids;
+                 SELECT * FROM links WHERE relation_type = 'maintains' AND out IN $ids;",
             )
             .bind(("rels", MODULE_RELATIONS.iter().map(|r| (*r).to_string()).collect::<Vec<_>>()))
             .bind(("ids", things))
             .await
             .map_err(|e| MemoryError::Storage(format!("module relations failed: {e}")))?;
-        let rows: Vec<RelationRow> = res.take(0)
-            .map_err(|e| MemoryError::Storage(format!("module relations deserialize: {e}")))?;
-        let relations = rows.into_iter().map(|r| ModuleRelation {
+        let to_relation = |r: RelationRow| ModuleRelation {
             id:            node_id_string(&r.id),
             from_id:       node_id_string(&r.from),
             to_id:         node_id_string(&r.to),
             relation_type: r.relation_type,
-        }).collect();
-        Ok(ModuleOverview { modules, relations })
+        };
+        let rows: Vec<RelationRow> = res.take(0)
+            .map_err(|e| MemoryError::Storage(format!("module relations deserialize: {e}")))?;
+        let maintainer_rows: Vec<RelationRow> = res.take(1)
+            .map_err(|e| MemoryError::Storage(format!("module maintainers deserialize: {e}")))?;
+        Ok(ModuleOverview {
+            modules,
+            relations:   rows.into_iter().map(to_relation).collect(),
+            maintainers: maintainer_rows.into_iter().map(to_relation).collect(),
+        })
     }
 
     /// Root ids of a project, used to validate module paths. Projects written before
@@ -454,6 +463,7 @@ mod tests {
 
     struct Fixture {
         _dir:      TempDir,
+        db:        SurrealDb,
         knowledge: KnowledgeStore,
         modules:   ModuleStore,
         project:   String,
@@ -464,11 +474,12 @@ mod tests {
         let db = open_surreal_connection(dir.path()).await.unwrap();
         let knowledge = KnowledgeStore::new(db.clone());
         let modules = ModuleStore::new(db.clone(), knowledge.clone());
+        let db_handle = db.clone();
         let project = ProjectStore::new(db).create(NewProject {
             user_id: UID.into(), name: "Shop".into(), color: None,
             path: Some("D:/work/shop".into()), description: None, stack: None, conventions: None,
         }).await.unwrap();
-        Fixture { _dir: dir, knowledge, modules, project: project.id }
+        Fixture { _dir: dir, db: db_handle, knowledge, modules, project: project.id }
     }
 
     fn new_module(project: &str, title: &str, paths: Vec<ModulePath>) -> NewModule {
@@ -553,9 +564,15 @@ mod tests {
         // `uses` has no hierarchy semantics, so mutual use is fine.
         f.knowledge.create_link(&payments.id, &discounts.id, RelationType::Uses, None).await.unwrap();
 
+        let ana = crate::person_store::PersonStore::new(f.db.clone())
+            .resolve_author(UID, "Ana", "Me").await.unwrap();
+        f.knowledge.create_link(&ana, &payments.id, RelationType::Maintains, None).await.unwrap();
+
         let overview = f.modules.overview(UID, &f.project).await.unwrap();
         assert_eq!(overview.modules.len(), 3);
-        assert_eq!(overview.relations.len(), 3);
+        assert_eq!(overview.relations.len(), 3, "maintains is not a module-to-module relation");
+        assert_eq!(overview.maintainers.len(), 1);
+        assert_eq!(overview.maintainers[0].from_id, ana);
     }
 
     #[tokio::test]

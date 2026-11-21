@@ -2073,6 +2073,11 @@ async fn dispatch(
             if overview.modules.is_empty() {
                 return Ok("This project has no modules.".to_string());
             }
+            let people = state.people.list(user_id).await.map_err(|e| e.to_string())?;
+            let person_name = |id: &str| people.iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| id.to_string());
             let title_of = |id: &str| overview.modules.iter()
                 .find(|m| m.id == id)
                 .map(|m| m.title.clone())
@@ -2089,7 +2094,16 @@ async fn dispatch(
                     .map(|r| format!("{} → {}", r.relation_type, title_of(&r.to_id)))
                     .collect();
                 let rels = if rels.is_empty() { String::new() } else { format!(" | {}", rels.join("; ")) };
-                format!("- [{}] {}{paths}{rels}", m.id, m.title)
+                let maintainers: Vec<String> = overview.maintainers.iter()
+                    .filter(|r| r.to_id == m.id)
+                    .map(|r| person_name(&r.from_id))
+                    .collect();
+                let maintainers = if maintainers.is_empty() {
+                    String::new()
+                } else {
+                    format!(" | maintained by {}", maintainers.join(", "))
+                };
+                format!("- [{}] {}{paths}{rels}{maintainers}", m.id, m.title)
             }).collect();
             Ok(format!("{} module(s):\n{}", overview.modules.len(), lines.join("\n")))
         }

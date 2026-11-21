@@ -24,6 +24,9 @@ import {
 import { PROJECT_COLORS, type KanbanProject } from "../../lib/types/project";
 import { ProjectGraphTab } from "./ProjectGraphTab";
 import { ProjectHubTab }   from "./ProjectHubTab";
+import { ProjectStructureTab } from "./ProjectStructureTab";
+import { ProjectStructureContext, useProjectStructure, useStructureContext } from "./useProjectStructure";
+import { ModuleChips, ModulePicker, PersonBadge, PersonPicker } from "./StructureBits";
 import { listNodes, createNode } from "../knowledge/api";
 import type { KnowledgeNode } from "../knowledge/types";
 import { NODE_TYPE_CONFIG } from "../knowledge/nodeTypeConfig";
@@ -51,7 +54,16 @@ function TaskModal({
   const [projectId,   setProjectId]   = useState<string>(task.project_id ?? "");
   const [tags,        setTags]        = useState<string[]>(task.tags ?? []);
   const [tagInput,    setTagInput]    = useState("");
+  const [moduleIds,   setModuleIds]   = useState<string[]>(task.module_ids ?? []);
+  const [authorId,    setAuthorId]    = useState<string>(task.author_id ?? "");
   const [dirty,       setDirty]       = useState(false);
+  const structure = useStructureContext();
+  // Modules belong to a project: only editable while the task stays in the loaded project.
+  const canPickModules = !!structure
+    && !!projectId
+    && projectId === task.project_id
+    && projectId === structure.projectId
+    && structure.modules.length > 0;
 
   function mark() { setDirty(true); }
 
@@ -66,6 +78,8 @@ function TaskModal({
   function removeTag(t: string) { setTags(prev => prev.filter(x => x !== t)); mark(); }
 
   function handleSave() {
+    const modulesChanged = JSON.stringify(moduleIds) !== JSON.stringify(task.module_ids ?? []);
+    const authorChanged  = authorId !== (task.author_id ?? "");
     onUpdate(task.id, {
       title:       title.trim() || task.title,
       description: description.trim() || null,
@@ -73,6 +87,8 @@ function TaskModal({
       due_date:    dueDate || null,
       project_id:  projectId || null,
       tags,
+      ...(canPickModules && modulesChanged ? { module_ids: moduleIds } : {}),
+      ...(authorChanged ? { author: authorId || null } : {}),
     });
     onClose();
   }
@@ -182,6 +198,30 @@ function TaskModal({
             </div>
           )}
 
+          {canPickModules && structure && (
+            <div className="km-modal-field">
+              <label className="km-modal-label">Módulos</label>
+              <ModulePicker
+                modules={structure.modules}
+                selected={moduleIds}
+                onChange={ids => { setModuleIds(ids); mark(); }}
+              />
+            </div>
+          )}
+
+          {structure && structure.people.length > 0 && (
+            <div className="km-modal-field">
+              <label className="km-modal-label">Quién la hace</label>
+              <PersonPicker
+                className="km-modal-select"
+                people={structure.people}
+                value={authorId}
+                onChange={id => { setAuthorId(id); mark(); }}
+                emptyLabel="Sin asignar"
+              />
+            </div>
+          )}
+
           <div className="km-modal-field">
             <label className="km-modal-label">Etiquetas</label>
             <div className="km-modal-tags">
@@ -253,6 +293,10 @@ function TaskCard({
 
   const pm      = task.priority ? PRIORITY_META[task.priority] : null;
   const project = task.project_id ? projects.find(p => p.id === task.project_id) : null;
+  const structure = useStructureContext();
+  const author  = task.author_id ? structure?.peopleById.get(task.author_id) : undefined;
+  // Your own initials add noise until someone else is involved.
+  const showAuthor = !!author && (structure?.people.length ?? 0) > 1;
   const overdue = task.due_date && task.task_status !== "done" && new Date(task.due_date) < new Date();
 
   const hasProgress = agentSlot && Object.keys(agentSlot.progress).length > 0;
@@ -317,6 +361,15 @@ function TaskCard({
             ))}
           </div>
         )}
+
+        {((task.module_ids?.length ?? 0) > 0 && structure) || showAuthor ? (
+          <div className="km-card-structure">
+            {structure && (
+              <ModuleChips moduleIds={task.module_ids ?? []} modulesById={structure.modulesById} compact />
+            )}
+            {showAuthor && author && <PersonBadge person={author} />}
+          </div>
+        ) : null}
 
         {agentSlot && (
           <div className="km-card-agent-row">
@@ -960,7 +1013,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
   const rootRef   = useRef<HTMLDivElement>(null);
   const agentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  type ProjectTab = "tareas" | "grafo" | "info";
+  type ProjectTab = "tareas" | "estructura" | "grafo" | "info";
 
   const [isNarrow,         setIsNarrow]         = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -973,9 +1026,25 @@ export function KanbanWidget({ id, config }: WidgetProps) {
   const [addingCol,   setAddingCol]   = useState<TaskStatus | null>(null);
   const [newTitle,    setNewTitle]    = useState("");
 
+  const structureProjectId = kanban.selectedProjectId && kanban.selectedProjectId !== "unassigned"
+    ? kanban.selectedProjectId
+    : null;
+  const structure = useProjectStructure(structureProjectId);
+
+  // Board filters (per selected project); "" = no filter.
+  const [moduleFilter, setModuleFilter] = useState("");
+  const [personFilter, setPersonFilter] = useState("");
+  useEffect(() => { setModuleFilter(""); setPersonFilter(""); }, [kanban.selectedProjectId]);
+  const filterActive = !!moduleFilter || !!personFilter;
+  const filteredTasks = filterActive
+    ? kanban.visibleTasks.filter(t =>
+        (!moduleFilter || (t.module_ids ?? []).includes(moduleFilter))
+        && (!personFilter || t.author_id === personFilter))
+    : kanban.visibleTasks;
+
   // Local ordered tasks during drag — null means use server state
   const [localTasks, setLocalTasks] = useState<KanbanTask[] | null>(null);
-  const displayTasks = localTasks ?? kanban.visibleTasks;
+  const displayTasks = localTasks ?? filteredTasks;
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
@@ -1045,10 +1114,10 @@ export function KanbanWidget({ id, config }: WidgetProps) {
   });
 
   function handleDragStart(event: DragStartEvent) {
-    const task = kanban.visibleTasks.find(t => t.id === event.active.id);
+    const task = filteredTasks.find(t => t.id === event.active.id);
     if (!task) return;
     setActiveTask(task);
-    setLocalTasks([...kanban.visibleTasks]);
+    setLocalTasks([...filteredTasks]);
   }
 
   function handleDragOver(event: DragOverEvent) {
@@ -1110,6 +1179,16 @@ export function KanbanWidget({ id, config }: WidgetProps) {
     const finalTask  = localTasks.find(t => t.id === activeId);
     if (!original || !finalTask) { setLocalTasks(null); return; }
 
+    // With a filter on, hidden tasks share the columns: rewriting positions from the
+    // visible subset would scramble them. Only column moves apply (appended at the end).
+    if (filterActive) {
+      if (finalTask.task_status !== original.task_status) {
+        void kanban.moveTask(activeId, finalTask.task_status);
+      }
+      setLocalTasks(null);
+      return;
+    }
+
     // Collect all affected columns and persist new order
     const affectedStatuses = new Set<TaskStatus>([original.task_status, finalTask.task_status]);
     const reorderItems: { id: string; position: number; task_status: TaskStatus }[] = [];
@@ -1126,7 +1205,11 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
   function handleAddConfirm(status: TaskStatus, title: string) {
     if (!title.trim()) { setAddingCol(null); setNewTitle(""); return; }
-    void kanban.createTask(title, status, kanban.selectedProjectId ?? undefined);
+    // New tasks inherit the active filters, so they stay visible where they were added.
+    void kanban.createTask(title, status, kanban.selectedProjectId ?? undefined, undefined, {
+      module_ids: moduleFilter ? [moduleFilter] : undefined,
+      author:     personFilter || undefined,
+    });
     setAddingCol(null);
     setNewTitle("");
   }
@@ -1163,6 +1246,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
   }
 
   return (
+    <ProjectStructureContext.Provider value={structure}>
     <div className={`km-root${isNarrow ? " km-root--narrow" : ""}`} ref={rootRef}>
 
       {hasSidebar && (
@@ -1212,14 +1296,15 @@ export function KanbanWidget({ id, config }: WidgetProps) {
           {/* Project-level tabs — only when a project is selected */}
           {selectedProject ? (
             <div className="km-project-tabs">
-              {(["tareas", "grafo", "info"] as const).map(tab => (
+              {(["tareas", "estructura", "grafo", "info"] as const).map(tab => (
                 <button
                   key={tab}
                   className={`km-project-tab${projectTab === tab ? " km-project-tab--active" : ""}`}
                   onClick={() => setProjectTab(tab)}
                 >
-                  {tab === "tareas" ? "Tareas" :
-                   tab === "grafo"  ? "Grafo"  :
+                  {tab === "tareas"     ? "Tareas"     :
+                   tab === "estructura" ? "Estructura" :
+                   tab === "grafo"      ? "Grafo"      :
                    "Info"}
                 </button>
               ))}
@@ -1293,6 +1378,11 @@ export function KanbanWidget({ id, config }: WidgetProps) {
           </div>
         </div>
 
+        {/* Tab: Estructura */}
+        {projectTab === "estructura" && selectedProject && (
+          <ProjectStructureTab project={selectedProject} structure={structure} tasks={kanban.visibleTasks} />
+        )}
+
         {/* Tab: Grafo */}
         {projectTab === "grafo" && selectedProject && (
           <ProjectGraphTab projectId={selectedProject.id} />
@@ -1321,6 +1411,39 @@ export function KanbanWidget({ id, config }: WidgetProps) {
                 </div>
               );
             })()}
+
+            {selectedProject && (structure.modules.length > 0 || structure.people.length > 1) && (
+              <div className="km-filters">
+                {structure.modules.length > 0 && (
+                  <select
+                    className="km-filter-select"
+                    aria-label="Filtrar por módulo"
+                    value={moduleFilter}
+                    onChange={e => setModuleFilter(e.target.value)}
+                  >
+                    <option value="">Todos los módulos</option>
+                    {structure.modules.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
+                  </select>
+                )}
+                {structure.people.length > 1 && (
+                  <PersonPicker
+                    className="km-filter-select"
+                    people={structure.people}
+                    value={personFilter}
+                    onChange={setPersonFilter}
+                    emptyLabel="Todas las personas"
+                  />
+                )}
+                {filterActive && (
+                  <>
+                    <span className="km-filter-note">Con filtro solo se mueve entre columnas</span>
+                    <button className="km-filter-clear" onClick={() => { setModuleFilter(""); setPersonFilter(""); }}>
+                      Quitar filtros
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
 
             {totalCards > 0 && (
               <div className="km-progress-track">
@@ -1440,6 +1563,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
         />
       )}
     </div>
+    </ProjectStructureContext.Provider>
   );
 }
 

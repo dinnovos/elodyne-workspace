@@ -225,6 +225,7 @@ export function useKanban(initialProjectId?: string) {
     taskStatus: TaskStatus,
     projectId?: string,
     tags?:      string[],
+    extras?:    { module_ids?: string[]; author?: string },
   ) => {
     if (!title.trim()) return;
     const pid = projectId && projectId !== "unassigned" ? projectId : undefined;
@@ -234,6 +235,8 @@ export function useKanban(initialProjectId?: string) {
         task_status: taskStatus,
         project_id:  pid,
         tags:        tags ?? [],
+        ...(pid && extras?.module_ids?.length ? { module_ids: extras.module_ids } : {}),
+        ...(extras?.author ? { author: extras.author } : {}),
       });
       dispatch({ type: "ADD_TASK", task });
       return task;
@@ -252,6 +255,9 @@ export function useKanban(initialProjectId?: string) {
       due_date?:    string | null;
       tags?:        string[];
       project_id?:  string | null;
+      module_ids?:  string[];
+      /** Person id; `null` clears the author. Sent to the API as `author`. */
+      author?:      string | null;
     },
   ) => {
     const task = tasksRef.current.find(t => t.id === id);
@@ -259,9 +265,11 @@ export function useKanban(initialProjectId?: string) {
 
     const snapshot = { ...task };
     // Strip null values for local state dispatch (null → undefined); API call keeps nulls to clear fields.
+    const { author, ...rest } = patch;
     const localPatch = Object.fromEntries(
-      Object.entries(patch).map(([k, v]) => [k, v ?? undefined])
+      Object.entries(rest).map(([k, v]) => [k, v ?? undefined])
     ) as Partial<KanbanTask>;
+    if (author !== undefined) localPatch.author_id = author ?? undefined;
     dispatch({ type: "UPDATE_TASK", id, patch: localPatch });
 
     try {

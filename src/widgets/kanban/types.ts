@@ -12,6 +12,10 @@ export interface KanbanTask {
   priority?:        TaskPriority;
   due_date?:        string;
   position:         number;
+  /** Modules (`knowledge_node:<uuid>`) of the task's project it belongs to. */
+  module_ids:       string[];
+  /** Person who does / owns the task (`knowledge_node:<uuid>`); absent = unknown. */
+  author_id?:       string;
   created_by?:      string;
   created_by_name?: string;
   agent_context?:   string;
