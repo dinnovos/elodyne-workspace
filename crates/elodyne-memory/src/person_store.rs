@@ -255,13 +255,22 @@ impl PersonStore {
         Ok(self.list(user_id).await?.into_iter().find(|p| p.is_self))
     }
 
-    /// Returns the self person, creating it (named `name`) on first use.
+    /// Returns the self person, creating it (named `name`) on first use. An existing person
+    /// with the user's name — typically the root node onboarding creates — is adopted
+    /// instead, so the user never appears twice. The oldest one wins if there are several.
     pub async fn ensure_self(&self, user_id: &str, name: &str) -> Result<Person, MemoryError> {
         if let Some(me) = self.get_self(user_id).await? {
             return Ok(me);
         }
         let name = clean_name(name).unwrap_or_else(|_| DEFAULT_SELF_NAME.to_string());
-        self.insert(user_id, &name, &[], &[], true, false).await
+        let lower = name.to_lowercase();
+        let existing = self.list(user_id).await?.into_iter()
+            .filter(|p| p.name.to_lowercase() == lower)
+            .min_by(|a, b| a.created_at.cmp(&b.created_at));
+        match existing {
+            Some(p) => self.write(&p.id, &p.name, &p.aliases, &p.emails, true, false).await,
+            None => self.insert(user_id, &name, &[], &[], true, false).await,
+        }
     }
 
     // ── Mutations ─────────────────────────────────────────────────────────────
@@ -343,6 +352,8 @@ impl PersonStore {
         self.write(&current.id, &name, &aliases, &emails, current.is_self, false).await
     }
 
+    /// Updates a person's identity fields only. Other `properties` of the node (a person may
+    /// be an older knowledge note, e.g. the graph's root node) are left untouched.
     async fn write(
         &self,
         id:           &str,
@@ -357,7 +368,9 @@ impl PersonStore {
             .query(
                 "UPDATE type::thing($tb, $id) SET
                     title = $name, aliases = $aliases,
-                    properties = { emails: $emails, is_self: $is_self, auto_created: $auto },
+                    properties.emails = $emails,
+                    properties.is_self = $is_self,
+                    properties.auto_created = $auto,
                     updated_at = time::now()
                  RETURN AFTER",
             )
@@ -375,9 +388,10 @@ impl PersonStore {
             .ok_or_else(|| MemoryError::NotFound(format!("person '{id}'")))
     }
 
-    /// Merges `from` into `into`: every `author_id` and every link is re-pointed, names,
-    /// aliases and emails are unioned, then `from` is deleted. The self person can absorb
-    /// others but can't be merged away.
+    /// Merges `from` into `into`: every `author_id`, link and child node (`parent_id`) is
+    /// re-pointed, the source's content is appended to the target's under a heading, names,
+    /// aliases and emails are unioned, then `from` is deleted — nothing it held is lost.
+    /// The self person can absorb others but can't be merged away.
     pub async fn merge(&self, user_id: &str, from: &str, into: &str) -> Result<Person, MemoryError> {
         let source = self.get(user_id, from).await?
             .ok_or_else(|| MemoryError::NotFound(format!("person '{from}'")))?;
@@ -394,15 +408,29 @@ impl PersonStore {
         let target_uuid = parse_node_uuid(&target.id).ok_or_else(|| invalid("invalid person id"))?;
         self.repoint_links(&source_uuid, &target_uuid).await?;
 
+        // The source may be an older person note with content of its own: keep it.
+        let source_content = self.content_of(&source_uuid).await?;
+        let content_suffix = if source_content.trim().is_empty() {
+            String::new()
+        } else {
+            format!("\n\n## {}\n\n{}", source.name, source_content.trim())
+        };
+
         self.db
             .query(
                 "UPDATE knowledge_node SET author_id = $into WHERE user_id = $uid AND author_id = $from RETURN NONE;
+                 UPDATE knowledge_node SET parent_id = $into
+                   WHERE user_id = $uid AND (parent_id = $from OR parent_id = $from_uuid) RETURN NONE;
+                 UPDATE users SET root_node_id = $into WHERE root_node_id = $from RETURN NONE;
+                 UPDATE type::thing($tb, $into_uuid) SET content = string::concat(content ?? '', $suffix) RETURN NONE;
                  DELETE type::thing($tb, $from_uuid);",
             )
             .bind(("into", target.id.clone()))
             .bind(("from", source.id.clone()))
             .bind(("uid", user_id.to_string()))
             .bind(("tb", NODE_TABLE))
+            .bind(("into_uuid", target_uuid))
+            .bind(("suffix", content_suffix))
             .bind(("from_uuid", source_uuid))
             .await
             .and_then(surrealdb::Response::check)
@@ -417,6 +445,17 @@ impl PersonStore {
         emails.extend(source.emails.iter().cloned());
         let emails = clean_emails(&emails)?;
         self.write(&target.id, &target.name, &aliases, &emails, target.is_self, target.auto_created).await
+    }
+
+    async fn content_of(&self, uuid: &str) -> Result<String, MemoryError> {
+        let mut res = self.db
+            .query("SELECT VALUE content FROM type::thing($tb, $id)")
+            .bind(("tb", NODE_TABLE))
+            .bind(("id", uuid.to_string()))
+            .await
+            .map_err(|e| storage("person content lookup failed", e))?;
+        let content: Vec<Option<String>> = res.take(0).map_err(|e| storage("person content deserialize", e))?;
+        Ok(content.into_iter().flatten().next().unwrap_or_default())
     }
 
     /// Re-creates every link touching `from` with `into` in its place (`SurrealDB` relation
@@ -651,6 +690,61 @@ mod tests {
         let in_p1: Vec<String> = people.list_for_project(UID, "p1").await.unwrap().into_iter().map(|p| p.id).collect();
         assert_eq!(in_p1, vec![ana.clone()]);
         assert!(people.list_for_project(UID, "p2").await.unwrap().is_empty());
+    }
+
+    /// A person node written before people existed (e.g. the root node onboarding creates).
+    async fn legacy_person(knowledge: &KnowledgeStore, title: &str, content: &str) -> String {
+        let mut node = decision(title, None);
+        node.node_type = NodeType::Person;
+        node.project_id = None;
+        node.content = content.into();
+        node.created_by = Some("user".into());
+        node.properties = serde_json::json!({ "role": "founder" });
+        knowledge.create_node(node).await.unwrap().id
+    }
+
+    #[tokio::test]
+    async fn self_adopts_an_existing_person_with_the_users_name() {
+        let (_d, people, knowledge) = stores().await;
+        let root = legacy_person(&knowledge, "Jorge", "Mi grafo personal").await;
+
+        let me = people.ensure_self(UID, "jorge").await.unwrap();
+        assert_eq!(me.id, root, "no duplicate 'Jorge'");
+        assert!(me.is_self);
+        assert_eq!(people.list(UID).await.unwrap().len(), 1);
+
+        let node = knowledge.get_node(&root).await.unwrap().unwrap();
+        assert_eq!(node.content, "Mi grafo personal", "content kept");
+        assert_eq!(node.properties["role"], "founder", "other properties kept");
+    }
+
+    #[tokio::test]
+    async fn editing_a_person_keeps_unrelated_properties() {
+        let (_d, people, knowledge) = stores().await;
+        let id = legacy_person(&knowledge, "Ana", "").await;
+        people.upsert(UID, PersonUpsert {
+            id: Some(id.clone()), emails: Some(vec!["ana@x.io".into()]), ..Default::default()
+        }).await.unwrap();
+        let node = knowledge.get_node(&id).await.unwrap().unwrap();
+        assert_eq!(node.properties["role"], "founder");
+        assert_eq!(node.properties["emails"], serde_json::json!(["ana@x.io"]));
+    }
+
+    #[tokio::test]
+    async fn merge_keeps_the_sources_content_and_children() {
+        let (_d, people, knowledge) = stores().await;
+        let ana = people.upsert(UID, PersonUpsert { name: Some("Ana".into()), ..Default::default() }).await.unwrap();
+        let old = legacy_person(&knowledge, "Ana P.", "Prefiere reuniones cortas").await;
+        let mut child = decision("Nota sobre Ana", None);
+        child.parent_id = Some(old.clone());
+        let child = knowledge.create_node(child).await.unwrap();
+
+        people.merge(UID, &old, &ana.id).await.unwrap();
+
+        let target = knowledge.get_node(&ana.id).await.unwrap().unwrap();
+        assert!(target.content.contains("## Ana P.") && target.content.contains("Prefiere reuniones cortas"));
+        let child = knowledge.get_node(&child.id).await.unwrap().unwrap();
+        assert_eq!(child.parent_id.as_deref(), Some(ana.id.as_str()), "child re-parented, not orphaned");
     }
 
     #[tokio::test]
