@@ -247,7 +247,8 @@ their work to show up. The Kanban's **Actividad** tab shows it as a timeline, an
 (goals with two people on them, stalled goals, the review inbox), what others did since your
 last visit, and your own work that went quiet. Its **timeline** view tells what happened day by
 day — commits grouped by person and goal, decisions, new goals — filterable by period, person,
-module and goal.
+module and goal. Its **nodes** view draws how goals, modules, decisions and people connect,
+narrowed by goal, module or person so it stays readable.
 
 | Tool | Description |
 |------|-------------|

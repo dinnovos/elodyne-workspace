@@ -2480,8 +2480,8 @@ async fn dispatch(
                 return Err("give shas and/or node_ids".to_string());
             }
             crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "activity");
-            Ok(format!("{} {} goal '{}'", if unlink { "Unlinked" } else { "Linked" }, done.join(" and "),
-                if unlink { format!("from {}", goal.title) } else { format!("to {}", goal.title) }))
+            Ok(format!("{} {} {} goal '{}'", if unlink { "Unlinked" } else { "Linked" }, done.join(" and "),
+                if unlink { "from" } else { "to" }, goal.title))
         }
 
         "review_list" => {

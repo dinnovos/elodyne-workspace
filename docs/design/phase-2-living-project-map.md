@@ -1,6 +1,6 @@
 # Phase 2 — The living project map
 
-> Status: **approved** (2026-11-21) — steps 1 (git reader + Actividad timeline), 2 (goals) and 3 (Claude keeps the map) implemented; step 4 in progress (4a summary and 4b timeline done; 4c filtered node view pending).
+> Status: **approved** (2026-11-21) — steps 1 (git reader + Actividad timeline), 2 (goals) and 3 (Claude keeps the map) implemented; and 4 (Panorama: summary, timeline and filtered node view) implemented.
 > Builds on phase 1 (folders, modules, people, decisions, one desktop per project).
 
 ## 1. The problem

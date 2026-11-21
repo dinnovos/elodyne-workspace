@@ -150,3 +150,35 @@
 .pt-node-type { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--warning); margin-right: 4px; }
 
 .pt-commits { list-style: none; margin: 2px 0 6px 76px; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--text-secondary, var(--text-muted)); }
+
+/* ── Node view ─────────────────────────────────────────────────────────────── */
+
+.pg-root { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.pg-stats { margin-left: auto; align-self: center; font-size: 11px; color: var(--text-muted); }
+.pg-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 11px; color: var(--text-secondary, var(--text-muted)); }
+.pg-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.pg-dot { width: 9px; height: 9px; border-radius: 50%; background: #e0a96d; }
+.pg-dot--goal { background: #4da3ff; }
+.pg-dot--module { background: #b48ef0; border-radius: 2px; }
+.pg-dot--person { background: hsl(200 60% 62%); box-shadow: 0 0 0 2px color-mix(in srgb, hsl(200 60% 62%) 30%, transparent); }
+
+.pg-area {
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+}
+.pg-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+  z-index: 1;
+}
