@@ -278,6 +278,9 @@ pub async fn create_node(
     if node_type == NodeType::Module {
         return bad_request("use POST /api/v1/projects/:id/modules to create modules").into_response();
     }
+    if node_type == NodeType::Goal {
+        return bad_request("use POST /api/v1/projects/:id/goals to create goals").into_response();
+    }
     let user_id = body.user_id.unwrap_or_else(|| state.user_id.clone());
     let module_ids = match state.modules
         .resolve_module_refs(&user_id, body.project_id.as_deref(), &body.module_ids.unwrap_or_default())
@@ -355,7 +358,7 @@ pub async fn update_node(
         return bad_request(e).into_response();
     }
     if let Some(nt) = &body.node_type {
-        if nt == "project" || nt == "module" {
+        if nt == "project" || nt == "module" || nt == "goal" {
             return bad_request(format!(
                 "node_type '{nt}' cannot be set via this endpoint; use the projects/modules API"
             )).into_response();

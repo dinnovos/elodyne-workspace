@@ -34,7 +34,7 @@ mod local_only;
 mod routes;
 mod state;
 
-use routes::{activity, admin, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
+use routes::{activity, admin, goals, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -74,6 +74,7 @@ async fn main() -> anyhow::Result<()> {
     let modules         = Arc::new(elodyne_memory::ModuleStore::new(surreal.clone(), (*store).clone()));
     let people          = Arc::new(elodyne_memory::PersonStore::new(surreal.clone()));
     let activity        = Arc::new(elodyne_memory::ActivityStore::new(surreal.clone()));
+    let goals           = Arc::new(elodyne_memory::GoalStore::new(surreal.clone(), (*store).clone()));
     let tasks           = Arc::new(elodyne_memory::TaskStore::new(surreal.clone()));
     let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal.clone()));
     let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal.clone()));
@@ -88,6 +89,7 @@ async fn main() -> anyhow::Result<()> {
         modules,
         people,
         activity,
+        goals,
         git_import_lock: Arc::new(tokio::sync::Mutex::new(())),
         tasks,
         learnings,
@@ -149,6 +151,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/activity",   get(activity::list))
         .route("/api/v1/projects/{id}/activity/refresh", post(activity::refresh))
         .route("/api/v1/projects/{id}/branches",   get(activity::branches))
+        .route("/api/v1/projects/{id}/goals",      get(goals::list).post(goals::create))
+        .route("/api/v1/goals/{id}",               axum::routing::patch(goals::update).delete(goals::delete))
+        .route("/api/v1/goals/{id}/activity",      post(goals::link_activity))
         .route("/api/v1/people/{id}",              axum::routing::patch(people::update))
         .route("/api/v1/people/{id}/merge",        post(people::merge))
         // Tasks (flat — individual knowledge_node records with node_type='task')

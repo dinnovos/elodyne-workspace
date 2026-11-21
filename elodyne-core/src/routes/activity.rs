@@ -1,6 +1,6 @@
 // Project activity read from git: import + REST.
 //
-//   GET  /api/v1/projects/{id}/activity          events, newest first (imports first if stale)
+//   GET  /api/v1/projects/{id}/activity          events, newest first (refreshes in the background if stale)
 //   POST /api/v1/projects/{id}/activity/refresh  import now; {"fetch": true} also runs git fetch
 //   GET  /api/v1/projects/{id}/branches          current branch heads, most recent first
 //
@@ -109,6 +109,7 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
 
     let commits = git_reader::read_commits(&root, Some(&since_arg), MAX_COMMITS_PER_IMPORT).await?;
     let matcher = state.modules.matcher(uid, project_id, &primary.id).await.map_err(|e| e.to_string())?;
+    let goal_terms = state.goals.term_matcher(uid, project_id).await.map_err(|e| e.to_string())?;
 
     let mut people: HashMap<String, String> = HashMap::new();
     let mut person_for = async |name: &str, email: &str| -> Result<String, String> {
@@ -136,6 +137,7 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
             files:        c.files.iter().take(MAX_FILES_PER_EVENT).cloned().collect(),
             files_total:  c.files.len(),
             module_ids:   matcher.modules_for(&c.files),
+            goal_ids:     goal_terms.goals_for(&c.subject, &c.body),
         });
     }
     state.activity.upsert_events(uid, project_id, &events).await.map_err(|e| e.to_string())?;
@@ -172,17 +174,40 @@ fn dedupe_local_copies(refs: Vec<git_reader::GitRef>) -> Vec<git_reader::GitRef>
         .collect()
 }
 
-/// Imports first when the last import is older than `STALE_AFTER_MINUTES` (or never ran).
-/// Returns the import error, if any, so callers can show it without failing the listing.
+/// Projects with a background refresh running, so a burst of listings starts only one.
+static REFRESHING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Keeps a project's activity current when someone looks at it.
+///
+/// - Never imported: imports now (there is nothing to show otherwise) and returns the
+///   import error, if any, so callers can show it without failing the listing.
+/// - Older than `STALE_AFTER_MINUTES`: serves what is stored and refreshes in the
+///   background; the UI is told through the data-changed event when it finishes.
 pub(crate) async fn refresh_if_stale(state: &AppState, project_id: &str) -> Option<String> {
     let last = state.activity.import_state(project_id).await.ok()?.last_import_at;
-    let fresh = last.as_deref()
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .is_some_and(|d| Utc::now() - d.with_timezone(&Utc) < Duration::minutes(STALE_AFTER_MINUTES));
+    let Some(last) = last else {
+        return import_project(state, project_id, false).await.err();
+    };
+    let fresh = DateTime::parse_from_rfc3339(&last)
+        .is_ok_and(|d| Utc::now() - d.with_timezone(&Utc) < Duration::minutes(STALE_AFTER_MINUTES));
     if fresh {
         return None;
     }
-    import_project(state, project_id, false).await.err()
+    let first = REFRESHING.lock().is_ok_and(|mut set| set.insert(project_id.to_string()));
+    if first {
+        let state = state.clone();
+        let project_id = project_id.to_string();
+        tokio::spawn(async move {
+            if let Err(e) = import_project(&state, &project_id, false).await {
+                tracing::warn!(error = %e, "background git refresh failed");
+            }
+            if let Ok(mut set) = REFRESHING.lock() {
+                set.remove(&project_id);
+            }
+        });
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -195,6 +220,10 @@ pub struct ActivityQuery {
     pub until:     Option<String>,
     pub person_id: Option<String>,
     pub module_id: Option<String>,
+    pub goal_id:   Option<String>,
+    /// `true` → only commits linked to no goal yet.
+    #[serde(default)]
+    pub unlinked:  bool,
     pub limit:     Option<usize>,
 }
 
@@ -223,7 +252,10 @@ pub async fn list(State(state): State<AppState>, Path(id): Path<String>, Query(q
         return resp;
     }
     let import_error = refresh_if_stale(&state, &id).await;
-    let filter = ActivityFilter { since: q.since, until: q.until, person_id: q.person_id, module_id: q.module_id, limit: q.limit };
+    let filter = ActivityFilter {
+        since: q.since, until: q.until, person_id: q.person_id, module_id: q.module_id,
+        goal_id: q.goal_id, unlinked: q.unlinked, limit: q.limit,
+    };
     let events = match state.activity.list(&state.user_id, &id, filter).await {
         Ok(v) => v,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, &e),

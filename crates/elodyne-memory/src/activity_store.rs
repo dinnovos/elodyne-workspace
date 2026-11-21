@@ -42,6 +42,9 @@ pub struct NewActivityEvent {
     /// Number of changed files before capping.
     pub files_total:  usize,
     pub module_ids:   Vec<String>,
+    /// Goals whose terms the commit mentions. Stored as automatic links in `activity_goal`;
+    /// explicit links made earlier are kept.
+    pub goal_ids:     Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +60,8 @@ pub struct ActivityEvent {
     pub files:        Vec<String>,
     pub files_total:  usize,
     pub module_ids:   Vec<String>,
+    /// Goals this commit moves forward (term matches ∪ explicit links).
+    pub goal_ids:     Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -85,6 +90,7 @@ impl From<EventRow> for ActivityEvent {
             sha: r.sha, kind: r.kind, author_name: r.author_name, author_email: r.author_email,
             person_id: r.person_id, occurred_at: r.occurred_at.0.to_rfc3339(), title: r.title,
             body: r.body, files: r.files, files_total: r.files_total, module_ids: r.module_ids,
+            goal_ids: Vec::new(),
         }
     }
 }
@@ -98,6 +104,9 @@ pub struct ActivityFilter {
     pub until:     Option<String>,
     pub person_id: Option<String>,
     pub module_id: Option<String>,
+    pub goal_id:   Option<String>,
+    /// Only commits linked to no goal yet (what is left to classify).
+    pub unlinked:  bool,
     pub limit:     Option<usize>,
 }
 
@@ -182,17 +191,30 @@ impl ActivityStore {
             let rows = serde_json::to_value(chunk).map_err(|e| storage("serialize activity", e))?;
             self.db
                 .query(
+                    // Goal links: automatic ones the commit no longer matches go away, explicit
+                    // ones stay (`manual ?? false` keeps an existing explicit link explicit).
                     "FOR $e IN $rows {
-                        UPSERT type::thing('activity_event', [$pid, $e.sha]) CONTENT {
-                            user_id: $uid, project_id: $pid, source: 'git',
-                            sha: $e.sha, kind: $e.kind,
-                            author_name: $e.author_name, author_email: $e.author_email,
-                            person_id: $e.person_id,
-                            occurred_at: <datetime> $e.occurred_at,
-                            title: $e.title, body: $e.body,
-                            files: $e.files, files_total: $e.files_total,
-                            module_ids: $e.module_ids,
-                            imported_at: time::now()
+                        UPSERT type::thing('activity_event', [$pid, $e.sha]) SET
+                            user_id = $uid, project_id = $pid, source = 'git',
+                            sha = $e.sha, kind = $e.kind,
+                            author_name = $e.author_name, author_email = $e.author_email,
+                            person_id = $e.person_id,
+                            occurred_at = <datetime> $e.occurred_at,
+                            title = $e.title, body = $e.body,
+                            files = $e.files, files_total = $e.files_total,
+                            module_ids = $e.module_ids,
+                            imported_at = time::now();
+                        DELETE activity_goal WHERE project_id = $pid AND sha = $e.sha
+                            AND manual = false AND goal_id NOTINSIDE $e.goal_ids;
+                        UPDATE activity_goal SET person_id = $e.person_id,
+                            occurred_at = <datetime> $e.occurred_at, kind = $e.kind
+                            WHERE project_id = $pid AND sha = $e.sha RETURN NONE;
+                        FOR $g IN $e.goal_ids {
+                            UPSERT type::thing('activity_goal', [$pid, $g, $e.sha]) SET
+                                user_id = $uid, project_id = $pid, goal_id = $g, sha = $e.sha,
+                                person_id = $e.person_id, occurred_at = <datetime> $e.occurred_at,
+                                kind = $e.kind, manual = manual ?? false
+                                RETURN NONE;
                         };
                     };",
                 )
@@ -213,14 +235,36 @@ impl ActivityStore {
         project_id: &str,
         filter:     ActivityFilter,
     ) -> Result<Vec<ActivityEvent>, MemoryError> {
+        // A goal's commits are read through the link table's index, not by scanning every
+        // commit of the project.
+        let from = if filter.goal_id.is_some() {
+            "(SELECT VALUE type::thing('activity_event', [project_id, sha]) FROM activity_goal
+                WHERE goal_id = $goal AND project_id = $pid AND user_id = $uid)"
+        } else {
+            "activity_event"
+        };
         let mut clauses = vec!["user_id = $uid", "project_id = $pid"];
         if filter.since.is_some()     { clauses.push("occurred_at >= <datetime> $since"); }
         if filter.until.is_some()     { clauses.push("occurred_at < <datetime> $until"); }
         if filter.person_id.is_some() { clauses.push("person_id = $person"); }
         if filter.module_id.is_some() { clauses.push("module_ids CONTAINS $module"); }
+        // Linked shas are read first and passed as a parameter: a subquery here would be
+        // re-evaluated for every commit.
+        let linked: Vec<String> = if filter.unlinked {
+            clauses.push("sha NOTINSIDE $linked");
+            let mut res = self.db
+                .query("SELECT VALUE sha FROM activity_goal WHERE project_id = $pid AND user_id = $uid")
+                .bind(("pid", project_id.to_string()))
+                .bind(("uid", user_id.to_string()))
+                .await
+                .map_err(|e| storage("list linked activity", e))?;
+            res.take(0).map_err(|e| storage("list linked activity deserialize", e))?
+        } else {
+            Vec::new()
+        };
         let limit = filter.limit.unwrap_or(DEFAULT_ACTIVITY_LIMIT).clamp(1, MAX_ACTIVITY_LIMIT);
         let sql = format!(
-            "SELECT * FROM activity_event WHERE {} ORDER BY occurred_at DESC LIMIT {limit}",
+            "SELECT * FROM {from} WHERE {} ORDER BY occurred_at DESC LIMIT {limit}",
             clauses.join(" AND "),
         );
 
@@ -231,9 +275,36 @@ impl ActivityStore {
         if let Some(v) = filter.until     { q = q.bind(("until", v)); }
         if let Some(v) = filter.person_id { q = q.bind(("person", v)); }
         if let Some(v) = filter.module_id { q = q.bind(("module", v)); }
+        if let Some(v) = filter.goal_id   { q = q.bind(("goal", v)); }
+        if filter.unlinked                { q = q.bind(("linked", linked)); }
         let mut res = q.await.map_err(|e| storage("list activity", e))?;
         let rows: Vec<EventRow> = res.take(0).map_err(|e| storage("list activity deserialize", e))?;
-        Ok(rows.into_iter().map(ActivityEvent::from).collect())
+        let mut events: Vec<ActivityEvent> = rows.into_iter().map(ActivityEvent::from).collect();
+        self.attach_goal_ids(project_id, user_id, &mut events).await?;
+        Ok(events)
+    }
+
+    /// Fills `goal_ids` of listed events from the link table.
+    async fn attach_goal_ids(&self, project_id: &str, user_id: &str, events: &mut [ActivityEvent]) -> Result<(), MemoryError> {
+        #[derive(Deserialize)]
+        struct LinkRow { sha: String, goal_id: String }
+        if events.is_empty() {
+            return Ok(());
+        }
+        let mut res = self.db
+            .query("SELECT sha, goal_id FROM activity_goal WHERE project_id = $pid AND user_id = $uid AND sha IN $shas")
+            .bind(("pid", project_id.to_string()))
+            .bind(("uid", user_id.to_string()))
+            .bind(("shas", events.iter().map(|e| e.sha.clone()).collect::<Vec<_>>()))
+            .await
+            .map_err(|e| storage("list activity goals", e))?;
+        let links: Vec<LinkRow> = res.take(0).map_err(|e| storage("list activity goals deserialize", e))?;
+        for l in links {
+            if let Some(e) = events.iter_mut().find(|e| e.sha == l.sha) {
+                e.goal_ids.push(l.goal_id);
+            }
+        }
+        Ok(())
     }
 
     /// Replaces the project's branch heads with the current ones.
@@ -354,6 +425,7 @@ mod tests {
             author_email: "ana@x.io".into(), person_id: person.map(Into::into), occurred_at: at.into(),
             title: format!("commit {sha}"), body: String::new(), files: vec!["src/a.rs".into()],
             files_total: 1, module_ids: modules.iter().map(|m| (*m).to_string()).collect(),
+            goal_ids: vec![],
         }
     }
 

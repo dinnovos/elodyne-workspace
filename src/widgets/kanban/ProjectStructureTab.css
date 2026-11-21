@@ -419,3 +419,49 @@
   background: color-mix(in srgb, var(--warning) 10%, transparent);
   border-radius: var(--radius-sm);
 }
+
+/* ── Goals ─────────────────────────────────────────────────────────────────── */
+
+.gs-alert-count {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--warning);
+}
+
+.gs-status {
+  flex-shrink: 0;
+  min-width: 70px;
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 1.7;
+  text-align: center;
+  border-radius: var(--radius-full, 999px);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.gs-status--in_progress { color: var(--accent-bright); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.gs-status--done        { color: var(--success); border-color: color-mix(in srgb, var(--success) 45%, transparent); }
+.gs-status--blocked     { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.gs-status--dropped     { text-decoration: line-through; }
+
+.gs-flag {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.gs-flag--overlap { color: var(--warning); }
+
+.gs-meta { display: flex; align-items: center; gap: 8px; }
+.gs-meta .ps-label { margin: 0; }
+.gs-status-select { max-width: 220px; }
+
+.gs-commit-date {
+  flex-shrink: 0;
+  width: 44px;
+  font-size: 10px;
+  color: var(--text-muted);
+}

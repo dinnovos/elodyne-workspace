@@ -314,6 +314,97 @@ struct ProjectFolderRemoveArgs {
     project_name: Option<String>,
 }
 
+// ── Goal arg structs ────────────────────────────────────────────────────────
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct GoalListArgs {
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct GoalCreateArgs {
+    title: String,
+    #[schemars(default)]
+    description: Option<String>,
+    /// Parent goal (id or exact title) to nest under, e.g. the phase an item belongs to.
+    #[schemars(default)]
+    parent: Option<String>,
+    /// Words people use for this goal in commit messages, so commits link automatically
+    /// (case-insensitive, whole words): e.g. ["Fase 3, punto 6", "F3-T6", "Ponderado"].
+    #[schemars(default)]
+    terms: Option<Vec<String>>,
+    /// YYYY-MM-DD.
+    #[schemars(default)]
+    due_date: Option<String>,
+    /// Who is responsible (person id, email, name/alias or "self").
+    #[schemars(default)]
+    owner: Option<String>,
+    /// Where the goal comes from, e.g. "docs/plan.md" or "proposed by Claude".
+    #[schemars(default)]
+    source: Option<String>,
+    #[schemars(default)]
+    project_id: Option<String>,
+    #[schemars(default)]
+    project_path: Option<String>,
+    #[schemars(default)]
+    project_name: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct GoalUpdateArgs {
+    /// Goal id (from goal_list).
+    id: String,
+    #[schemars(default)]
+    title: Option<String>,
+    #[schemars(default)]
+    description: Option<String>,
+    /// New parent goal (id or exact title); null = top level.
+    #[schemars(default)]
+    parent: Option<String>,
+    /// Replaces the terms.
+    #[schemars(default)]
+    terms: Option<Vec<String>>,
+    /// todo | in_progress | done | blocked | dropped | auto (back to the computed status).
+    #[schemars(default)]
+    status: Option<String>,
+    /// YYYY-MM-DD; null clears it.
+    #[schemars(default)]
+    due_date: Option<String>,
+    /// Adds a responsible person (id, email, name/alias or "self").
+    #[schemars(default)]
+    owner: Option<String>,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct GoalDeleteArgs {
+    id: String,
+}
+
+#[allow(dead_code)]
+#[derive(schemars::JsonSchema)]
+struct GoalLinkArgs {
+    /// Goal id (from goal_list).
+    goal: String,
+    /// Commits that move this goal forward (full sha or a unique prefix of 7+ characters).
+    #[schemars(default)]
+    shas: Option<Vec<String>>,
+    /// Tasks, decisions or notes that contribute to this goal (knowledge node ids).
+    #[schemars(default)]
+    node_ids: Option<Vec<String>>,
+    /// true removes the links instead.
+    #[schemars(default)]
+    unlink: Option<bool>,
+}
+
 // ── Activity arg structs ────────────────────────────────────────────────────
 
 #[allow(dead_code)]
@@ -328,6 +419,12 @@ struct ProjectActivityArgs {
     /// Only work touching this module (id or name).
     #[schemars(default)]
     module: Option<String>,
+    /// Only commits linked to this goal (id or exact title).
+    #[schemars(default)]
+    goal: Option<String>,
+    /// Only commits linked to no goal yet — what is left to classify with goal_link.
+    #[schemars(default)]
+    unlinked: Option<bool>,
     /// Max events (default 50, max 300).
     #[schemars(default)]
     limit: Option<u32>,
@@ -1031,6 +1128,50 @@ const TOOL_DEFS: &[ToolDef] = &[
                       belonging to it. Use only when the user asks.",
         schema_fn: || schema::<ModuleDeleteArgs>(),
     },
+    // ── Goals ─────────────────────────────────────────────────────────────────
+    ToolDef {
+        name: "goal_list",
+        description: "The project's goals as a tree (phase → item) with their status, computed from \
+                      the work linked to them: commits, tasks, sub-goals. Flags: ⚠ overlap = two or \
+                      more people committed to the same goal recently (possible duplicated work), \
+                      ⏸ stalled = in progress but no activity for 14 days. Call it to answer \
+                      \"where is the project / what is left / who is on what\".",
+        schema_fn: || schema::<GoalListArgs>(),
+    },
+    ToolDef {
+        name: "goal_create",
+        description: "Create a goal (something the project must achieve), optionally under a parent. \
+                      Build the goal map like this: if the project has a written plan in ANY form \
+                      (doc, spreadsheet, README, issue list), read it and mirror its phases/items; if \
+                      it has none, propose goals from project_activity and the code, and confirm them \
+                      with the user. Give each goal the terms people actually use in commits so \
+                      commits link by themselves. Terms must be SPECIFIC to this goal: \"Phase 3, \
+                      task 8\" or \"auditoria-automatica\", never a bare \"task 8\" or \"audit\" that \
+                      other phases also use — a generic term links the wrong commits and raises \
+                      false overlap alerts. goal_list first to avoid duplicates.",
+        schema_fn: || schema::<GoalCreateArgs>(),
+    },
+    ToolDef {
+        name: "goal_update",
+        description: "Edit a goal: title, description, parent, terms (re-links commits), due date, \
+                      add an owner, or set the status explicitly (status=auto returns to the \
+                      computed one — prefer that; set it only when the user says so or the work is \
+                      clearly finished/blocked).",
+        schema_fn: || schema::<GoalUpdateArgs>(),
+    },
+    ToolDef {
+        name: "goal_delete",
+        description: "Delete a goal. Sub-goals move up to its parent; commits, tasks and notes are kept. \
+                      Only when the user asks.",
+        schema_fn: || schema::<GoalDeleteArgs>(),
+    },
+    ToolDef {
+        name: "goal_link",
+        description: "Link work to a goal: commits (shas) that the terms didn't catch, and tasks / \
+                      decisions / notes (node_ids). Use project_activity with unlinked=true to find \
+                      commits left to classify; link only when confident, otherwise leave it.",
+        schema_fn: || schema::<GoalLinkArgs>(),
+    },
     // ── Activity (git) ────────────────────────────────────────────────────────
     ToolDef {
         name: "project_activity",
@@ -1350,6 +1491,10 @@ const MODULE_WRITE_TOOLS: &[&str] = &[
     "module_create", "module_update", "module_delete",
 ];
 
+const GOAL_WRITE_TOOLS: &[&str] = &[
+    "goal_create", "goal_update", "goal_delete", "goal_link",
+];
+
 const PEOPLE_WRITE_TOOLS: &[&str] = &[
     "person_upsert", "person_merge",
 ];
@@ -1368,6 +1513,7 @@ fn tool_resource(name: &str) -> Option<&'static str> {
     if PROJECT_WRITE_TOOLS.contains(&name)   { return Some("projects"); }
     if MODULE_WRITE_TOOLS.contains(&name)    { return Some("modules"); }
     if PEOPLE_WRITE_TOOLS.contains(&name)    { return Some("people"); }
+    if GOAL_WRITE_TOOLS.contains(&name)      { return Some("goals"); }
     if KANBAN_WRITE_TOOLS.contains(&name)    { return Some("kanban"); }
     if LEARNING_WRITE_TOOLS.contains(&name)  { return Some("learnings"); }
     if SESSION_WRITE_TOOLS.contains(&name)   { return Some("sessions"); }
@@ -1565,6 +1711,18 @@ async fn resolve_module_filter(
     };
     let ids = resolve_modules(state, Some(&project), &[raw.to_string()]).await?;
     Ok(ids.into_iter().next())
+}
+
+/// Makes a person responsible for a goal (`maintains` link), once.
+async fn add_goal_owner(state: &AppState, goal_id: &str, owner: &str) -> Result<(), String> {
+    let person = crate::routes::people::resolve_author_ref(state, owner).await.map_err(|e| e.to_string())?;
+    let already = state.store.get_backlinks(goal_id).await.map_err(|e| e.to_string())?
+        .iter().any(|l| l.from_id == person && l.relation_type == "maintains");
+    if !already {
+        state.store.create_link(&person, goal_id, elodyne_memory::RelationType::Maintains, None)
+            .await.map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Resolves an optional `author` write arg (creates unknown people).
@@ -2128,6 +2286,146 @@ async fn dispatch(
 
         // ── Projects (master) ──────────────────────────────────────────────────
 
+        "goal_list" => {
+            let project_id = require_project_arg(&args, state).await?;
+            let goals = state.goals.list(user_id, &project_id).await.map_err(|e| e.to_string())?;
+            if goals.is_empty() {
+                return Ok("This project has no goals yet. Build them with goal_create (from the \
+                           project's plan if it has one, otherwise propose them).".to_string());
+            }
+            let people = state.people.list(user_id).await.map_err(|e| e.to_string())?;
+            let name = |id: &str| people.iter().find(|p| p.id == id).map_or_else(|| id.to_string(), |p| p.name.clone());
+            let depth_of = |g: &elodyne_memory::Goal| {
+                let mut d = 0;
+                let mut cur = g.parent_id.clone();
+                while let Some(p) = cur {
+                    d += 1;
+                    cur = goals.iter().find(|x| x.id == p).and_then(|x| x.parent_id.clone());
+                    if d > 8 { break; }
+                }
+                d
+            };
+            let lines: Vec<String> = goals.iter().map(|g| {
+                let mut extra = Vec::new();
+                if g.status_override.is_some() { extra.push("set by hand".to_string()); }
+                if g.commits > 0 { extra.push(format!("{} commit(s)", g.commits)); }
+                if let Some(last) = &g.last_activity_at { extra.push(format!("last {}", last.get(..10).unwrap_or(last))); }
+                let t = &g.tasks;
+                if t.todo + t.doing + t.done > 0 { extra.push(format!("tasks {}/{} done", t.done, t.todo + t.doing + t.done)); }
+                if !g.owner_ids.is_empty() {
+                    extra.push(format!("owner {}", g.owner_ids.iter().map(|o| name(o)).collect::<Vec<_>>().join(", ")));
+                }
+                if !g.contributor_ids.is_empty() {
+                    extra.push(format!("by {}", g.contributor_ids.iter().map(|o| name(o)).collect::<Vec<_>>().join(", ")));
+                }
+                if let Some(d) = &g.due_date { extra.push(format!("due {d}")); }
+                let flags = format!("{}{}", if g.overlap { " ⚠ overlap" } else { "" }, if g.stalled { " ⏸ stalled" } else { "" });
+                format!("{}- [{}] {} — {}{flags}{}",
+                    "  ".repeat(depth_of(g)), g.id, g.title, g.status.as_str(),
+                    if extra.is_empty() { String::new() } else { format!(" · {}", extra.join(" · ")) })
+            }).collect();
+            Ok(format!("{} goal(s):\n{}", goals.len(), lines.join("\n")))
+        }
+
+        "goal_create" => {
+            let title: String = get(&args, "title").ok_or("missing 'title'")?;
+            let project_id = require_project_arg(&args, state).await?;
+            let parent_id = match get::<String>(&args, "parent") {
+                Some(r) => Some(state.goals.resolve_ref(user_id, &project_id, &r).await.map_err(|e| e.to_string())?),
+                None => None,
+            };
+            let input = elodyne_memory::NewGoal {
+                user_id: user_id.to_string(), project_id, parent_id, title,
+                description: get(&args, "description"),
+                terms: string_list_arg(&args, "terms")?.unwrap_or_default(),
+                position: None, due_date: get(&args, "due_date"), source: get(&args, "source"),
+                created_by: Some("agent".to_string()), created_by_name: get(&args, "created_by_name"),
+            };
+            let goal = state.goals.create(input).await.map_err(|e| e.to_string())?;
+            if let Some(owner) = get::<String>(&args, "owner") {
+                add_goal_owner(state, &goal.id, &owner).await?;
+            }
+            Ok(format!("Created goal '{}' (id: {}) — {}", goal.title, goal.id, goal.status.as_str()))
+        }
+
+        "goal_update" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            let current = state.goals.get(user_id, &id).await.map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("goal '{id}' not found"))?;
+            let parent_id = match args.get("parent") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(Value::String(r)) => Some(Some(
+                    state.goals.resolve_ref(user_id, &current.project_id, r).await.map_err(|e| e.to_string())?,
+                )),
+                Some(_) => return Err("'parent' must be a string or null".to_string()),
+            };
+            let status_override = match get::<String>(&args, "status") {
+                Some(s) => Some(crate::routes::goals::parse_status(Some(&s)).map_err(|e| e.to_string())?),
+                None => None,
+            };
+            let due_date = match args.get("due_date") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(Value::String(d)) => Some(Some(d.clone())),
+                Some(_) => return Err("'due_date' must be a string or null".to_string()),
+            };
+            let patch = elodyne_memory::GoalPatch {
+                title: get(&args, "title"), description: get(&args, "description"), parent_id,
+                terms: string_list_arg(&args, "terms")?, status_override, position: None, due_date,
+            };
+            let goal = state.goals.update(user_id, &id, patch).await.map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("goal '{id}' not found"))?;
+            if let Some(owner) = get::<String>(&args, "owner") {
+                add_goal_owner(state, &goal.id, &owner).await?;
+            }
+            Ok(format!("Updated goal '{}' — {}", goal.title, goal.status.as_str()))
+        }
+
+        "goal_delete" => {
+            let id: String = get(&args, "id").ok_or("missing 'id'")?;
+            match state.goals.delete(user_id, &id).await.map_err(|e| e.to_string())? {
+                true => Ok(format!("Deleted goal '{id}' (its work was kept)")),
+                false => Err(format!("goal '{id}' not found")),
+            }
+        }
+
+        "goal_link" => {
+            let goal_ref: String = get(&args, "goal").ok_or("missing 'goal'")?;
+            let unlink = get::<bool>(&args, "unlink").unwrap_or(false);
+            let goal = state.goals.get(user_id, &goal_ref).await.map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("goal '{goal_ref}' not found — use its id from goal_list"))?;
+            let mut done = Vec::new();
+            if let Some(shas) = string_list_arg(&args, "shas")? {
+                let n = state.goals.link_activity(user_id, &goal.id, &shas, unlink).await.map_err(|e| e.to_string())?;
+                done.push(format!("{n} commit(s)"));
+            }
+            if let Some(nodes) = string_list_arg(&args, "node_ids")? {
+                let mut n = 0;
+                for node in &nodes {
+                    if unlink {
+                        for link in store.get_edges(node).await.map_err(|e| e.to_string())? {
+                            if link.to_id == goal.id && link.relation_type == "contributes_to" {
+                                store.delete_link(&link.id).await.map_err(|e| e.to_string())?;
+                                n += 1;
+                            }
+                        }
+                    } else {
+                        store.create_link(node, &goal.id, elodyne_memory::RelationType::ContributesTo, None)
+                            .await.map_err(|e| e.to_string())?;
+                        n += 1;
+                    }
+                }
+                done.push(format!("{n} node(s)"));
+            }
+            if done.is_empty() {
+                return Err("give shas and/or node_ids".to_string());
+            }
+            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "activity");
+            Ok(format!("{} {} goal '{}'", if unlink { "Unlinked" } else { "Linked" }, done.join(" and "),
+                if unlink { format!("from {}", goal.title) } else { format!("to {}", goal.title) }))
+        }
+
         "project_activity" => {
             const DEFAULT_DAYS: u32 = 14;
             const DEFAULT_LIMIT: u32 = 50;
@@ -2141,10 +2439,19 @@ async fn dispatch(
             let since = (chrono::Utc::now() - chrono::Duration::days(i64::from(days))).to_rfc3339();
             let person_id = author_filter_arg(&args, state).await?;
             let module_id = resolve_module_filter(&args, state, Some(&project_id)).await?;
+            let goal_id = match get::<String>(&args, "goal") {
+                Some(r) => Some(state.goals.resolve_ref(user_id, &project_id, &r).await.map_err(|e| e.to_string())?),
+                None => None,
+            };
+            let unlinked = get::<bool>(&args, "unlinked").unwrap_or(false);
             let limit = get::<u32>(&args, "limit").unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
             let filter = elodyne_memory::ActivityFilter {
-                since: Some(since), until: None, person_id, module_id, limit: Some(limit),
+                since: Some(since), until: None, person_id, module_id, goal_id, unlinked, limit: Some(limit),
             };
+            let goals = state.goals.list(user_id, &project_id).await.map_err(|e| e.to_string())?;
+            let goal_names = |ids: &[String]| ids.iter()
+                .filter_map(|id| goals.iter().find(|g| &g.id == id).map(|g| g.title.clone()))
+                .collect::<Vec<_>>();
             let events = state.activity.list(user_id, &project_id, filter).await.map_err(|e| e.to_string())?;
             let branches = state.activity.list_branches(user_id, &project_id).await.map_err(|e| e.to_string())?;
             let people = state.people.list(user_id).await.map_err(|e| e.to_string())?;
@@ -2173,10 +2480,12 @@ async fn dispatch(
                     }
                     let mods = module_names(&e.module_ids);
                     let mods = if mods.is_empty() { String::new() } else { format!(" [{}]", mods.join(", ")) };
+                    let gs = goal_names(&e.goal_ids);
+                    let mods = if gs.is_empty() { mods } else { format!("{mods} → {}", gs.join(", ")) };
                     let merge = if e.kind == elodyne_memory::ACTIVITY_KIND_MERGE { " (merge)" } else { "" };
                     out.push(format!(
                         "  {} · {}{merge}: {}{mods} — {} file(s)",
-                        &e.sha[..e.sha.len().min(9)], who(&e.person_id, &e.author_name), e.title, e.files_total
+                        &e.sha[..e.sha.len().min(if unlinked { 12 } else { 9 })], who(&e.person_id, &e.author_name), e.title, e.files_total
                     ));
                 }
             }

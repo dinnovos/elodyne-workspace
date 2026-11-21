@@ -246,8 +246,24 @@ their work to show up. The Kanban's **Actividad** tab shows it as a timeline.
 
 | Tool | Description |
 |------|-------------|
-| `project_activity` | Recent commits (filter by days, person, module) and active branches |
+| `project_activity` | Recent commits (filter by days, person, module, goal, or `unlinked` = not on any goal yet) and active branches |
 | `project_git_refresh` | Re-import now; `fetch: true` also runs `git fetch --all` (refs under `.git` only) |
+
+### Goals (5 tools)
+
+A **goal** is something the project must achieve, nested (phase → item). Its status is
+computed from the work linked to it — commits, tasks, sub-goals — and can be pinned by hand.
+Commits link by themselves when their message mentions one of the goal's `terms` (keep them
+specific: "Phase 3, task 8", never a bare "task 8"). Elodyne flags a goal when two people
+committed to it recently (possible duplicated work) or when it stalled.
+
+| Tool | Description |
+|------|-------------|
+| `goal_list` | Goals as a tree with computed status, contributors, overlap and stalled flags |
+| `goal_create` | Create a goal (optionally under a parent) with the terms that link commits |
+| `goal_update` | Edit title, parent, terms, due date; pin or release (`auto`) the status |
+| `goal_delete` | Delete a goal; sub-goals move up, commits and tasks are kept |
+| `goal_link` | Link commits (shas) the terms missed, or tasks / notes, to a goal (`unlink` reverses) |
 
 ### People (3 tools)
 
@@ -356,10 +372,20 @@ filter with `?author_id=`. Created from the UI without an author, they are attri
 ### Activity — `/api/v1/projects/:id/...`
 
 ```text
-GET  /activity          — events, newest first (?since&until&person_id&module_id&limit);
-                          imports new commits first when the last import is > 5 min old
+GET  /activity          — events, newest first (?since&until&person_id&module_id&goal_id&unlinked&limit);
+                          first call imports; later ones refresh in the background when > 5 min old
 POST /activity/refresh  — import now; {"fetch": true} also runs git fetch
 GET  /branches          — active branch heads, most recent first
+```
+
+### Goals — `/api/v1/...`
+
+```text
+GET    /projects/:id/goals   — goal tree with computed status
+POST   /projects/:id/goals   — create {title, parent_id?, terms?, description?, due_date?, source?}
+PATCH  /goals/:id            — edit; "status": "auto" returns to the computed status
+DELETE /goals/:id            — delete (sub-goals move up)
+POST   /goals/:id/activity   — link / unlink commits {shas, unlink?}
 ```
 
 ### Modules — `/api/v1/modules`

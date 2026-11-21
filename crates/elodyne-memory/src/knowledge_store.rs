@@ -56,6 +56,9 @@ pub enum NodeType {
     /// feature, phase, ...). Other nodes join it through `module_ids`; modules relate to
     /// each other through `part_of` / `uses` links.
     Module,
+    /// Something the project must achieve, possibly nested (phase → item). Status is
+    /// computed from linked work — see `GoalStore`.
+    Goal,
 }
 
 impl NodeType {
@@ -73,6 +76,7 @@ impl NodeType {
             Self::Task      => "task",
             Self::Decision  => "decision",
             Self::Module    => "module",
+            Self::Goal      => "goal",
         }
     }
 }
@@ -100,8 +104,9 @@ impl TryFrom<&str> for NodeType {
             "task"     => Ok(Self::Task),
             "decision" => Ok(Self::Decision),
             "module"   => Ok(Self::Module),
+            "goal"     => Ok(Self::Goal),
             other => Err(format!(
-                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea, task, decision, module"
+                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea, task, decision, module, goal"
             )),
         }
     }
@@ -131,6 +136,8 @@ pub enum RelationType {
     Uses,
     /// From a person to a module or node they look after (ongoing responsibility).
     Maintains,
+    /// From a task, decision or note to the goal it moves forward.
+    ContributesTo,
 }
 
 impl RelationType {
@@ -148,6 +155,7 @@ impl RelationType {
             Self::PartOf => "part_of",
             Self::Uses => "uses",
             Self::Maintains => "maintains",
+            Self::ContributesTo => "contributes_to",
         }
     }
 }
@@ -175,8 +183,9 @@ impl TryFrom<&str> for RelationType {
             "part_of" => Ok(Self::PartOf),
             "uses" => Ok(Self::Uses),
             "maintains" => Ok(Self::Maintains),
+            "contributes_to" => Ok(Self::ContributesTo),
             other => Err(format!(
-                "invalid relation '{other}'; valid: wikilink, parent, child, related, cites, tagged_with, supports, contradicts, supersedes, part_of, uses, maintains"
+                "invalid relation '{other}'; valid: wikilink, parent, child, related, cites, tagged_with, supports, contradicts, supersedes, part_of, uses, maintains, contributes_to"
             )),
         }
     }

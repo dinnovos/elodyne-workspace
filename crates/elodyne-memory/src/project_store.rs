@@ -457,6 +457,7 @@ impl ProjectStore {
         self.db
             .query(
                 "DELETE activity_event WHERE project_id = $pid;
+                 DELETE activity_goal WHERE project_id = $pid;
                  DELETE git_branch WHERE project_id = $pid;
                  DELETE type::thing('git_import_state', $pid);",
             )
