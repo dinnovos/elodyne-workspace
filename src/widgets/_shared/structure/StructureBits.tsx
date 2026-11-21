@@ -1,7 +1,7 @@
 // Small shared UI pieces for modules and people (chips, pickers, initials).
 
-import type { Module, Person } from "../../lib/types/structure";
-import { personHue, personInitials } from "../../lib/types/structure";
+import type { Module, Person } from "../../../lib/types/structure";
+import { personHue, personInitials } from "../../../lib/types/structure";
 import "./StructureBits.css";
 
 /** Max module chips shown on a task card before collapsing into "+N". */

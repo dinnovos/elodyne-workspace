@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useProjectKnowledge } from "./useProjectKnowledge";
 import { createNode, updateNode } from "../knowledge/api";
-import { useDesktopStore } from "../../canvas/layout/store";
+import { openInKnowledge } from "../_shared/structure/openInKnowledge";
 import { SERVER_URL } from "../../config";
 import type { KanbanProject } from "../../lib/types/project";
 import "./ProjectHubTab.css";
@@ -115,16 +115,7 @@ export function ProjectHubTab({ project, onPathSaved }: Props) {
   }, [project.id, project.name, refreshGraph]);
 
   const handleOpenInKnowledge = useCallback(() => {
-    if (!projectNode) return;
-    const store = useDesktopStore.getState();
-    const existing = store.widgets.find(w => w.type === "knowledge");
-    if (existing) {
-      store.bringToFront(existing.id);
-      window.dispatchEvent(new CustomEvent("kg:open-node", { detail: { id: projectNode.id } }));
-    } else {
-      try { sessionStorage.setItem("kg:pending-open", projectNode.id); } catch { /* ignore */ }
-      store.addWidget("knowledge", [200, 80], [860, 580], {});
-    }
+    if (projectNode) openInKnowledge(projectNode.id);
   }, [projectNode]);
 
   function addTag() {

@@ -1,0 +1,38 @@
+.nse-root {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0 10px;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.nse-root--saving { opacity: 0.6; pointer-events: none; }
+
+.nse-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nse-label {
+  flex-shrink: 0;
+  width: 58px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.nse-person { max-width: 220px; }
+
+.nse-recorded {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.nse-error {
+  font-size: 11px;
+  color: var(--danger);
+}

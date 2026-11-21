@@ -1,8 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { apiDelete, apiGet, apiPatch, apiPost } from "../../lib/api/client";
+import { apiDelete, apiGet, apiPatch, apiPost } from "../../../lib/api/client";
 import type {
-  Module, ModuleOverview, ModulePath, ModuleRelation, ModuleRelationType, Person,
-} from "../../lib/types/structure";
+  Module, ModuleOverview, ModulePath, ModuleRelation, ModuleRelationType, Person, ProjectRoot,
+} from "../../../lib/types/structure";
+
+/** Response of the project roots endpoints. */
+interface RootsResponse {
+  roots:    ProjectRoot[];
+  warnings: string[];
+}
+
+export interface PersonFields {
+  name:    string;
+  aliases: string[];
+  emails:  string[];
+}
 
 /** Data-changed resources that can alter a project's modules or the people list. */
 const STRUCTURE_RESOURCES = new Set(["modules", "people", "knowledge", "projects", "*"]);
@@ -20,6 +32,8 @@ function errorText(e: unknown): string {
 export function useProjectStructure(projectId: string | null) {
   const [overview, setOverview] = useState<ModuleOverview>(EMPTY_OVERVIEW);
   const [people,   setPeople]   = useState<Person[]>([]);
+  /** People who participate in the project (authored or maintain something in it). */
+  const [participantIds, setParticipantIds] = useState<Set<string>>(new Set());
   const [error,    setError]    = useState<string | null>(null);
 
   // Ignore responses for a project that is no longer selected.
@@ -29,15 +43,19 @@ export function useProjectStructure(projectId: string | null) {
   const reload = useCallback(async () => {
     const requested = projectRef.current;
     try {
-      const [ov, ppl] = await Promise.all([
+      const [ov, ppl, participants] = await Promise.all([
         requested
           ? apiGet<ModuleOverview>(`/api/v1/projects/${encodeURIComponent(requested)}/modules`)
           : Promise.resolve(EMPTY_OVERVIEW),
         apiGet<Person[]>("/api/v1/people"),
+        requested
+          ? apiGet<Person[]>(`/api/v1/people?project_id=${encodeURIComponent(requested)}`)
+          : Promise.resolve([] as Person[]),
       ]);
       if (projectRef.current !== requested) return;
       setOverview(ov ?? EMPTY_OVERVIEW);
       setPeople(ppl ?? []);
+      setParticipantIds(new Set((participants ?? []).map(p => p.id)));
     } catch (e) {
       setError(errorText(e));
     }
@@ -99,6 +117,44 @@ export function useProjectStructure(projectId: string | null) {
     [mutate],
   );
 
+  const createPerson = useCallback(
+    (fields: PersonFields) => mutate(() => apiPost<Person>("/api/v1/people", fields)),
+    [mutate],
+  );
+
+  const updatePerson = useCallback(
+    (id: string, fields: PersonFields) =>
+      mutate(() => apiPatch<Person>(`/api/v1/people/${encodeURIComponent(id)}`, fields)),
+    [mutate],
+  );
+
+  /** Merges `fromId` into `intoId` (authorship and links move; `fromId` is deleted). */
+  const mergePeople = useCallback(
+    (fromId: string, intoId: string) =>
+      mutate(() => apiPost<Person>(`/api/v1/people/${encodeURIComponent(fromId)}/merge`, { into: intoId })),
+    [mutate],
+  );
+
+  /** Adds a documents folder; resolves to the server's warnings, or `null` on failure. */
+  const addDocumentsFolder = useCallback(async (path: string, label: string): Promise<string[] | null> => {
+    const pid = projectRef.current;
+    if (!pid) return null;
+    let warnings: string[] = [];
+    const ok = await mutate(async () => {
+      const res = await apiPost<RootsResponse>(`/api/v1/projects/${encodeURIComponent(pid)}/roots`, {
+        path, role: "documents", ...(label.trim() ? { label: label.trim() } : {}),
+      });
+      warnings = res.warnings ?? [];
+    });
+    return ok ? warnings : null;
+  }, [mutate]);
+
+  const removeFolder = useCallback((rootId: string) => mutate(() => {
+    const pid = projectRef.current;
+    if (!pid) throw new Error("no project selected");
+    return apiDelete(`/api/v1/projects/${encodeURIComponent(pid)}/roots/${encodeURIComponent(rootId)}`);
+  }), [mutate]);
+
   const modulesById = useMemo(
     () => new Map(overview.modules.map(m => [m.id, m])),
     [overview.modules],
@@ -109,9 +165,10 @@ export function useProjectStructure(projectId: string | null) {
   return {
     projectId,
     ...overview,
-    people, self, modulesById, peopleById,
+    people, self, modulesById, peopleById, participantIds,
     error, clearError: () => setError(null),
     reload, createModule, updateModule, deleteModule, addLink, removeLink,
+    createPerson, updatePerson, mergePeople, addDocumentsFolder, removeFolder,
   };
 }
 

@@ -12,6 +12,7 @@ import {
 import { NodeTypeIcon } from "../NodeTypeIcon";
 import type { Project } from "../../../lib/types/project";
 import "./NodeView.css";
+import { NodeStructureEditor } from "../components/NodeStructureEditor";
 
 interface Props {
   node: KnowledgeNode | null;
@@ -568,7 +569,8 @@ export function NodeView({
                 disabled={editType === "project"}
               >
                 {editType === "project" && <option value="project">{NODE_TYPE_LABELS["project"]}</option>}
-                {ALL_NODE_TYPES.filter(t => t !== "project").map(t => <option key={t} value={t}>{NODE_TYPE_LABELS[t]}</option>)}
+                {/* Projects and modules are created from their own APIs, never by retyping a node. */}
+                {ALL_NODE_TYPES.filter(t => t !== "project" && t !== "module").map(t => <option key={t} value={t}>{NODE_TYPE_LABELS[t]}</option>)}
               </select>
               <select className="nv-select" value={editStatus} onChange={e => onEditStatus(e.target.value as NodeStatus)}>
                 <option value="active">Active</option>
@@ -635,6 +637,9 @@ export function NodeView({
         </div>
 
 
+
+        {/* ── Modules & author ────────────────────────────────────────────── */}
+        <NodeStructureEditor node={node} />
 
         {/* ── Tags ────────────────────────────────────────────────────────── */}
         {(isEditMode || node.tags.length > 0) && (

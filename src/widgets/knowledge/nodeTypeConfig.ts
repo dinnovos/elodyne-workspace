@@ -15,6 +15,7 @@ import {
   Sparkles,
   CheckSquare,
   Scale,
+  Layers,
   type LucideIcon,
 } from "lucide-react";
 
@@ -118,6 +119,13 @@ export const NODE_TYPE_CONFIG: Record<NodeType, NodeTypeConfig> = {
     symbol:   "⚖",
     icon:     Scale,
     svgPaths: `<path d="M12 3v18"/><path d="m19 8 3 8a5 5 0 0 1-6 0zV7"/><path d="M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1"/><path d="m5 8 3 8a5 5 0 0 1-6 0zV7"/><path d="M7 21h10"/>`,
+  },
+  module: {
+    label:    "Module",
+    color:    "#4db6ac",
+    symbol:   "▤",
+    icon:     Layers,
+    svgPaths: `<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>`,
   },
 };
 

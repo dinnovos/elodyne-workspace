@@ -25,8 +25,9 @@ import { PROJECT_COLORS, type KanbanProject } from "../../lib/types/project";
 import { ProjectGraphTab } from "./ProjectGraphTab";
 import { ProjectHubTab }   from "./ProjectHubTab";
 import { ProjectStructureTab } from "./ProjectStructureTab";
-import { ProjectStructureContext, useProjectStructure, useStructureContext } from "./useProjectStructure";
-import { ModuleChips, ModulePicker, PersonBadge, PersonPicker } from "./StructureBits";
+import { ProjectStructureContext, useProjectStructure, useStructureContext } from "../_shared/structure/useProjectStructure";
+import { ModuleChips, ModulePicker, PersonBadge, PersonPicker } from "../_shared/structure/StructureBits";
+import { pickFolder } from "../_shared/structure/pickFolder";
 import { listNodes, createNode } from "../knowledge/api";
 import type { KnowledgeNode } from "../knowledge/types";
 import { NODE_TYPE_CONFIG } from "../knowledge/nodeTypeConfig";
@@ -801,18 +802,6 @@ function ProjectEditModal({
 // Project sidebar
 // ---------------------------------------------------------------------------
 
-const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
-async function pickFolder(): Promise<string | null> {
-  if (!IS_TAURI) return null;
-  try {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const result = await open({ directory: true, multiple: false });
-    return typeof result === "string" ? result : null;
-  } catch {
-    return null;
-  }
-}
 
 function ProjectSidebar({
   projects, tasks, selectedId, collapsed,

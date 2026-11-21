@@ -41,6 +41,10 @@ export interface UpdateNodeBody {
   properties?: Record<string, unknown>;
   project_id?: string;
   parent_id?: string;
+  /** Replaces the node's modules (ids of modules in its project). */
+  module_ids?: string[];
+  /** Person id; `null` clears the author. */
+  author?: string | null;
 }
 
 export interface CreateLinkBody {

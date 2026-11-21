@@ -1,6 +1,6 @@
 # Phase 1 — Project foundations: modules, people, documents
 
-> Status: **approved** — steps 1 (roots + modules), 2 (people + attribution) and 4a (Kanban UI: modules, authors, filters) implemented; 4b next, then 3 and 5. The document indexer (3) was deliberately moved after the UI, to validate modules and people in real use first.
+> Status: **approved** — steps 1 (roots + modules), 2 (people + attribution) and 4 (UI: Kanban modules/authors/filters, "Estructura" tab with modules, decisions, people and folders; modules and author in the knowledge node view) implemented; then 3 and 5. The document indexer (3) was deliberately moved after the UI, to validate modules and people in real use first.
 > Scope: data model + backend + MCP + minimal UI. No timeline, no command-center view, no graphs (later phases).
 
 ## 1. Motivation

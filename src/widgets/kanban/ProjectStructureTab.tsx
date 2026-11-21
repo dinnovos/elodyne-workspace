@@ -1,7 +1,7 @@
 // "Estructura" tab of a project: its modules — free-form slices of the project (layers,
 // folders, algorithms, helpers, cross-cutting features, phases). Modules are optional, live
 // only in Elodyne, relate to each other freely and can have maintainers.
-// People and external folders join this tab in step 4b.
+// Below the modules: the project's decisions and notes, its people, and its folders.
 
 import { useState } from "react";
 import { confirm } from "../../hooks/useConfirm";
@@ -11,8 +11,9 @@ import {
   type Module, type ModulePath, type ModuleRelationType,
 } from "../../lib/types/structure";
 import type { KanbanTask } from "./types";
-import type { ProjectStructure } from "./useProjectStructure";
-import { PersonBadge, PersonPicker } from "./StructureBits";
+import type { ProjectStructure } from "../_shared/structure/useProjectStructure";
+import { PersonBadge, PersonPicker } from "../_shared/structure/StructureBits";
+import { DecisionsSection, FoldersSection, PeopleSection } from "./StructureSections";
 import "./ProjectStructureTab.css";
 
 const RELATION_TYPES = Object.keys(MODULE_RELATION_LABELS) as ModuleRelationType[];
@@ -112,6 +113,10 @@ export function ProjectStructureTab({ project, structure, tasks }: {
           ))}
         </ul>
       </section>
+
+      <DecisionsSection project={project} structure={structure} />
+      <PeopleSection structure={structure} />
+      <FoldersSection project={project} structure={structure} />
     </div>
   );
 }
