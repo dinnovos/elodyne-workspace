@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { apiGet, apiPost } from "../lib/api/client";
 import { setupProjectAgents } from "../lib/api/projectSetup";
 import { showToast } from "../hooks/toastStore";
-import { CAN_PICK_FOLDER, pickFolder } from "../widgets/_shared/structure/pickFolder";
+import { CAN_PICK_FOLDER, pickFolder } from "../lib/pickFolder";
 import type { Project } from "../lib/types/project";
 import type { CreateProjectInput } from "../lib/hooks/useProjects";
 import "./NewProjectDialog.css";

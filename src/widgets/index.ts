@@ -1,15 +1,7 @@
 import { registry } from "../canvas/registry/registry";
-import { kanbanDefinition }    from "./kanban";
-import { dynamicDefinition }   from "./dynamic";
-import { knowledgeDefinition } from "./knowledge";
 import { terminalDefinition }  from "./terminal";
 import { noteDefinition }      from "./note";
 import { settingsDefinition }  from "./settings";
-import { homeDefinition }      from "./home";
-registry.register(kanbanDefinition);
-registry.register(dynamicDefinition);
-registry.register(knowledgeDefinition);
 registry.register(terminalDefinition);
 registry.register(noteDefinition);
 registry.register(settingsDefinition);
-registry.register(homeDefinition);
