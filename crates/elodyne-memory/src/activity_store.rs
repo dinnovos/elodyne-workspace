@@ -8,7 +8,7 @@
 // Also keeps the current branch heads (who is working on what right now) and the import
 // state of each project.
 //
-// Design: docs/design/phase-2-living-project-map.md §5-§7.
+// Direction: docs/requirements-draft.md.
 
 use serde::{Deserialize, Serialize};
 use surrealdb::sql::Datetime as SurrealDatetime;

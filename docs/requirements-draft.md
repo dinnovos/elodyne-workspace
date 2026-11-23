@@ -199,11 +199,20 @@ Known so far:
 - No data migration: the current database (`~/.elodyne/core-db`) holds only test data and is
   discarded when the new model starts. Confirmed by the owner on 2026-11-22.
 
-## 7. Cleanup of the current version — open
+## 7. Cleanup of the current version — done on branch `limpieza` (not merged)
 
-The owner expects to remove roughly 60% of the current app. Nothing has been removed yet.
-Method: tag the current state, work on a separate branch, remove from the outside in with the
-tests passing at each step.
+The owner expected to remove roughly 60% of the app. The deletion phase is finished: the code
+went from about 54,900 lines to about 29,800 (−46%); the rest comes from rewriting the
+knowledge store and the MCP layer on the new model. The state before the cleanup is the tag
+`pre-limpieza`; the work is on branch `limpieza`, one commit per step, tests passing at each.
+
+Also removed beyond the list below: the legacy node types (only project, person, idea, task,
+decision and module remain), the MCP tool `person_merge`, the "Proyectos" hub, the unused npm
+packages (dnd-kit, lucide-react, the graph and Markdown libraries) and the unused Tauri
+dependencies (`rusqlite`, `uuid`, `serde`).
+
+Still pending from this section: the Dock/QuickBar tidy-up, learnings and work sessions folding
+into the model, and replacing the internal person merge with reversible identities.
 
 Decided by the owner on 2026-11-22: **keep the canvas and the Notes, Terminal and Settings
 widgets; every other widget goes.**

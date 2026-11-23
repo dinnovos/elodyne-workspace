@@ -2,22 +2,20 @@
 
 ## What is this project
 
-**Elodyne is a personal workspace controlled by AI.**
+**Elodyne is the ordered, connected memory ("second brain") of each project.**
 
-A desktop app where your tools — chat, tasks, memory, kanban, knowledge graph — live as
-floating widgets on a canvas. What makes it different: the canvas is not just for the user.
-Any AI agent connected via MCP can see it, organize it, and control it completely.
+A desktop app with a canvas of floating widgets (today: Terminal, Note, Settings). Every
+project has its own desktop with a terminal opened in the project's folder. Behind it,
+Elodyne keeps what git and loose files cannot: who decided what, when and why, and how
+decisions, people, modules and changes connect. Agents (Claude Code, through MCP and hooks)
+read and write that memory; the user should not have to maintain it by hand.
 
-For the **user**: an augmented desktop — everything in one place, with an agent that knows
-your context because it has direct access to your personal memory and to what you have open
-on screen.
+It does not replace the project's files or the team's way of working: it indexes them and
+points back to them. Elodyne never writes into a project's repository except the
+`.claude/settings.local.json` hooks file the user consented to.
 
-For the **agent**: a two-layer work environment:
-- A **persistent memory** (knowledge graph in SurrealDB) to store and retrieve information
-- A **controllable canvas** to open widgets, arrange the interface, and react visually
-
-The core idea: the agent does not live in a separate chat box — it lives inside the same
-space as the user, sees the same things, and can act on them.
+**Product direction, agreed data model and the cleanup list:** `docs/requirements-draft.md`.
+Read it before proposing features: most of what existed before it was removed on purpose.
 
 **Built with:**
 - Frontend: React + Vite + Tauri (floating widget canvas)
@@ -46,8 +44,7 @@ D:\proyectos\dinnovos\elodyne\          ← THIS repo
 │   └── hooks/                          ← Theme, background, shared hooks
 └── src-tauri/                          ← Tauri shell (standalone workspace)
     └── src/
-        ├── lib.rs                      ← Sidecar launch, tray icon, Tauri commands
-        └── tasks.rs                    ← Local SQLite tasks DB
+        └── lib.rs                      ← Sidecar launch, tray icon, Tauri commands
 ```
 
 **Rule:** `src-tauri` is excluded from the Rust workspace (`exclude = ["src-tauri"]`).
@@ -236,16 +233,17 @@ knowledge_search / read / save / update / link / delete / list / edges / unlink 
 project_list / create / update / delete / resolve / get_claude_md / setup_agents
 project_folder_add / project_folder_update / project_folder_remove
 module_list / module_create / module_update / module_delete
-person_list / person_upsert / person_merge
+person_list / person_upsert
 project_activity / project_git_refresh
-goal_list / goal_create / goal_update / goal_delete / goal_link
 review_list / review_add
-kanban_list_tasks / get_task / create_task / update_task / move_task / delete_task / next_task
 learning_save / list / search / update / delete
 session_save / list / read / delete
 canvas_get_state / canvas_set_layout / canvas_send_event / canvas_open_project
 terminal_exec
 ```
+
+Node types are `project`, `person`, `idea`, `task`, `decision` and `module`; `node_type` is
+required when saving.
 
 ### Project folders and modules
 
@@ -285,9 +283,9 @@ Adding a new MCP tool requires:
 
 ### Widget types
 
-`chat`, `knowledge`, `tasks`, `memory`, `sessions`, `kanban`, `settings`, `voice`, `dynamic`
+`terminal`, `note`, `settings`
 
-All are singletons except `dynamic`. Adding a new widget type requires:
+Adding a new widget type requires:
 1. A widget component in `src/widgets/<type>/`
 2. Registration in `src/widgets/index.ts`
 3. Update the MCP tool description in `mcp.rs` to include the new type

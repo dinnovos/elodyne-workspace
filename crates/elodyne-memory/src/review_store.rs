@@ -8,7 +8,7 @@
 // The store only holds the items and their state. Applying a decision (merging people,
 // linking a node to a goal) is orchestrated by the caller, which owns the other stores.
 //
-// Design: docs/design/phase-2-living-project-map.md §5-§6.
+// Direction: docs/requirements-draft.md.
 
 use serde::{Deserialize, Serialize};
 use surrealdb::sql::Datetime as SurrealDatetime;

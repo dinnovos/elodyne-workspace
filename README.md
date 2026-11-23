@@ -1,33 +1,41 @@
 # Elodyne
 
-**A personal workspace controlled by AI.**
+**The ordered, connected memory of each project.**
 
-Elodyne is a desktop app where your tools — chat, tasks, notes, kanban, knowledge graph,
-projects, terminal — live as floating widgets on a canvas. What makes it different: the
-canvas is not just for the user. Any AI agent connected via MCP can see it, organize it,
-and control it completely.
+Elodyne is a desktop app for people who work on software with an AI agent. Every project gets
+its own desktop with a terminal opened in the project's folder. Behind it, Elodyne keeps what
+git and loose files cannot: **who decided what, when and why, and how decisions, people,
+modules and changes connect.** Agents such as Claude Code read and write that memory through
+MCP and hooks, so nobody has to maintain it by hand.
+
+It does not replace the project's files or the way the team works. It indexes them and points
+back to them.
 
 ![Elodyne Workspace](screen.PNG)
+
+> **Status.** The app is being reshaped around that idea. The product direction, the agreed
+> data model and the list of what was removed are in
+> [docs/requirements-draft.md](docs/requirements-draft.md). What this README describes is what
+> exists today.
 
 ---
 
 ## The idea
 
-Most AI tools live in a separate chat box. You describe your context, the agent responds,
-and you manually act on the result. Elodyne eliminates that gap.
+Project knowledge ends up scattered: decisions buried in huge files, no quick way to see who
+built a module, no trace of why a screen changed. A coding agent can read git and files, but
+it has no place to keep the decisions, reasons and connections that are in nobody's code.
 
-The agent lives **inside the same space as the user** — it sees what widgets are open,
-knows your personal memory, and can act directly on the interface. You can ask it to open
-a widget, rearrange the canvas, change the theme, or search your knowledge graph, and it
-happens in front of you, in real time.
+Elodyne is that place:
 
-**For the user:** an augmented desktop — everything in one place, no context switching,
-with an agent that is always up to date with what you are working on.
-
-**For the agent:** a two-layer environment:
-
-- A **persistent memory** (knowledge graph in SurrealDB) to store and retrieve information
-- A **controllable canvas** to open widgets, organize the interface, and react visually
+- **Memory graph** (SurrealDB) with people, projects, modules, decisions, ideas and tasks,
+  connected by typed links.
+- **Git, read-only.** Commits are imported from the project's folder and tied to people and
+  modules by file paths. Elodyne never writes into the repository.
+- **A review inbox.** What an agent is unsure about waits for one click instead of being
+  guessed into the map.
+- **Agents in the loop.** Claude Code gets the project context when a session starts and can
+  save decisions as they are made.
 
 ---
 
@@ -37,22 +45,22 @@ with an agent that is always up to date with what you are working on.
 ┌─────────────────────────────────────────────────────────────────┐
 │  Desktop app  (Tauri 2 + React 18)                              │
 │                                                                 │
-│  QuickBar (input · voice · layout · widget list · settings)     │
+│  Desktop tabs · layout picker · settings                        │
 │                                                                 │
-│  ┌──────┐ ┌──────────┐ ┌───────┐ ┌──────────┐ ┌───────────┐  │
-│  │ Chat │ │Knowledge │ │Kanban │ │ Projects │ │  ...      │  │
-│  └──────┘ └──────────┘ └───────┘ └──────────┘ └───────────┘  │
+│        ┌──────────┐   ┌────────┐   ┌──────────┐                 │
+│        │ Terminal │   │  Note  │   │ Settings │                 │
+│        └──────────┘   └────────┘   └──────────┘                 │
 │                  floating widget canvas                         │
 └────────────────────────────┬────────────────────────────────────┘
-                             │ WebSocket (canvas sync)
+                             │ WebSocket (canvas sync, terminal)
 ┌────────────────────────────▼────────────────────────────────────┐
 │  elodyne-core  (Rust + Axum — port 3335)                        │
 │                                                                 │
-│  REST API    Knowledge · Kanban · Learnings · Projects          │
-│  Canvas WS   Declarative layout relay                           │
-│  MCP SSE     Tools for external agents (Claude Code, etc.)      │
-│  Voice API   Audio transcription (POST /transcribe)             │
-│  Terminal WS  Interactive shell (xterm.js)                      │
+│  REST API     Knowledge · Projects · Modules · People · Reviews │
+│  MCP SSE      Tools for agents (Claude Code, etc.)              │
+│  Hooks        Session start / tool use / session end            │
+│  Git reader   Read-only import of each project's history        │
+│  Terminal WS  Interactive shell in the project's folder         │
 └────────────────────────────┬────────────────────────────────────┘
                              │ Embedded
                     ┌────────▼────────┐
@@ -65,23 +73,15 @@ with an agent that is always up to date with what you are working on.
 
 ## Widgets
 
-Ten widgets disponibles, cada uno es una ventana flotante redimensionable y arrastrable:
-
 | Widget | Label | Description |
 |--------|-------|-------------|
-| `chat` | Chat | Conversational chat with the agent — streaming responses, voice input |
-| `sessions` | Sesiones | Browse and resume past conversation sessions |
-| `knowledge` | Knowledge Graph | Visual knowledge graph — node editor, link explorer, graph view |
-| `kanban` | Kanban | Task board with Todo / In Progress / Done columns, projects |
-| `projects` | Proyectos | Project registry with color labels and path tracking |
-| `learnings` | Aprendizajes | Structured learning log (conventions, patterns, decisions, errors) |
+| `terminal` | Terminal | Interactive shell (xterm.js + pty via Rust). On a project desktop it opens in the project's folder |
 | `note` | Nota | Freeform markdown note with autosave indicator |
-| `terminal` | Terminal | Interactive shell (xterm.js + pty via Rust) |
-| `settings` | Ajustes | App settings panel |
-| `dynamic` | Contenido | Dynamic content widget controlled by the agent |
+| `settings` | Ajustes | App settings panel (embedding provider) |
 
-All widgets support: **drag**, **resize**, **minimize**, **maximize**, **close**,
-**bring to front** (z-order), and glass-effect active/idle states.
+Creating a project (**+** in the desktop tabs → *Nuevo proyecto…*) creates its desktop with a
+terminal in the project's folder. All widgets support **drag**, **resize**, **minimize**,
+**maximize**, **close** and **bring to front**.
 
 ---
 
@@ -121,16 +121,15 @@ Actions: **Minimize all** / **Restore all** are also available.
 
 ## QuickBar
 
-The persistent input bar at the bottom of the canvas. From left to right:
+The persistent bar at the bottom of the canvas:
 
 | Control | Function |
 |---------|----------|
-| **Widget list** | Dropdown listing all open and minimized widgets — click to focus |
-| **Settings** | Theme picker, opacity slider, SFX toggle |
+| **Desktop tabs** | Switch between desktops; **+** opens a project's desktop, creates a new project or a free desktop |
 | **Layout picker** | Apply a layout template or minimize/restore all |
-| **Text input** | Send a message to the agent (`/api/v1/chat`); auto-expanding textarea |
-| **STT button** | Press and hold to record voice — transcribes to text on release |
-| **Live voice** | Toggle real-time bidirectional voice session (PCM 16 kHz ↔ 24 kHz) |
+| **Settings** | Theme picker, opacity slider, SFX toggle |
+
+The **Dock** button adds a widget to the current desktop.
 
 ---
 
@@ -167,311 +166,47 @@ Opacity of glass panels is adjustable (0–100 %) via the QuickBar settings.
 
 ## MCP tools
 
-Connect any MCP-compatible agent to `http://localhost:3335/api/v1/mcp/sse`.
+Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 44 tools:
 
-### Knowledge graph (9 tools)
+| Group | Tools |
+|-------|-------|
+| **Knowledge graph** | `knowledge_get_tree` · `knowledge_search` · `knowledge_read` · `knowledge_save` · `knowledge_update` · `knowledge_link` · `knowledge_unlink` · `knowledge_edges` · `knowledge_list` · `knowledge_delete` |
+| **Projects** | `project_list` · `project_create` · `project_update` · `project_delete` · `project_resolve` · `project_get_claude_md` · `project_setup_agents` · `project_folder_add` · `project_folder_update` · `project_folder_remove` |
+| **Modules** | `module_list` · `module_create` · `module_update` · `module_delete` |
+| **Activity from git** | `project_activity` · `project_git_refresh` |
+| **Review inbox** | `review_list` · `review_add` |
+| **People** | `person_list` · `person_upsert` |
+| **Learnings** | `learning_save` · `learning_list` · `learning_search` · `learning_update` · `learning_delete` |
+| **Sessions** | `session_save` · `session_list` · `session_read` · `session_delete` |
+| **Canvas** | `canvas_get_state` · `canvas_set_layout` · `canvas_open_project` · `canvas_send_event` |
+| **Terminal** | `terminal_exec` |
 
-| Tool | Description |
-|------|-------------|
-| `knowledge_search` | Hybrid search: full-text (BM25) + semantic similarity when a local embedding model is configured |
-| `knowledge_read` | Read a node by id or title |
-| `knowledge_save` | Create a node (`atomic`, `concept`, `research`, `moc`, `daily`, `decision`, ...), optionally in several modules and with its author |
-| `knowledge_update` | Update title, content, tags, status, modules, or author |
-| `knowledge_list` | List nodes with filters (type, tag, status, title, project, module, author) |
-| `knowledge_link` | Create a named relationship between two nodes (incl. `part_of` / `uses` between modules, `maintains` from a person) |
-| `knowledge_edges` | Get all outgoing and incoming links of a node |
-| `knowledge_unlink` | Delete a specific relationship |
-| `knowledge_delete` | Archive a node |
-
-### Kanban (7 tools)
-
-| Tool | Description |
-|------|-------------|
-| `kanban_list_tasks` | List tasks (filterable by status, project, module) |
-| `kanban_create_task` | Create a task with title, description, project, modules |
-| `kanban_get_task` | Read a task by id |
-| `kanban_update_task` | Update title, description, or notes |
-| `kanban_move_task` | Move task to `todo`, `doing`, or `done` |
-| `kanban_delete_task` | Delete a task |
-| `kanban_next_task` | Get the most important pending task |
-
-### Learnings (5 tools)
-
-| Tool | Description |
-|------|-------------|
-| `learning_search` | Search learnings by keyword |
-| `learning_list` | List learnings (filterable by category) |
-| `learning_save` | Create a learning (`convention`, `pattern`, `decision`, `error`, `gotcha`) |
-| `learning_update` | Update a learning |
-| `learning_delete` | Delete a learning |
-
-### Projects (10 tools)
-
-| Tool | Description |
-|------|-------------|
-| `project_list` | List projects |
-| `project_create` | Create a project with name, color, path, description |
-| `project_update` | Update project fields |
-| `project_delete` | Delete a project |
-| `project_resolve` | Resolve a project by id, path, or name (any of its folders); shows its folders |
-| `project_get_claude_md` | Generate the project's CLAUDE.md |
-| `project_setup_agents` | Write the Claude Code hooks config into the project folder |
-| `project_folder_add` | Add a documents folder (e.g. client docs in a synced drive) |
-| `project_folder_update` | Change a folder's path, label, document indexing or exclusions |
-| `project_folder_remove` | Remove a folder (its documents are kept) |
-
-A project's **primary folder** (its `path`) holds the code; extra folders hold documents only.
-Elodyne never writes into any of them.
-
-### Modules (4 tools)
-
-A module is any named slice of a project — a layer, a folder, an algorithm, a shared helper, a
-cross-cutting feature, a phase. Modules are optional, live only in Elodyne, and a node or task
-can belong to several. Modules relate freely with `part_of` (several parents allowed, no
-cycles) and `uses` links.
-
-| Tool | Description |
-|------|-------------|
-| `module_list` | Modules of a project with their path globs and relations |
-| `module_create` | Create a module (name unique per project, optional path globs) |
-| `module_update` | Rename, describe, or change path globs |
-| `module_delete` | Delete a module (members are kept) |
-
-### Activity from git (2 tools)
-
-What actually happened in a project, read **read-only** from the git history of its folder:
-commits and merges by everyone, linked to people (by git email) and to modules (by their path
-globs), plus the active branches — who is working on what. Nobody has to record anything for
-their work to show up. The Kanban's **Actividad** tab shows it as a timeline, and the
-**Panorama** tab (the default of a project) sums it up: goal progress, what needs attention
-(goals with two people on them, stalled goals, the review inbox), what others did since your
-last visit, and your own work that went quiet. Its **timeline** view tells what happened day by
-day — commits grouped by person and goal, decisions, new goals — filterable by period, person,
-module and goal. Its **nodes** view draws how goals, modules, decisions and people connect,
-narrowed by goal, module or person so it stays readable.
-
-With several projects, add the **Inicio** widget from the launcher: one card per project,
-the ones that need you first — blocked goals, goals with two people on them, your own work
-that went quiet, what others did this week, what waits in the review inbox. A click opens that
-project's desktop.
-
-| Tool | Description |
-|------|-------------|
-| `project_activity` | Recent commits (filter by days, person, module, goal, or `unlinked` = not on any goal yet) and active branches |
-| `project_git_refresh` | Re-import now; `fetch: true` also runs `git fetch --all` (refs under `.git` only) |
-
-### Goals (5 tools)
-
-A **goal** is something the project must achieve, nested (phase → item). Its status is
-computed from the work linked to it — commits, tasks, sub-goals — and can be pinned by hand.
-Commits link by themselves when their message mentions one of the goal's `terms` (keep them
-specific: "Phase 3, task 8", never a bare "task 8"). Elodyne flags a goal when two people
-committed to it recently (possible duplicated work) or when it stalled.
-
-| Tool | Description |
-|------|-------------|
-| `goal_list` | Goals as a tree with computed status, contributors, overlap and stalled flags |
-| `goal_create` | Create a goal (optionally under a parent) with the terms that link commits |
-| `goal_update` | Edit title, parent, terms, due date; pin or release (`auto`) the status |
-| `goal_delete` | Delete a goal; sub-goals move up, commits and tasks are kept |
-| `goal_link` | Link commits (shas) the terms missed, or tasks / notes, to a goal (`unlink` reverses) |
-
-### Review inbox (2 tools)
-
-Whatever Elodyne or Claude is **not sure about** waits in the project's "Por revisar" inbox
-(Estructura tab) for one click, instead of being guessed into the map: two people that may be
-the same human (detected from git authors — name, e-mail user, initial + surname), something
-Claude recorded without knowing which goal or module it belongs to, or a question. Nothing is
-applied until the user decides, and a dismissed pair of people never comes back. Every item
-keeps who raised it and why.
-
-At every session start Claude also receives the rules for keeping the map current: search
-before adding, record decisions with their reason and author, link to goals, send the doubtful
-to the inbox, and never edit the project's own files.
-
-| Tool | Description |
-|------|-------------|
-| `review_list` | Items waiting for the user (call before adding, to avoid repeats) |
-| `review_add` | Raise a question or a placement doubt (`node_id` + best guess); the user confirms |
-
-### People (3 tools)
-
-Every node and task can record its **author** — who decided or did it — separately from who
-recorded it (you or Claude). People are shared across projects; you are always one of them.
-Authors are given as a person id, an email, a name/alias, or `self`. Unknown names create a
-person (flagged `auto_created`) so an attribution is never lost; fix duplicates by merging.
-
-| Tool | Description |
-|------|-------------|
-| `person_list` | People, or only those who participate in a project |
-| `person_upsert` | Create or update a person (name, aliases, emails) |
-| `person_merge` | Merge a duplicate into another person (authorship and links move over) |
-
-### Canvas (4 tools)
-
-| Tool | Description |
-|------|-------------|
-| `canvas_get_state` | Read current canvas state (widgets, viewport, widget states) |
-| `canvas_set_layout` | Declaratively set theme, background, and widget positions |
-| `canvas_send_event` | Send a real-time event (`chat.inject`, `data.changed`, etc.) |
-| `canvas_open_project` | Show a project's desktop (created on first use with its Kanban and graph) |
-
-Every project has its own desktop: open it from the **+** of the desktop bar or a project's
-**⋮** menu. Its widgets are scoped to the project (the Kanban hides the project list, the
-graph shows only the project's nodes). Closing the tab keeps its layout for next time;
-deleting the project removes its desktop.
+`knowledge_save` requires a `node_type`: `decision`, `idea`, `task` or `person`. Projects and
+modules have their own tools.
 
 ---
 
 ## REST API
 
-All endpoints are served by `elodyne-core` on port 3335.
+Base URL `http://localhost:3335`. Everything is local-only (loopback host check).
 
-### Knowledge graph — `/api/v1/knowledge`
-
-```text
-GET  /nodes              — list nodes
-POST /nodes              — create node
-GET  /nodes/:id          — get node
-PUT  /nodes/:id          — update node
-POST /nodes/:id/archive  — archive node
-GET  /nodes/:id/edges    — outgoing links
-GET  /nodes/:id/backlinks — incoming links
-POST /links              — create relationship
-DELETE /links/:id        — delete relationship
-GET  /search             — full-text search
-GET  /graph/full         — full graph
-GET  /graph/local        — local neighborhood (n hops)
-GET  /stats              — graph statistics
-GET  /daily/:date        — get or create daily note
-```
-
-### Kanban — `/api/v1/kanban`
-
-```text
-GET  /tasks          — list tasks
-POST /tasks          — create task
-PUT  /tasks/:id      — update task
-PUT  /tasks/:id/move — move to column
-PUT  /tasks/reorder  — reorder tasks
-DELETE /tasks/:id    — delete task
-```
-
-### Learnings — `/api/v1/learnings`
-
-```text
-GET  /          — list learnings
-GET  /search    — search learnings
-POST /          — create learning
-PUT  /:id       — update learning
-DELETE /:id     — delete learning
-```
-
-### Projects — `/api/v1/projects`
-
-```text
-GET  /          — list projects
-POST /          — create project
-GET  /:id       — get project
-PATCH /:id      — update project
-DELETE /:id     — delete project
-POST /resolve   — resolve by id, path, or name
-
-GET    /:id/roots             — list the project's folders
-POST   /:id/roots             — add a folder (documents by default; returns warnings)
-PATCH  /:id/roots/:root_id    — update path, label, index_documents, exclude
-DELETE /:id/roots/:root_id    — remove a folder
-
-GET    /:id/modules           — modules + relations
-POST   /:id/modules           — create a module
-```
-
-### People — `/api/v1/people`
-
-```text
-GET   /            — every person (?project_id= → only participants)
-POST  /            — create a person
-PATCH /:id         — update name, aliases, emails
-POST  /:id/merge   — merge into {"into": "<person id>"}
-```
-
-Nodes and tasks accept `author` (id, email, name or `"self"`; `null` clears it on update) and
-filter with `?author_id=`. Created from the UI without an author, they are attributed to you.
-
-### Activity — `/api/v1/projects/:id/...`
-
-```text
-GET  /activity          — events, newest first (?since&until&person_id&module_id&goal_id&unlinked&limit);
-                          reads git in the background when new or stale (`importing: true` while it runs)
-POST /activity/refresh  — import now; {"fetch": true} also runs git fetch
-GET  /branches          — active branch heads, most recent first
-```
-
-### Home — `/api/v1/home`
-
-```text
-GET /home    every project with its progress, alerts and recent work by others, most urgent first
-```
-
-### Review inbox — `/api/v1/...`
-
-```text
-GET  /projects/:id/reviews    — open items (?state=open|accepted|dismissed|all)
-POST /reviews/:id/resolve     — {"action": "accept" | "dismiss"};
-                                person_merge: {"swap": true} keeps the other person;
-                                placement:    {"goal_id", "module_ids"} (default: the suggestion)
-```
-
-### Goals — `/api/v1/...`
-
-```text
-GET    /projects/:id/goals   — goal tree with computed status
-POST   /projects/:id/goals   — create {title, parent_id?, terms?, description?, due_date?, source?}
-PATCH  /goals/:id            — edit; "status": "auto" returns to the computed status
-DELETE /goals/:id            — delete (sub-goals move up)
-POST   /goals/:id/activity   — link / unlink commits {shas, unlink?}
-```
-
-### Modules — `/api/v1/modules`
-
-```text
-PATCH  /:id   — rename / describe / change path globs
-DELETE /:id   — delete (members kept, memberships removed)
-```
-
-Nodes (`/api/v1/knowledge/nodes`) and tasks (`/api/v1/tasks`) accept `module_ids` (ids or
-names) and filter with `?module_id=`.
-
-### Canvas — `/api/v1/canvas`
-
-```text
-GET  /state   — canvas snapshot
-POST /layout  — apply layout
-POST /event   — broadcast event
-WS   /ws      — bidirectional canvas sync
-```
-
-### MCP — `/api/v1/mcp`
-
-```text
-GET  /sse      — MCP Server-Sent Events transport
-POST /messages — MCP message endpoint
-GET  /tools    — list available tools (JSON Schema)
-POST /call     — call a tool directly (testing)
-```
-
-### Terminal
-
-```text
-WS /ws/terminal — interactive shell session (xterm.js ↔ portable-pty)
-```
-
-### Settings — `/api/v1/settings`
-
-```text
-GET /  — embedding configuration + whether semantic search is active
-PUT /  — update it; verifies the provider with a probe embedding before activating
-```
+| Area | Routes |
+|------|--------|
+| **Health** | `GET /api/v1/health` · `GET /api/v1/system/info` |
+| **Knowledge** | `/api/v1/knowledge/nodes` (+ `/{id}`, `/{id}/edges`, `/{id}/backlinks`) · `/links` · `/search` · `/graph` · `/graph/{id}/local` · `/stats` · `/tree` |
+| **Projects** | `/api/v1/projects` (+ `/resolve`, `/{id}`, `/{id}/roots`, `/{id}/roots/{root_id}`) |
+| **Modules** | `/api/v1/projects/{id}/modules` · `/api/v1/modules/{id}` |
+| **Activity (git)** | `/api/v1/projects/{id}/activity` · `/activity/refresh` · `/branches` |
+| **Review inbox** | `/api/v1/projects/{id}/reviews` · `POST /api/v1/reviews/{id}/resolve` |
+| **People** | `/api/v1/people` · `/api/v1/people/{id}` |
+| **Learnings** | `/api/v1/learnings` (+ `/search`, `/{id}`) |
+| **Work sessions** | `/api/v1/work-sessions` (+ `/{id}`, `/{id}/logs`) |
+| **User / settings** | `/api/v1/user` · `/api/v1/settings` |
+| **Claude Code** | `GET /api/v1/claude/status` · `POST /api/v1/claude/connect` |
+| **Hooks** | `POST /api/v1/hooks/session-start` · `/post-tool-use` · `/session-end` |
+| **Canvas** | `/api/v1/canvas/ws` · `/state` · `/layout` · `/event` |
+| **Terminal** | `GET /api/v1/terminal/ws[?project_id=<id>]` — shell in that project's folder |
+| **MCP** | `/api/v1/mcp/sse` · `/messages` · `/tools` · `/call` |
 
 ---
 
@@ -501,8 +236,7 @@ falls back to keywords only.
 | State | Zustand |
 | UI primitives | Custom CSS design tokens, no CSS framework |
 | Terminal | xterm.js + @xterm/addon-fit |
-| 3D / Canvas | Three.js (available), Canvas 2D |
-| Drag & drop | dnd-kit |
+| 3D / Canvas | Three.js (backgrounds), Canvas 2D |
 | Backend | Rust 2021, Axum 0.8 |
 | Async runtime | Tokio 1 (full) |
 | Database | SurrealDB 2 (embedded, kv-surrealkv) |
@@ -538,8 +272,8 @@ npm run tauri dev
 claude mcp add elodyne --transport sse http://localhost:3335/api/v1/mcp/sse
 ```
 
-The agent now has read/write access to your knowledge graph, kanban, learnings,
-projects, and full canvas control.
+The agent can now read and write the project memory and control the canvas. The app can also
+do this for you: creating a project offers to connect Claude Code.
 
 ---
 
@@ -679,19 +413,25 @@ the next time the app checks (on startup or via the updater plugin).
 
 ```text
 crates/
-  elodyne-memory/         — SurrealDB store and knowledge graph types
+  elodyne-memory/         — SurrealDB stores: knowledge graph, projects, modules, people,
+                            git activity, review inbox, learnings, work sessions, settings
 
 elodyne-core/
   src/
     routes/
-      canvas.rs           — WebSocket + declarative layout API
       knowledge.rs        — Knowledge graph REST API
-      kanban.rs           — Kanban REST API
-      learnings.rs        — Learnings REST API
-      projects.rs         — Projects REST API
-      voice.rs            — Audio transcription
+      projects.rs         — Projects and their folders
+      modules.rs          — Modules
+      activity.rs         — Git import and activity API
+      reviews.rs          — Review inbox
+      people.rs           — People
+      terminal.rs         — Terminal WebSocket (PTY)
+      canvas.rs           — Canvas WebSocket + declarative layout API
+      hooks.rs            — Claude Code session hooks
       mcp.rs              — MCP tool registry and dispatch
-      mcp_sse.rs          — MCP SSE transport
+      mcp_sse.rs          — MCP SSE transport and agent instructions
+    agent_config.rs       — Installs hooks and the CLAUDE.md in a project
+    git_reader.rs         — Read-only git access
 
 src/                      — React + Vite frontend
   canvas/
@@ -699,14 +439,12 @@ src/                      — React + Vite frontend
     layout/               — Zustand store, layout templates, persistence
     registry/             — Widget type registry
     renderer/             — Backgrounds, world renderer
-  components/             — QuickBar, LayoutPicker, ConfirmDialog, Dock, Toast
-  hooks/                  — Theme, opacity, SFX, STT, click-outside, toast
-  widgets/                — All widget components (chat, knowledge, kanban, …)
+  components/             — Desktop tabs, new-project dialog, onboarding, dock, toast
+  hooks/                  — Theme, opacity, SFX, click-outside, toast
+  widgets/                — terminal, note, settings
 
-src-tauri/                — Tauri shell
-  src/
-    lib.rs                — Sidecar launch, tray icon, Tauri commands
-    tasks.rs              — Local SQLite tasks DB
+src-tauri/                — Tauri shell (sidecar launch, tray icon, updater)
+docs/                     — Requirements draft and design notes
 ```
 
 ---

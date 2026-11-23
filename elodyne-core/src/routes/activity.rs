@@ -8,7 +8,7 @@
 // The import reads the project's primary folder (read-only, see `git_reader`), links each
 // commit to its author (a person, matched by email) and to the modules whose path globs it
 // touches, and stores it as an activity event. Nobody has to do anything for their work to
-// show up. Design: docs/design/phase-2-living-project-map.md §5.
+// show up. Direction: docs/requirements-draft.md.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
