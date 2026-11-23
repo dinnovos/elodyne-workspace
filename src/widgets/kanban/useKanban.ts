@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { apiDelete, apiGet, apiPatch, apiPost, apiPostVoid } from "../../lib/api/client";
+import { showToast } from "../../hooks/toastStore";
 import type { KanbanProject } from "../../lib/types/project";
 import type { KanbanTask, TaskPriority, TaskStatus } from "./types";
 
@@ -187,7 +188,15 @@ export function useKanban(initialProjectId?: string) {
       { name: "project_setup_agents", arguments: { project_id: projectId } },
     );
     if (res.isError) throw new Error(res.content[0]?.text ?? "setup failed");
-    return res.content[0]?.text ?? "";
+    const text = res.content[0]?.text ?? "";
+    // The server explains in English what it deliberately skipped; tell the user in Spanish.
+    if (text.includes("git tracks it")) {
+      showToast(
+        "Este proyecto versiona .claude/settings.local.json en git, así que no lo modifiqué: " +
+        "los hooks de Claude Code no se instalaron. Todo lo demás de Elodyne funciona igual.",
+      );
+    }
+    return text;
   }, []);
 
   const updateProject = useCallback(async (id: string, patch: {

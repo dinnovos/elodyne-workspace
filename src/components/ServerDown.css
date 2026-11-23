@@ -1,0 +1,41 @@
+.sd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg-void, #111) 88%, transparent);
+  font-family: var(--font-ui);
+}
+
+.sd-card {
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px 24px;
+  color: var(--text-primary);
+  background: var(--bg-elevated, var(--bg-void, #1c1c1c));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+}
+
+.sd-title { margin: 0; font-size: 15px; font-weight: 600; }
+.sd-text { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary, var(--text-muted)); }
+.sd-text code { font-size: 11px; padding: 1px 5px; border-radius: 4px; background: color-mix(in srgb, var(--text-muted) 18%, transparent); }
+.sd-reason { margin: 0; font-size: 11px; color: var(--text-muted); }
+
+.sd-retry {
+  align-self: flex-start;
+  padding: 6px 16px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  border-radius: var(--radius-sm, 6px);
+  cursor: pointer;
+}
+.sd-retry:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); }

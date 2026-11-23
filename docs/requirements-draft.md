@@ -1,0 +1,259 @@
+# Elodyne — Requirements (working draft)
+
+Status: draft, built step by step with the product owner. Each section is marked
+**agreed** or **open**. Nothing here is implemented by this document; it decides what to
+build, keep and remove.
+
+Input reviewed: `elodyne_workspace_product_architecture_v0.2.md` (close, not definitive).
+
+---
+
+## 1. Problem — agreed
+
+Project knowledge is scattered and unordered:
+
+- Decisions live in huge files (albi: `decisions.md` ~1 MB, `session-memory.md` ~1 MB,
+  known issues ~600 KB), mixed with other content, and it is not quick to see who decided,
+  when and why.
+- Finding who built a function or module means digging through git.
+- There can be several files with decisions mixed with other things.
+- Order matters to the owner, and the connections between things are what let an agent
+  answer "why was X changed on this screen?".
+
+Evidence from the real test on albi (2026-11-21/22): using Claude Code inside Elodyne's
+terminal gave no advantage over Claude Code in VS Code. Typing prompts is not the value.
+The value is the organised, connected memory behind the agent.
+
+## 2. Objective — agreed
+
+> Elodyne is the ordered, connected memory ("second brain") of each project. A person or an
+> agent can answer "who did this, when, why, and what else was decided around it?" without
+> searching git or loose files. It does not replace the project's files or the way the team
+> works: it indexes them and points back to them.
+
+Duplicated information between the project files and Elodyne is accepted. Because of that,
+every item keeps a short summary **and a reference to its origin** (file, commit, meeting),
+so Elodyne is the ordered index, not a competing source of truth.
+
+**How we know it works:** the same question ("why was X changed?") answered with Claude Code
+alone versus Claude Code + Elodyne. If the second is not better or faster, the feature is
+not worth keeping.
+
+## 3. How information enters — agreed
+
+Four channels:
+
+| Channel | How | Used for |
+|---|---|---|
+| 1. Tell Claude (main) | "Save these decisions in Elodyne in an orderly way" / "We had a meeting, here is the file: extract the key points, tasks, errors and decisions and organise them in Elodyne" | decisions, meetings, tasks, errors |
+| 2. Automatic from git | commits are read, never written | who did what and when |
+| 3. Manual | simple form to create or fix an item | when Claude is wrong, one-off facts |
+| 4. Import | Claude reads existing files (e.g. albi's `decisions.md`) and splits them into items | start with the memory that already exists |
+
+**Save policy (option C):** what is clear ("we decided X") is saved directly; what is doubtful
+goes to the review inbox ("Por revisar") for the user to confirm.
+
+Rules for anything saved by an agent:
+
+- Always record the **source** (who said it, which file or meeting, when).
+- Search for an existing similar item first; do not create duplicates.
+- Mark whether the item was confirmed by a person or only suggested by the agent.
+
+## 4. Entities and relations — agreed (list may grow)
+
+Everything is an entity connected to other entities, except commits (see 4.2). Entity types
+and relation types are **data in a catalog, not code**, so adding one needs no recompilation.
+
+Catalog rule: a new type or subtype can only be created with a **name and a description of
+what it is for**, to stop agents from inventing near-duplicates ("decision",
+"technical decision", "agreement").
+
+Creation rule (avoids a hairball): a Component is created **when something mentions it**
+(a decision, an error, a requirement). Large modules may be created up front; classes and
+helpers appear when they matter. The project's code is never imported wholesale.
+
+### 4.1 Entity types
+
+| Type | What it is | Subtypes (extensible) |
+|---|---|---|
+| Person | someone who takes part | — |
+| Source | where information comes from | meeting, email, conversation, document… |
+| Component | a part of the code or product | module, screen, class, helper/function, submodule/repository, service, endpoint, table… |
+| Requirement | what must be achieved | — |
+| Decision | something agreed, with its reason | — |
+| Task | work to do | — |
+| Error | something that failed | — |
+| Idea | something to analyse, not decided yet | — |
+| Open question | something unresolved | — |
+| Lesson | short technical note an agent keeps to avoid repeating mistakes; loaded at the start of each session | convention, error, pattern, gotcha |
+
+Type-specific fields:
+
+| Type | Fields |
+|---|---|
+| Person | role |
+| Source | date, original location, summary, optional full text (only when the original does not exist as a file). The final summary of an agent work session is a Source of subtype conversation |
+| Component | description (anchors are in `component_anchor`) |
+| Requirement | statement, priority, status (proposed, accepted, done, dropped) |
+| Decision | statement, **reason**, date, status (active, replaced, revoked) |
+| Task | status, due date |
+| Error | severity, status (open, fixed) |
+| Idea | status (exploring, adopted, dropped) |
+| Open question | status (open, answered), answer |
+| Lesson | statement, scope (global or project) |
+
+### 4.2 Commits are a separate table, not entities
+
+A commit is read-only, there are thousands, it carries a list of files and it comes from git.
+Making each one an entity would pollute search and graph. Commits connect to the rest through
+the same `relation` table (a relation can point at any record, entity or commit).
+
+Three connections, and **no commit convention is required from the team** (people write
+commits however they like, in English or Spanish):
+
+| Connection | How | Automatic? |
+|---|---|---|
+| Commit → Person (author) | commit email resolved through `person_identity` | yes, computed at query time |
+| Commit → Component | files the commit touched match the component's anchors | yes, computed at query time |
+| Commit ↔ task / error / decision / requirement | one relation, `related to`, created by Claude or the user ("this commit fixes error 5") | **optional**; if nobody says it, nothing breaks |
+
+Computed connections are not stored, so changing a component's paths updates them by itself.
+Later refinements (`implements`, `fixes` as separate relations) can be added to the catalog
+if needed; not now.
+
+Git only knows files, not classes. A Component is anchored to a **file or folder**; the
+symbol name is informational. A commit therefore links to "the file that holds the class",
+not to the class itself. Analysing diffs to be more precise is possible later and costly.
+
+### 4.3 Relations between entities (initial, extensible)
+
+| Relation | From → To |
+|---|---|
+| came from | Decision, Requirement, Task, Error, Idea, Open question, Lesson → Source |
+| took part in | Person → Source |
+| requested by | Requirement → Person |
+| decided by | Decision → Person |
+| assigned to | Task → Person |
+| reported by | Error → Person |
+| affects | Decision, Requirement, Error, Task, Idea, Lesson → Component |
+| part of | Component → Component; Task → Requirement |
+| depends on | Task→Task, Requirement→Requirement, Component→Component |
+| replaces | Decision→Decision, Requirement→Requirement |
+| answers | Decision → Open question |
+| born from | Requirement → Idea |
+| related to | any → any (this is the one used for commits) |
+
+Every relation carries date, who asserted it (person, agent or automatic) and whether it is
+confirmed or suggested.
+
+### 4.4 Tables
+
+| Table | Purpose | Main fields |
+|---|---|---|
+| `entity_type` | catalog of types and subtypes | name, description (required), parent type, fields |
+| `relation_type` | catalog of relations | name, inverse name, description (required), allowed from/to types |
+| `entity` | every card | project, type, subtype, title, summary, status, confirmed/suggested, date of the fact, created by, origin reference, type-specific fields |
+| `relation` | every line | from, to (any record), type, asserted by, confirmed/suggested, date, note |
+| `component_anchor` | where a component lives in code | component, repo, path pattern, optional symbol |
+| `person_identity` | git emails and names that belong to a person (reversible, replaces irreversible merge) | person, kind, value |
+| `repo` | repositories of a project, including submodules | project, name, folder, parent repo |
+| `commit` | each commit, read-only, imported incrementally | repo, hash, author email, date, title, branch |
+| `commit_file` | files touched by each commit | commit, path |
+| `project` | container of everything | name |
+| `review_item` | inbox "Por revisar" | what is proposed, why, status |
+
+Example of the question "why was X changed on this screen?": find the screen Component,
+follow `affects` to the Decisions, `came from` to the Source (meeting), `decided by` to the
+Person, and list the commits whose files match the screen's anchors.
+
+## 5. Views — open
+
+What the user sees and how they consult it. Not decided. Working assumption, to confirm:
+
+1. Ask the agent ("why was X changed?"); no screen needed.
+2. Search and open a card that shows everything connected to it. Every card (person,
+   component, task, decision…) has a **Commits** tab with filters (date, author, component,
+   repo).
+3. The review inbox "Por revisar", needed by save policy C.
+
+### 5.1 App shell, onboarding and projects — agreed (one point open)
+
+- The canvas stays; its widgets are Notes, Terminal and Settings (plus the small new ones
+  from the list above).
+- **Onboarding asks only for the person's name.** No life areas, no first-project step.
+- **Creating a project automatically creates its desktop.** Default contents: **only a
+  Terminal** opened in the project folder.
+- Today the onboarding's last step asks consent to connect Claude Code (it writes to the
+  user's `~/.claude.json`). That consent must not disappear. For now: it moves to Settings
+  and is offered the first time a project is created (the owner accepted this "for now").
+
+## 6. Non-functional requirements and constraints — open
+
+Known so far:
+
+- Elodyne must not write into the project repository.
+- Reuse the current stack (Tauri + React + Rust sidecar + SurrealDB).
+- Must also work when Claude Code is used from VS Code.
+- No commit-message or branch-naming convention may be required from the team.
+- The git reader reads every repo of a project, submodules included, and never writes.
+- No data migration: the current database (`~/.elodyne/core-db`) holds only test data and is
+  discarded when the new model starts. Confirmed by the owner on 2026-11-22.
+
+## 7. Cleanup of the current version — open
+
+The owner expects to remove roughly 60% of the current app. Nothing has been removed yet.
+Method: tag the current state, work on a separate branch, remove from the outside in with the
+tests passing at each step.
+
+Decided by the owner on 2026-11-22: **keep the canvas and the Notes, Terminal and Settings
+widgets; every other widget goes.**
+
+**To keep:**
+
+- The canvas engine (desktops, tabs, widget layout) and the Notes, Terminal and Settings widgets.
+- Backend pieces the new model needs: the incremental commit importer (simplified: commits and
+  their files only), the review inbox backend, the MCP server and its instructions, hooks,
+  the git reader, project and person stores, semantic search (`embedding`).
+
+**To remove (decided):**
+
+- Every other widget: the project screen (today's "Kanban" widget, which also holds the Hub,
+  Estructura, Grafo, Panorama, Actividad and Conocimiento tabs), the Knowledge widget
+  (explorer and graph), Home and Dynamic.
+- Goals (`goal`): replaced by Requirement and Component with anchors; includes goal-by-terms
+  linking of commits and the `activity_goal` link table.
+- Kanban tasks as their own store and routes (a task becomes a normal entity type) and the
+  `kanban_*` MCP tools.
+- Person-merge suggestions based on git (replaced by `person_identity`).
+- Legacy node types: note, research, daily, concept, workflow, MOC.
+- The orphan file `src/widgets/kanban/SessionsTab.css`.
+- The life-areas step of the onboarding.
+- Dead leftovers of an earlier assistant design, unused by the server: `span_buffer` (with
+  its vector index and the 9 failing tests), `token_monitor`, `domains`. Touch-ups needed in
+  `lib.rs`, `surreal_db.rs`, `admin.rs`, `traits.rs` and `test_utils.rs`. Rows already stored
+  in `span_buffer` in an existing database are left orphaned or cleaned at the end.
+- The per-action log of agent work sessions (every Edit/Write/Bash call). Only the final
+  summary is kept, as a Source.
+- The live agent-activity panel (`ActivityFeed`).
+- Separate stores for agent learnings and work sessions: both fold into the model (Lesson and
+  Source) and their MCP tools (`learning_*`, `session_*`) are rewritten on top of it.
+
+**Consequence to handle:** the review inbox UI and the card/search view live inside widgets
+that are being removed, so they come back as new, small widgets built on the new model
+(section 5). Until then the agent is the way in.
+
+**Also kept:** the Dock (add widgets) and the QuickBar (theme settings, layout picker and the
+desktop tabs).
+
+**Rule for anything not listed:** what the new model does not use is removed. Before deleting
+it, show the owner what it does.
+
+## 8. Phased plan, each phase validated against "Claude Code alone" — open
+
+## 9. Open points
+
+- Owner is still thinking about whether any table or relation is missing.
+- Albi's submodule: is its folder inside the project on the owner's disk with its own `.git`?
+  (Decides whether its history can be read.)
+- How the first import of `decisions.md` should be split into entities.
+- Whether the graph visualisation comes back later (depends on section 5).

@@ -606,7 +606,7 @@ function ProjectCreateModal({
             </div>
             {path && (
               <p className="km-modal-hint">
-                Elodyne añadirá sus hooks a <code>.claude/settings.local.json</code> (tu configuración personal, no se comparte). La configuración del proyecto no se toca.
+                Elodyne añadirá sus hooks a <code>.claude/settings.local.json</code> (tu configuración personal). Si git ya versiona ese archivo, no se toca y te aviso. La configuración compartida del proyecto no se modifica.
               </p>
             )}
           </div>
@@ -1390,7 +1390,7 @@ export function KanbanWidget({ id, config }: WidgetProps) {
 
         {/* Tab: Panorama */}
         {effectiveTab === "panorama" && selectedProject && (
-          <PanoramaTab project={selectedProject} structure={structure} onOpenTab={setProjectTab} />
+          <PanoramaTab key={selectedProject.id} project={selectedProject} structure={structure} onOpenTab={setProjectTab} />
         )}
 
         {/* Tab: Estructura */}

@@ -83,6 +83,12 @@ pub async fn is_repository(root: &Path) -> bool {
         .is_ok_and(|out| out.trim() == "true")
 }
 
+/// True when git tracks `relative` (a path inside the repository at `root`). False for files
+/// git doesn't know and for folders that are not repositories.
+pub async fn is_tracked(root: &Path, relative: &str) -> bool {
+    run(root, &["ls-files", "--error-unmatch", "--", relative], READ_TIMEOUT).await.is_ok()
+}
+
 /// The `user.email` configured for this repository (local or global config).
 pub async fn identity_email(root: &Path) -> Option<String> {
     run(root, &["config", "--get", "user.email"], READ_TIMEOUT).await.ok()

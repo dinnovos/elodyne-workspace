@@ -43,6 +43,7 @@ export function PanoramaTimeline({ project, structure }: {
   const [events, setEvents] = useState<TimelineEvent[]>([]);
   const [nodes, setNodes]   = useState<TimelineNode[]>([]);
   const [loading, setLoading] = useState(true);
+  const [importing, setImporting] = useState(false);
   const [error, setError]   = useState<string | null>(null);
   const [period, setPeriod] = useState<number>(DEFAULT_PERIOD);
   const [personId, setPersonId] = useState("");
@@ -59,12 +60,13 @@ export function PanoramaTimeline({ project, structure }: {
       const [g, a, n] = await Promise.all([
         apiGet<TimelineGoal[]>(`${base}/goals`),
         project.path
-          ? apiGet<{ events: TimelineEvent[] }>(`${base}/activity?${params}`)
-          : Promise.resolve({ events: [] as TimelineEvent[] }),
+          ? apiGet<{ events: TimelineEvent[]; importing?: boolean }>(`${base}/activity?${params}`)
+          : Promise.resolve({ events: [] as TimelineEvent[], importing: false }),
         listNodes({ project_id: project.id, limit: MAX_NODES, sort_by: "created_at", sort_dir: "desc" }),
       ]);
       setGoals(g);
       setEvents(a.events);
+      setImporting(a.importing ?? false);
       setNodes(n.filter(x => !STRUCTURAL_NODE_TYPES.has(x.node_type)));
       setError(null);
     } catch (e) {
@@ -117,7 +119,8 @@ export function PanoramaTimeline({ project, structure }: {
 
       {error && <div className="ps-error" role="alert">{error}</div>}
       {loading && <p className="pn-muted">Cargando…</p>}
-      {!loading && days.length === 0 && <p className="pn-muted">Nada en este periodo con estos filtros.</p>}
+      {importing && <p className="pn-muted" role="status">Leyendo el historial de git… la primera vez puede tardar un poco. Esto se actualiza solo.</p>}
+      {!loading && !importing && days.length === 0 && <p className="pn-muted">Nada en este periodo con estos filtros.</p>}
       {goalId && <p className="pn-muted">Con un objetivo elegido solo se muestran sus commits; las decisiones no se filtran por objetivo.</p>}
       {capped && <p className="pn-muted">Se leyeron los últimos {MAX_EVENTS} commits del periodo; los más antiguos pueden faltar.</p>}
 

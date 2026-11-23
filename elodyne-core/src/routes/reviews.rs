@@ -39,9 +39,28 @@ fn not_found(what: &str) -> Response {
     (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": format!("{what} not found") }))).into_response()
 }
 
+/// Closes the open "same person?" items whose people were merged or deleted since the item
+/// was raised. Done whenever the inbox is read or refilled, so nobody is asked about
+/// someone who no longer exists.
+pub(crate) async fn close_stale_person_merges(state: &AppState, project_id: &str) -> Result<usize, MemoryError> {
+    let open = state.reviews.list(&state.user_id, project_id, Some(ReviewState::Open)).await?;
+    if !open.iter().any(|i| i.kind == ReviewKind::PersonMerge) {
+        return Ok(0);
+    }
+    let people = state.people.list(&state.user_id).await?;
+    let ids: Vec<&str> = people.iter().map(|p| p.id.as_str()).collect();
+    let mut closed = 0;
+    for item in open.iter().filter(|i| i.person_merge_is_stale(&ids)) {
+        state.reviews.resolve(&state.user_id, &item.id, ReviewState::Dismissed).await?;
+        closed += 1;
+    }
+    Ok(closed)
+}
+
 /// Raises a "same person?" item for each pair of people that look alike and was never
 /// raised before (a dismissed pair stays dismissed). Returns how many were raised.
 pub(crate) async fn raise_person_merge_suggestions(state: &AppState, project_id: &str) -> Result<usize, MemoryError> {
+    close_stale_person_merges(state, project_id).await?;
     let people = state.people.list(&state.user_id).await?;
     let mut raised = 0;
     for c in find_duplicates(&people) {
@@ -99,6 +118,9 @@ pub async fn list(
             )),
         },
     };
+    if let Err(e) = close_stale_person_merges(&state, &project_id).await {
+        return error_response(&e);
+    }
     match state.reviews.list(&state.user_id, &project_id, wanted).await {
         Ok(items) => Json(serde_json::json!(items)).into_response(),
         Err(e) => error_response(&e),

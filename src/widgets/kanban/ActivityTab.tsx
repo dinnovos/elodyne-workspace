@@ -81,6 +81,7 @@ export function ActivityTab({ project, structure }: {
   const [branches, setBranches] = useState<GitBranch[]>([]);
   const [importState, setImportState] = useState<ImportState>({});
   const [importError, setImportError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const [loading, setLoading]   = useState(true);
   const [busy, setBusy]         = useState<"import" | "fetch" | null>(null);
   const [error, setError]       = useState<string | null>(null);
@@ -101,13 +102,14 @@ export function ActivityTab({ project, structure }: {
     if (moduleId) params.set("module_id", moduleId);
     try {
       const [act, br] = await Promise.all([
-        apiGet<{ events: ActivityEvent[]; import: ImportState; import_error?: string | null }>(
+        apiGet<{ events: ActivityEvent[]; import: ImportState; import_error?: string | null; importing?: boolean }>(
           `/api/v1/projects/${encodeURIComponent(project.id)}/activity?${params}`),
         apiGet<{ branches: GitBranch[] }>(`/api/v1/projects/${encodeURIComponent(project.id)}/branches`),
       ]);
       setEvents(act.events);
       setImportState(act.import);
       setImportError(act.import_error ?? null);
+      setImporting(act.importing ?? false);
       setBranches(br.branches);
       setError(null);
     } catch (e) {
@@ -206,11 +208,12 @@ export function ActivityTab({ project, structure }: {
       </div>
 
       {(error || importError) && <div className="at-error" role="alert">{error ?? importError}</div>}
+      {importing && <div className="at-hint" role="status">Leyendo el historial de git… la primera vez puede tardar un poco. Esta pantalla se actualiza sola.</div>}
 
       <div className="at-body">
         <div className="at-timeline">
           {loading && <div className="at-empty">Cargando…</div>}
-          {!loading && events.length === 0 && (
+          {!loading && !importing && events.length === 0 && (
             <div className="at-empty">No hay commits en este periodo con estos filtros.</div>
           )}
           {days.map(group => (

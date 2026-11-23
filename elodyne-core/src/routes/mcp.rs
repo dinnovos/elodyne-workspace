@@ -1189,7 +1189,9 @@ const TOOL_DEFS: &[ToolDef] = &[
                       (doc, spreadsheet, README, issue list), read it and mirror its phases/items; if \
                       it has none, propose goals from project_activity and the code, and confirm them \
                       with the user. Give each goal the terms people actually use in commits so \
-                      commits link by themselves. Terms must be SPECIFIC to this goal: \"Phase 3, \
+                      commits link by themselves. Look at project_activity first and use the words the \
+                      team really writes in its commits (often English and Spanish mixed); a phase gets \
+                      NO terms. The answer tells you how many commits the terms matched. Terms must be SPECIFIC to this goal: \"Phase 3, \
                       task 8\" or \"auditoria-automatica\", never a bare \"task 8\" or \"audit\" that \
                       other phases also use — a generic term links the wrong commits and raises \
                       false overlap alerts. goal_list first to avoid duplicates.",
@@ -1769,6 +1771,29 @@ async fn resolve_module_filter(
     };
     let ids = resolve_modules(state, Some(&project), &[raw.to_string()]).await?;
     Ok(ids.into_iter().next())
+}
+
+/// What a goal's terms matched, so the agent sees at once whether they fit the way the team
+/// really words its commits. Empty for goals without terms (a phase gets its progress from its
+/// items).
+async fn goal_link_feedback(state: &AppState, user_id: &str, goal: &elodyne_memory::Goal) -> String {
+    if goal.terms.is_empty() {
+        return String::new();
+    }
+    if goal.commits == 0 {
+        return " | its terms match no commit yet: if work on it is expected, read project_activity and adjust \
+                 the terms (the team may word it differently, or in another language)".to_string();
+    }
+    let recent = state.activity
+        .list(user_id, &goal.project_id, elodyne_memory::ActivityFilter {
+            goal_id: Some(goal.id.clone()), limit: Some(3), ..Default::default()
+        })
+        .await
+        .unwrap_or_default();
+    let titles: Vec<String> = recent.iter()
+        .map(|e| format!("\"{}\"", e.title.chars().take(70).collect::<String>()))
+        .collect();
+    format!(" | terms matched {} commit(s), latest: {}", goal.commits, titles.join("; "))
 }
 
 /// Makes a person responsible for a goal (`maintains` link), once.
@@ -2403,7 +2428,8 @@ async fn dispatch(
             if let Some(owner) = get::<String>(&args, "owner") {
                 add_goal_owner(state, &goal.id, &owner).await?;
             }
-            Ok(format!("Created goal '{}' (id: {}) — {}", goal.title, goal.id, goal.status.as_str()))
+            let feedback = goal_link_feedback(state, user_id, &goal).await;
+            Ok(format!("Created goal '{}' (id: {}) — {}{feedback}", goal.title, goal.id, goal.status.as_str()))
         }
 
         "goal_update" => {
@@ -2437,7 +2463,8 @@ async fn dispatch(
             if let Some(owner) = get::<String>(&args, "owner") {
                 add_goal_owner(state, &goal.id, &owner).await?;
             }
-            Ok(format!("Updated goal '{}' — {}", goal.title, goal.status.as_str()))
+            let feedback = goal_link_feedback(state, user_id, &goal).await;
+            Ok(format!("Updated goal '{}' — {}{feedback}", goal.title, goal.status.as_str()))
         }
 
         "goal_delete" => {
@@ -2541,7 +2568,9 @@ async fn dispatch(
             const MAX_BRANCHES_SHOWN: usize = 15;
 
             let project_id = require_project_arg(&args, state).await?;
-            let import_error = crate::routes::activity::refresh_if_stale(state, &project_id).await;
+            let refresh = crate::routes::activity::refresh_if_stale(state, &project_id).await;
+            let import_error = refresh.error;
+            let importing = refresh.importing;
 
             let days = get::<u32>(&args, "days").unwrap_or(DEFAULT_DAYS).max(1);
             let since = (chrono::Utc::now() - chrono::Duration::days(i64::from(days))).to_rfc3339();
@@ -2574,6 +2603,10 @@ async fn dispatch(
             let mut out = Vec::new();
             if let Some(e) = &import_error {
                 out.push(format!("(git import note: {e})"));
+            }
+            if importing {
+                out.push("(the git history is still being read in the background: what follows may be \
+                          incomplete — ask again in a minute before drawing conclusions)".to_string());
             }
             if events.is_empty() {
                 out.push(format!("No commits in the last {days} day(s) with these filters."));
@@ -2610,7 +2643,7 @@ async fn dispatch(
         "project_git_refresh" => {
             let project_id = require_project_arg(&args, state).await?;
             let fetch = get::<bool>(&args, "fetch").unwrap_or(false);
-            let summary = crate::routes::activity::import_project(state, &project_id, fetch).await?;
+            let summary = crate::routes::activity::import_detached(state, &project_id, fetch).await?;
             Ok(format!(
                 "Imported {} commit(s) and {} active branch(es){}.",
                 summary.commits, summary.branches, if summary.fetched { " after git fetch" } else { "" }
@@ -2925,6 +2958,9 @@ async fn dispatch(
                             lines.push(format!("  {path}"));
                         }
                     }
+                    for note in &result.skipped {
+                        lines.push(format!("⚠ Skipped — {note}"));
+                    }
                     // Partial or total write failures → propagate as Err so the agent retries.
                     if !result.write_errors.is_empty() {
                         let ok_count = result.written.len();
@@ -2934,7 +2970,7 @@ async fn dispatch(
                             result.write_errors.len()
                         ));
                     }
-                    if result.written.is_empty() {
+                    if result.written.is_empty() && result.skipped.is_empty() {
                         lines.push("Generated (no path to write — set project path first):".to_string());
                         for f in &result.generated {
                             lines.push(format!("  {}:\n{}", f.relative_path, f.content));

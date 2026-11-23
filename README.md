@@ -402,7 +402,7 @@ filter with `?author_id=`. Created from the UI without an author, they are attri
 
 ```text
 GET  /activity          — events, newest first (?since&until&person_id&module_id&goal_id&unlinked&limit);
-                          first call imports; later ones refresh in the background when > 5 min old
+                          reads git in the background when new or stale (`importing: true` while it runs)
 POST /activity/refresh  — import now; {"fetch": true} also runs git fetch
 GET  /branches          — active branch heads, most recent first
 ```

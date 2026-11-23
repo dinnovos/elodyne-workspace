@@ -6,7 +6,8 @@ import { OnboardingWizard } from "./components/OnboardingWizard";
 import { useDesktopStore } from "./canvas/layout/store";
 import { loadLayout, clearLayout } from "./canvas/layout/persistence";
 import { registry } from "./canvas/registry/registry";
-import { getUser } from "./lib/api/users";
+import { lookupUser } from "./lib/api/users";
+import { ServerDown } from "./components/ServerDown";
 
 import "./widgets/index";
 
@@ -23,6 +24,7 @@ export default function App() {
   const { loadLayout: applyLayout } = useDesktopStore();
   const [ready, setReady] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [serverDown, setServerDown] = useState<string | null>(null);
   const initialized = useRef(false);
 
   useEffect(() => {
@@ -31,8 +33,15 @@ export default function App() {
 
     Promise.all([
       loadLayout().catch(() => null),
-      getUser().catch(() => null),
-    ]).then(async ([layout, user]) => {
+      lookupUser(),
+    ]).then(async ([layout, lookup]) => {
+      // No answer from the server is NOT a fresh install: the wizard would create a second
+      // project and person in a database that already has them once the server comes back.
+      if (lookup.state === "unreachable") {
+        setServerDown(lookup.reason);
+        return;
+      }
+      const user = lookup.state === "found" ? lookup.user : null;
       const isFreshInstall = !user || !user.onboarding_completed;
 
       if (isFreshInstall) {
@@ -63,6 +72,7 @@ export default function App() {
       <Splash visible={!ready} />
       <CanvasRoot />
       <ConfirmDialog />
+      {ready && serverDown && <ServerDown reason={serverDown} />}
       {ready && showOnboarding && (
         <OnboardingWizard onComplete={() => setShowOnboarding(false)} />
       )}

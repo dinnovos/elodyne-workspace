@@ -34,7 +34,10 @@ const MAX_ROWS: u16 = 300;
 // TUI apps (Claude Code, vim, htop…) don't redraw on every animation frame.
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(200);
 const MAX_SESSIONS:       usize    = 5;
-const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(15 * 60); // 15 min
+// A session is idle when neither side has said anything for this long. It must outlast a person
+// reading a long answer or thinking between prompts of a coding agent: closing the PTY ends the
+// agent and loses its conversation. Resources stay bounded by MAX_SESSIONS.
+const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60); // 4 h
 
 static ACTIVE_SESSIONS: AtomicUsize = AtomicUsize::new(0);
 
@@ -149,13 +152,16 @@ async fn run_terminal(mut socket: WebSocket) -> anyhow::Result<()> {
     let mut pending_resize: Option<PtySize> = None;
     // Start with an already-elapsed deadline so the guard prevents spurious fires.
     let mut resize_sleep      = Box::pin(sleep_until(Instant::now()));
-    // Inactivity watchdog — reset on every client frame.
+    // Inactivity watchdog — reset on every client frame and every chunk of PTY output.
     let mut inactivity_sleep  = Box::pin(sleep_until(Instant::now() + INACTIVITY_TIMEOUT));
 
     // Main event loop: PTY output | child exit | debounced resize | inactivity | WebSocket input
     loop {
         tokio::select! {
             Some(data) = out_rx.recv() => {
+                // Output is activity too: an agent working on a long task while the user only
+                // watches must not be closed under it.
+                inactivity_sleep.as_mut().reset(Instant::now() + INACTIVITY_TIMEOUT);
                 if socket.send(Message::Binary(data.into())).await.is_err() {
                     break;
                 }
@@ -173,7 +179,7 @@ async fn run_terminal(mut socket: WebSocket) -> anyhow::Result<()> {
                     }
                 }
             }
-            // Inactivity timeout — close sessions with no client input.
+            // Inactivity timeout — close sessions where neither the user nor the process has said anything.
             () = &mut inactivity_sleep => {
                 tracing::info!("terminal PTY inactivity timeout, closing session");
                 break;

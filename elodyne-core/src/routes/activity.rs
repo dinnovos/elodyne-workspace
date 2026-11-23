@@ -1,6 +1,7 @@
 // Project activity read from git: import + REST.
 //
-//   GET  /api/v1/projects/{id}/activity          events, newest first (refreshes in the background if stale)
+//   GET  /api/v1/projects/{id}/activity          events, newest first (reads git in the background when
+//                                                new or stale; `importing` says so)
 //   POST /api/v1/projects/{id}/activity/refresh  import now; {"fetch": true} also runs git fetch
 //   GET  /api/v1/projects/{id}/branches          current branch heads, most recent first
 //
@@ -59,6 +60,7 @@ fn truncate_chars(s: &str, max: usize) -> String {
 /// never interleave.
 pub(crate) async fn import_project(state: &AppState, project_id: &str, fetch: bool) -> Result<ImportSummary, String> {
     let _guard = state.git_import_lock.lock().await;
+    let people_before = state.people.list(&state.user_id).await.map(|p| p.len()).ok();
     let result = import_locked(state, project_id, fetch).await;
     let error = result.as_ref().err().map(String::as_str);
     if let Err(e) = state.activity.record_import(&state.user_id, project_id, fetch, error).await {
@@ -66,6 +68,12 @@ pub(crate) async fn import_project(state: &AppState, project_id: &str, fetch: bo
     }
     if result.is_ok() {
         broadcast_data_changed(&state.canvas_channel, ACTIVITY_RESOURCE);
+        // Authors found in git become people: screens that already loaded the people list
+        // would otherwise show them as "someone" until the next reload.
+        let people_after = state.people.list(&state.user_id).await.map(|p| p.len()).ok();
+        if people_before != people_after {
+            broadcast_data_changed(&state.canvas_channel, "people");
+        }
         // New authors may be someone already known under another name: ask, never merge.
         match crate::routes::reviews::raise_person_merge_suggestions(state, project_id).await {
             Ok(n) if n > 0 => { broadcast_data_changed(&state.canvas_channel, "reviews"); }
@@ -180,40 +188,103 @@ fn dedupe_local_copies(refs: Vec<git_reader::GitRef>) -> Vec<git_reader::GitRef>
         .collect()
 }
 
-/// Projects with a background refresh running, so a burst of listings starts only one.
-static REFRESHING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+/// Imports running per project (background refreshes and manual ones), so the screens can say
+/// "reading the history…" instead of showing an empty list as if nothing had happened.
+static IMPORTING: std::sync::LazyLock<std::sync::Mutex<HashMap<String, usize>>> =
     std::sync::LazyLock::new(Default::default);
 
-/// Keeps a project's activity current when someone looks at it.
-///
-/// - Never imported: imports now (there is nothing to show otherwise) and returns the
-///   import error, if any, so callers can show it without failing the listing.
-/// - Older than `STALE_AFTER_MINUTES`: serves what is stored and refreshes in the
-///   background; the UI is told through the data-changed event when it finishes.
-pub(crate) async fn refresh_if_stale(state: &AppState, project_id: &str) -> Option<String> {
-    let last = state.activity.import_state(project_id).await.ok()?.last_import_at;
-    let Some(last) = last else {
-        return import_project(state, project_id, false).await.err();
-    };
-    let fresh = DateTime::parse_from_rfc3339(&last)
-        .is_ok_and(|d| Utc::now() - d.with_timezone(&Utc) < Duration::minutes(STALE_AFTER_MINUTES));
-    if fresh {
+/// Marks a project as importing until dropped.
+struct ImportGuard(String);
+
+impl Drop for ImportGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = IMPORTING.lock() {
+            if let Some(n) = map.get_mut(&self.0) {
+                *n -= 1;
+                if *n == 0 {
+                    map.remove(&self.0);
+                }
+            }
+        }
+    }
+}
+
+fn begin_import(project_id: &str) -> ImportGuard {
+    if let Ok(mut map) = IMPORTING.lock() {
+        *map.entry(project_id.to_string()).or_insert(0) += 1;
+    }
+    ImportGuard(project_id.to_string())
+}
+
+/// `None` when an import of this project is already running (one at a time is enough).
+fn try_begin_background_import(project_id: &str) -> Option<ImportGuard> {
+    let mut map = IMPORTING.lock().ok()?;
+    if map.contains_key(project_id) {
         return None;
     }
-    let first = REFRESHING.lock().is_ok_and(|mut set| set.insert(project_id.to_string()));
-    if first {
-        let state = state.clone();
-        let project_id = project_id.to_string();
-        tokio::spawn(async move {
-            if let Err(e) = import_project(&state, &project_id, false).await {
-                tracing::warn!(error = %e, "background git refresh failed");
-            }
-            if let Ok(mut set) = REFRESHING.lock() {
-                set.remove(&project_id);
-            }
-        });
+    map.insert(project_id.to_string(), 1);
+    Some(ImportGuard(project_id.to_string()))
+}
+
+pub(crate) fn is_importing(project_id: &str) -> bool {
+    IMPORTING.lock().is_ok_and(|map| map.contains_key(project_id))
+}
+
+/// Runs an import that a dropped request can't cancel: a closed tab, a reload or a client
+/// timeout would otherwise abort it half way, and the next request would start over.
+pub(crate) async fn import_detached(state: &AppState, project_id: &str, fetch: bool) -> Result<ImportSummary, String> {
+    let state = state.clone();
+    let project_id = project_id.to_string();
+    tokio::spawn(async move {
+        let _guard = begin_import(&project_id);
+        import_project(&state, &project_id, fetch).await
+    })
+    .await
+    .map_err(|e| format!("the import task stopped unexpectedly: {e}"))?
+}
+
+fn start_background_import(state: &AppState, project_id: &str) {
+    let Some(guard) = try_begin_background_import(project_id) else { return };
+    let state = state.clone();
+    let project_id = project_id.to_string();
+    tokio::spawn(async move {
+        let _guard = guard;
+        if let Err(e) = import_project(&state, &project_id, false).await {
+            tracing::warn!(error = %e, "background git refresh failed");
+        }
+    });
+}
+
+/// What `refresh_if_stale` found.
+pub(crate) struct Refresh {
+    /// Why the history can't be read (no folder...), for the user.
+    pub error:     Option<String>,
+    /// An import is running: what is stored may be incomplete.
+    pub importing: bool,
+}
+
+/// Keeps a project's activity current when someone looks at it. Never makes the caller wait:
+/// a first-ever import (which can take a minute on a big repository) and a stale refresh both
+/// run in the background, and the screens refresh themselves through the data-changed event.
+pub(crate) async fn refresh_if_stale(state: &AppState, project_id: &str) -> Refresh {
+    let last = state.activity.import_state(project_id).await.ok().and_then(|s| s.last_import_at);
+    let stale = last.as_deref().is_none_or(|l| {
+        DateTime::parse_from_rfc3339(l)
+            .map_or(true, |d| Utc::now() - d.with_timezone(&Utc) >= Duration::minutes(STALE_AFTER_MINUTES))
+    });
+    if stale {
+        // Without a folder there is nothing to read: say so now instead of "importing".
+        let has_folder = state.projects.get(project_id).await.ok().flatten()
+            .is_some_and(|p| p.roots.iter().any(|r| r.role == RootRole::Primary));
+        if !has_folder {
+            return Refresh {
+                error: Some("the project has no folder — link one to read its git history".into()),
+                importing: false,
+            };
+        }
+        start_background_import(state, project_id);
     }
-    None
+    Refresh { error: None, importing: is_importing(project_id) }
 }
 
 // ---------------------------------------------------------------------------
@@ -257,7 +328,7 @@ pub async fn list(State(state): State<AppState>, Path(id): Path<String>, Query(q
     if let Some(resp) = ensure_project(&state, &id).await {
         return resp;
     }
-    let import_error = refresh_if_stale(&state, &id).await;
+    let refresh = refresh_if_stale(&state, &id).await;
     let filter = ActivityFilter {
         since: q.since, until: q.until, person_id: q.person_id, module_id: q.module_id,
         goal_id: q.goal_id, unlinked: q.unlinked, limit: q.limit,
@@ -267,7 +338,9 @@ pub async fn list(State(state): State<AppState>, Path(id): Path<String>, Query(q
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, &e),
     };
     let import = state.activity.import_state(&id).await.unwrap_or_default();
-    Json(serde_json::json!({ "events": events, "import": import, "import_error": import_error })).into_response()
+    Json(serde_json::json!({
+        "events": events, "import": import, "import_error": refresh.error, "importing": refresh.importing,
+    })).into_response()
 }
 
 /// POST /api/v1/projects/{id}/activity/refresh
@@ -276,7 +349,7 @@ pub async fn refresh(State(state): State<AppState>, Path(id): Path<String>, body
         return resp;
     }
     let fetch = body.is_some_and(|Json(b)| b.fetch);
-    match import_project(&state, &id, fetch).await {
+    match import_detached(&state, &id, fetch).await {
         Ok(summary) => Json(serde_json::json!(summary)).into_response(),
         Err(e) => error(StatusCode::UNPROCESSABLE_ENTITY, &e),
     }
@@ -287,9 +360,11 @@ pub async fn branches(State(state): State<AppState>, Path(id): Path<String>) -> 
     if let Some(resp) = ensure_project(&state, &id).await {
         return resp;
     }
-    let import_error = refresh_if_stale(&state, &id).await;
+    let refresh = refresh_if_stale(&state, &id).await;
     match state.activity.list_branches(&state.user_id, &id).await {
-        Ok(b) => Json(serde_json::json!({ "branches": b, "import_error": import_error })).into_response(),
+        Ok(b) => Json(serde_json::json!({
+            "branches": b, "import_error": refresh.error, "importing": refresh.importing,
+        })).into_response(),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
 }

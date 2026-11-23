@@ -168,6 +168,20 @@ struct Count {
     n: usize,
 }
 
+impl ReviewItem {
+    /// A "same person?" item whose people are no longer all there (one was merged into
+    /// someone else, or deleted, after the item was raised): accepting it could only fail.
+    pub fn person_merge_is_stale(&self, existing_person_ids: &[&str]) -> bool {
+        if self.kind != ReviewKind::PersonMerge || self.state != ReviewState::Open {
+            return false;
+        }
+        let present = |field: &str| {
+            self.payload.get(field).and_then(|v| v.as_str()).is_some_and(|id| existing_person_ids.contains(&id))
+        };
+        !(present("keep_id") && present("merge_id"))
+    }
+}
+
 fn invalid(msg: impl Into<String>) -> MemoryError {
     MemoryError::Invalid(msg.into())
 }
@@ -347,6 +361,22 @@ mod tests {
         assert!(store.resolve("u", &a.id, ReviewState::Dismissed).await.unwrap().is_none(), "resolved only once");
         assert_eq!(store.count_open("u", "p1").await.unwrap(), 1);
         assert_eq!(store.list("u", "p1", None).await.unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_same_person_item_is_stale_once_one_of_its_people_is_gone() {
+        let item = |kind: ReviewKind, state: ReviewState, payload: serde_json::Value| ReviewItem {
+            id: "i".into(), project_id: "p".into(), kind, state, title: "t".into(), detail: String::new(),
+            key: None, payload, created_by: "agent".into(), created_by_name: None, agent_context: None,
+            created_at: String::new(), resolved_at: None,
+        };
+        let merge = |state| item(ReviewKind::PersonMerge, state, serde_json::json!({ "keep_id": "a", "merge_id": "b" }));
+        assert!(!merge(ReviewState::Open).person_merge_is_stale(&["a", "b", "c"]), "both still exist");
+        assert!(merge(ReviewState::Open).person_merge_is_stale(&["a", "c"]), "the person to merge is gone");
+        assert!(merge(ReviewState::Open).person_merge_is_stale(&["b"]), "the person to keep is gone");
+        assert!(!merge(ReviewState::Dismissed).person_merge_is_stale(&[]), "closed items are left alone");
+        let question = item(ReviewKind::Question, ReviewState::Open, serde_json::json!({}));
+        assert!(!question.person_merge_is_stale(&[]), "only people items can go stale this way");
     }
 
     #[tokio::test]

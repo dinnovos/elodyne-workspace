@@ -8,7 +8,10 @@ interface ToastItem {
 }
 
 let nextId = 0;
-const TOAST_DURATION_MS = 6000;
+/** Long messages need longer to read: a base time plus a little per character, capped. */
+function toastDurationMs(message: string): number {
+  return Math.min(15_000, 4_000 + message.length * 45);
+}
 
 export function ToastContainer() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -19,7 +22,7 @@ export function ToastContainer() {
       setToasts(prev => [...prev, { id, message }]);
       setTimeout(() => {
         setToasts(prev => prev.filter(t => t.id !== id));
-      }, TOAST_DURATION_MS);
+      }, toastDurationMs(message));
     });
   }, []);
 

@@ -12,6 +12,9 @@
 //   project's `.gitignore`.
 // - A file that exists but isn't valid JSON is never overwritten: the user's data wins and
 //   the setup reports an error instead. Writes are atomic (temp file + rename).
+// - A personal file that git TRACKS is shared with the team (some projects commit theirs):
+//   writing machine-specific hooks into it would end up in someone's commit, and
+//   `.git/info/exclude` doesn't apply to tracked files. It is left alone and reported.
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +47,8 @@ pub struct SetupResult {
     pub generated:     Vec<GeneratedFile>,
     pub written:       Vec<String>,
     pub write_errors:  Vec<String>,
+    /// Things deliberately not done, with the reason (not errors).
+    pub skipped:       Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -61,11 +66,13 @@ pub async fn setup_agents(project: &Project, server_url: &str) -> SetupResult {
 
     let mut written:      Vec<String> = Vec::new();
     let mut write_errors: Vec<String> = Vec::new();
+    let mut skipped:      Vec<String> = Vec::new();
 
     if let Some(base_path) = &project.path {
-        let (w, e) = install_project_config(Path::new(base_path), &hooks).await;
+        let (w, e, s) = install_project_config(Path::new(base_path), &hooks).await;
         written.extend(w);
         write_errors.extend(e);
+        skipped.extend(s);
 
         // Claude Code reads per-project MCP servers from its own ~/.claude.json, not from the
         // settings files, so register Elodyne there (merged, see `register_mcp_server`).
@@ -78,7 +85,7 @@ pub async fn setup_agents(project: &Project, server_url: &str) -> SetupResult {
         }
     }
 
-    SetupResult { generated, written, write_errors }
+    SetupResult { generated, written, write_errors, skipped }
 }
 
 /// Elodyne's hook configuration for Claude Code: `{ "hooks": { <event>: [group] } }`.
@@ -439,33 +446,45 @@ async fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
     })
 }
 
-/// Installs Elodyne's Claude Code hooks into a project folder. Returns (written, errors).
-async fn install_project_config(base: &Path, hooks: &Value) -> (Vec<String>, Vec<String>) {
+/// Installs Elodyne's Claude Code hooks into a project folder. Returns (written, errors,
+/// skipped); `skipped` explains what was deliberately left alone.
+async fn install_project_config(base: &Path, hooks: &Value) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mut written = Vec::new();
     let mut errors = Vec::new();
+    let mut skipped = Vec::new();
 
     match tokio::fs::metadata(base).await {
         Ok(meta) if meta.is_dir() => {}
         _ => {
             errors.push(format!("project path does not exist or is not a directory: '{}'", base.display()));
-            return (written, errors);
+            return (written, errors, skipped);
         }
     }
 
+    // A tracked personal file is the team's: leave it, and don't bother excluding it.
+    let shared_with_team = crate::git_reader::is_tracked(base, CLAUDE_LOCAL_SETTINGS_PATH).await;
+
     // 1. Personal settings: merge our hooks in.
     let local = base.join(CLAUDE_LOCAL_SETTINGS_PATH);
-    match read_json_object(&local).await {
-        Err(e) => errors.push(e),
-        Ok(existing) => match merge_elodyne_hooks(existing.unwrap_or_else(|| json!({})), hooks) {
-            Err(e) => errors.push(format!("{CLAUDE_LOCAL_SETTINGS_PATH}: {e}")),
-            Ok(merged) => {
-                let content = serde_json::to_string_pretty(&merged).unwrap_or_default();
-                match write_atomic(&local, &content).await {
-                    Ok(()) => written.push(local.to_string_lossy().into_owned()),
-                    Err(e) => errors.push(e),
+    if shared_with_team {
+        skipped.push(format!(
+            "{CLAUDE_LOCAL_SETTINGS_PATH}: git tracks it (it is shared with the team), so Elodyne did not \
+             modify it and the Claude Code hooks were NOT installed"
+        ));
+    } else {
+        match read_json_object(&local).await {
+            Err(e) => errors.push(e),
+            Ok(existing) => match merge_elodyne_hooks(existing.unwrap_or_else(|| json!({})), hooks) {
+                Err(e) => errors.push(format!("{CLAUDE_LOCAL_SETTINGS_PATH}: {e}")),
+                Ok(merged) => {
+                    let content = serde_json::to_string_pretty(&merged).unwrap_or_default();
+                    match write_atomic(&local, &content).await {
+                        Ok(()) => written.push(local.to_string_lossy().into_owned()),
+                        Err(e) => errors.push(e),
+                    }
                 }
-            }
-        },
+            },
+        }
     }
 
     // 2. Shared settings written by older versions: remove only what was ours.
@@ -476,13 +495,15 @@ async fn install_project_config(base: &Path, hooks: &Value) -> (Vec<String>, Vec
     }
 
     // 3. Keep the personal file out of commits — locally, not via the project's .gitignore.
-    match exclude_from_git(base).await {
-        Ok(true) => written.push(base.join(GIT_EXCLUDE_PATH).to_string_lossy().into_owned()),
-        Ok(false) => {}
-        Err(e) => errors.push(e),
+    if !shared_with_team {
+        match exclude_from_git(base).await {
+            Ok(true) => written.push(base.join(GIT_EXCLUDE_PATH).to_string_lossy().into_owned()),
+            Ok(false) => {}
+            Err(e) => errors.push(e),
+        }
     }
 
-    (written, errors)
+    (written, errors, skipped)
 }
 
 /// Removes Elodyne's hooks and MCP entry from a `.claude/settings.json` older versions
@@ -599,7 +620,7 @@ mod install_tests {
         let local = dir.path().join(CLAUDE_LOCAL_SETTINGS_PATH);
         write_atomic(&local, &foreign_settings().to_string()).await.unwrap();
 
-        let (_, errors) = install_project_config(dir.path(), &ours()).await;
+        let (_, errors, _) = install_project_config(dir.path(), &ours()).await;
         assert!(errors.is_empty(), "{errors:?}");
         install_project_config(dir.path(), &ours()).await;
 
@@ -612,13 +633,44 @@ mod install_tests {
         assert!(!dir.path().join(CLAUDE_SHARED_SETTINGS_PATH).exists(), "shared settings never created");
     }
 
+    /// Runs git in `dir` for a test; `None` when git isn't installed (the test is skipped).
+    fn git_in(dir: &Path, args: &[&str]) -> Option<bool> {
+        std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t.io"])
+            .args(args).current_dir(dir).output().ok().map(|o| o.status.success())
+    }
+
+    #[tokio::test]
+    async fn a_personal_settings_file_that_git_tracks_is_left_alone() {
+        let dir = TempDir::new().unwrap();
+        if git_in(dir.path(), &["init", "-q"]).is_none() {
+            eprintln!("git not available: test skipped");
+            return;
+        }
+        // The team committed its own settings.local.json (forced: many machines ignore it globally).
+        let local = dir.path().join(CLAUDE_LOCAL_SETTINGS_PATH);
+        write_atomic(&local, &foreign_settings().to_string()).await.unwrap();
+        assert_eq!(git_in(dir.path(), &["add", "-f", "."]), Some(true));
+        assert_eq!(git_in(dir.path(), &["commit", "-q", "-m", "team settings"]), Some(true));
+        let before = tokio::fs::read_to_string(&local).await.unwrap();
+
+        let (written, errors, skipped) = install_project_config(dir.path(), &ours()).await;
+
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(written.is_empty(), "nothing written: {written:?}");
+        assert!(skipped.iter().any(|s| s.contains("git tracks it")), "{skipped:?}");
+        assert_eq!(tokio::fs::read_to_string(&local).await.unwrap(), before, "the team's file is byte-identical");
+        let exclude = tokio::fs::read_to_string(dir.path().join(GIT_EXCLUDE_PATH)).await.unwrap_or_default();
+        assert!(!exclude.contains(CLAUDE_LOCAL_SETTINGS_PATH), "no pointless exclude entry");
+        assert_eq!(git_in(dir.path(), &["diff", "--quiet"]), Some(true), "git sees no change");
+    }
+
     #[tokio::test]
     async fn invalid_json_is_left_untouched() {
         let dir = TempDir::new().unwrap();
         let local = dir.path().join(CLAUDE_LOCAL_SETTINGS_PATH);
         write_atomic(&local, "{ not json").await.unwrap();
 
-        let (written, errors) = install_project_config(dir.path(), &ours()).await;
+        let (written, errors, _) = install_project_config(dir.path(), &ours()).await;
         assert!(errors.iter().any(|e| e.contains("left untouched")), "{errors:?}");
         assert!(!written.iter().any(|w| w.ends_with("settings.local.json")));
         assert_eq!(tokio::fs::read_to_string(&local).await.unwrap(), "{ not json");

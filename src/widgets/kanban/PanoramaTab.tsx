@@ -3,7 +3,7 @@
 // Everything here is read from data Elodyne already has; nothing is written to the project.
 // Design: docs/design/phase-2-living-project-map.md §4.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiGet } from "../../lib/api/client";
 import type { KanbanProject } from "../../lib/types/project";
 import type { ProjectStructure } from "../_shared/structure/useProjectStructure";
@@ -51,20 +51,27 @@ export function PanoramaTab({ project, structure, onOpenTab }: {
   const [events, setEvents]   = useState<PanoramaEvent[]>([]);
   const [loaded, setLoaded]   = useState(false);
   const [error, setError]     = useState<string | null>(null);
+  /** Elodyne is still reading the project's git history: what is shown may be incomplete. */
+  const [importing, setImporting] = useState(false);
   const [view, setView]       = useState<"resumen" | "linea" | "nodos">("resumen");
 
   // The previous visit is fixed for this session so the "what changed" list doesn't vanish
-  // the moment the tab opens; the new visit is stored when the tab closes.
-  const previousVisit = useMemo(() => readVisit(project.id), [project.id]);
+  // the moment the tab opens. It moves forward only when the user presses "Marcar como visto",
+  // or when the tab closes AFTER having shown real data to someone who had a previous visit:
+  // saving it from a screen that was empty (still loading, history not read yet) would make
+  // everything that arrives later look already seen.
+  const storedVisit = useMemo(() => readVisit(project.id), [project.id]);
+  const [hasVisit, setHasVisit] = useState(storedVisit !== null);
   const [since, setSince] = useState(
-    () => previousVisit ?? new Date(Date.now() - FIRST_VISIT_DAYS * DAY_MS).toISOString(),
+    () => storedVisit ?? new Date(Date.now() - FIRST_VISIT_DAYS * DAY_MS).toISOString(),
   );
+  const canSaveVisit = useRef(false);
+  canSaveVisit.current = hasVisit && loaded && !importing && !error;
   useEffect(() => {
-    setSince(previousVisit ?? new Date(Date.now() - FIRST_VISIT_DAYS * DAY_MS).toISOString());
-    const save = () => writeVisit(project.id, new Date().toISOString());
+    const save = () => { if (canSaveVisit.current) writeVisit(project.id, new Date().toISOString()); };
     window.addEventListener("pagehide", save);
     return () => { window.removeEventListener("pagehide", save); save(); };
-  }, [project.id, previousVisit]);
+  }, [project.id]);
 
   const base = `/api/v1/projects/${encodeURIComponent(project.id)}`;
   const load = useCallback(async () => {
@@ -74,12 +81,13 @@ export function PanoramaTab({ project, structure, onOpenTab }: {
         apiGet<PanoramaGoal[]>(`${base}/goals`),
         apiGet<PanoramaReview[]>(`${base}/reviews`),
         project.path
-          ? apiGet<{ events: PanoramaEvent[] }>(`${base}/activity?${params}`)
-          : Promise.resolve({ events: [] as PanoramaEvent[] }),
+          ? apiGet<{ events: PanoramaEvent[]; importing?: boolean }>(`${base}/activity?${params}`)
+          : Promise.resolve({ events: [] as PanoramaEvent[], importing: false }),
       ]);
       setGoals(g);
       setReviews(r);
       setEvents(a.events);
+      setImporting(a.importing ?? false);
       setError(null);
     } catch (e) {
       setError(errorText(e));
@@ -111,6 +119,7 @@ export function PanoramaTab({ project, structure, onOpenTab }: {
   function markSeen() {
     const now = new Date().toISOString();
     writeVisit(project.id, now);
+    setHasVisit(true);
     setSince(now);
   }
 
@@ -199,13 +208,18 @@ export function PanoramaTab({ project, structure, onOpenTab }: {
         <div className="pn-head">
           <h3 className="pn-title">
             Desde tu última visita
-            <span className="pn-muted pn-since">{previousVisit ? when(since) : `últimos ${FIRST_VISIT_DAYS} días`}</span>
+            <span className="pn-muted pn-since">{hasVisit ? when(since) : `últimos ${FIRST_VISIT_DAYS} días`}</span>
           </h3>
           <button className="ps-btn" onClick={markSeen} disabled={changed.commits + changed.newGoals + changed.newReviews === 0}>
             Marcar como visto
           </button>
         </div>
-        {loaded && changed.commits + changed.newGoals + changed.newReviews === 0 && (
+        {importing && (
+          <p className="pn-muted" role="status">
+            Leyendo el historial de git… la primera vez puede tardar un poco. Esto se actualiza solo.
+          </p>
+        )}
+        {loaded && !importing && changed.commits + changed.newGoals + changed.newReviews === 0 && (
           <p className="pn-muted">Sin novedades de otras personas.</p>
         )}
         {changed.commits > 0 && (
