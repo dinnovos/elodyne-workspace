@@ -3,7 +3,6 @@
 //   GET   /api/v1/people                 every person (?project_id= → only participants)
 //   POST  /api/v1/people                 create a person
 //   PATCH /api/v1/people/{id}            update name / aliases / emails
-//   POST  /api/v1/people/{id}/merge      merge this person into {"into": "<person id>"}
 //
 // Nodes and tasks reference people through `author_id`; the REST/MCP write paths accept an
 // `author` reference (id, email, name/alias, or "self"/"me") resolved by `resolve_author_ref`.
@@ -68,12 +67,6 @@ pub struct UpdatePersonBody {
     pub emails:  Option<Vec<String>>,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MergeBody {
-    pub into: String,
-}
-
 fn error_response(e: &MemoryError) -> Response {
     let status = match e {
         MemoryError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -121,23 +114,6 @@ pub async fn update(
     match state.people.upsert(&state.user_id, input).await {
         Ok(person) => {
             broadcast_data_changed(&state.canvas_channel, PEOPLE_RESOURCE);
-            (StatusCode::OK, Json(serde_json::json!(person))).into_response()
-        }
-        Err(e) => error_response(&e),
-    }
-}
-
-/// POST /api/v1/people/{id}/merge
-pub async fn merge(
-    State(state): State<AppState>,
-    Path(id):     Path<String>,
-    Json(body):   Json<MergeBody>,
-) -> impl IntoResponse {
-    match state.people.merge(&state.user_id, &id, &body.into).await {
-        Ok(person) => {
-            broadcast_data_changed(&state.canvas_channel, PEOPLE_RESOURCE);
-            // Authorship moved on nodes too.
-            broadcast_data_changed(&state.canvas_channel, "knowledge");
             (StatusCode::OK, Json(serde_json::json!(person))).into_response()
         }
         Err(e) => error_response(&e),

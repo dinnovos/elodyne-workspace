@@ -157,7 +157,6 @@ pub fn build_context_file(
          | Step | Action |\n\
          |------|--------|\n\
          | Search knowledge | `knowledge_search(query)` |\n\
-         | Save workflow | `knowledge_save(title, content, node_type: \"workflow\")` |\n\
          | **End of session** | `session_save(summary, agent_name)` — always call before finishing or before `/compact` |\n\
          | Resume session | `session_list(project_id)` — call at start to load prior context |"
             .to_string(),

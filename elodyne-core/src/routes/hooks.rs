@@ -576,7 +576,7 @@ fn build_briefing(
         sections.push(format!(
             "[KNOWLEDGE NODE] id:{} title:\"{}\" — \
              This is the root knowledge node for this project. \
-             When saving new knowledge (decisions, patterns, research), \
+             When saving new knowledge (decisions, ideas), \
              call knowledge_link(from_id=\"{}\", to_id=NEW_NODE_ID, relation=\"parent\") \
              to keep the graph connected. \
              Use knowledge_search first to avoid duplicates.",

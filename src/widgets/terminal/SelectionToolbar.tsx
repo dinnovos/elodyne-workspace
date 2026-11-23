@@ -157,7 +157,7 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
   // ── Knowledge action ───────────────────────────────────────────────────────
   const saveKnowledge = async (title: string) => {
     try {
-      await apiPost("/api/v1/knowledge/nodes", { title, content: text });
+      await apiPost("/api/v1/knowledge/nodes", { title, content: text, node_type: "idea" });
       showToast("Guardado en Knowledge ✓");
     } catch (e) {
       console.error("knowledge save failed", e);

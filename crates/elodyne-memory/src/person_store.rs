@@ -38,7 +38,7 @@ pub struct Person {
     pub aliases:      Vec<String>,
     pub emails:       Vec<String>,
     pub is_self:      bool,
-    /// Created implicitly from an unknown author name; candidates for `merge`.
+    /// Created implicitly from an unknown author name.
     pub auto_created: bool,
     pub created_at:   String,
     pub updated_at:   String,
@@ -319,7 +319,7 @@ impl PersonStore {
             }
             if let Some(taken) = emails.iter().find(|e| p.emails.contains(e)) {
                 return Err(invalid(format!(
-                    "email '{taken}' already belongs to '{}' ({}) — merge the two people instead",
+                    "email '{taken}' already belongs to '{}' ({})",
                     p.name, p.id
                 )));
             }
@@ -392,7 +392,7 @@ impl PersonStore {
     /// re-pointed, the source's content is appended to the target's under a heading, names,
     /// aliases and emails are unioned, then `from` is deleted — nothing it held is lost.
     /// The self person can absorb others but can't be merged away.
-    pub async fn merge(&self, user_id: &str, from: &str, into: &str) -> Result<Person, MemoryError> {
+    async fn merge(&self, user_id: &str, from: &str, into: &str) -> Result<Person, MemoryError> {
         let source = self.get(user_id, from).await?
             .ok_or_else(|| MemoryError::NotFound(format!("person '{from}'")))?;
         let target = self.get(user_id, into).await?

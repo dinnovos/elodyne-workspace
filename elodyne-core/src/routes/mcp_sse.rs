@@ -293,6 +293,8 @@ RESEARCH + SAVE (two-step — research first, then persist):\n\
   \"research X and save it to my memory / Elodyne\"   → [research the topic thoroughly] → knowledge_search → knowledge_save\n\
   Rule: synthesize the findings into a coherent summary BEFORE saving. Do not dump raw search results.\n\
   If a node already exists, prefer knowledge_update over creating a duplicate.\n\
+  node_type is required: decision (something decided), task (work to do), person, or idea for\n\
+  anything else worth keeping, including research findings.\n\
 \n\
 DELETE / LINK:\n\
   \"elimina X de mi memoria\" / \"borra X de Elodyne\" → knowledge_search → knowledge_delete\n\

@@ -66,7 +66,7 @@ struct ReadArgs {
 #[derive(schemars::JsonSchema)]
 struct SaveArgs {
     /// Who DECIDED or DID it (not who records it): person id, email, name/alias, or
-    /// "self" for the user. Unknown names create a person (merge duplicates with person_merge).
+    /// "self" for the user. Unknown names create a person.
     /// Omit when unknown — never guess.
     #[schemars(default)]
     author: Option<String>,
@@ -76,13 +76,11 @@ struct SaveArgs {
     modules: Option<Vec<String>>,
     title: String,
     content: String,
-    #[schemars(default)]
-    node_type: Option<String>,
+    /// decision | idea | task | person. Projects and modules have their own tools.
+    node_type: String,
     #[schemars(default)]
     tags: Option<Vec<String>>,
     /// IDs of existing nodes to link this new node to.
-    /// REQUIRED when node_type is "daily" — daily notes must be associated
-    /// with at least one existing node (project, person, concept, etc.).
     /// Use knowledge_search first to find the right node IDs.
     #[schemars(default)]
     links: Option<Vec<String>>,
@@ -93,7 +91,7 @@ struct SaveArgs {
     agent_context: Option<String>,
     /// ID of the parent node to attach this node to (creates a child link automatically).
     /// Get valid IDs from knowledge_get_tree or knowledge_search.
-    /// If unsure, use the Inbox node id (from GET /api/v1/knowledge/inbox).
+    /// If unsure where it belongs, use review_add instead of guessing.
     #[schemars(default)]
     parent_id: Option<String>,
     /// Extra structured fields for this node_type. For node_type="decision":
@@ -119,7 +117,7 @@ struct SaveArgs {
 #[derive(schemars::JsonSchema)]
 struct UpdateArgs {
     /// Who DECIDED or DID it (not who records it): person id, email, name/alias, or
-    /// "self" for the user. Unknown names create a person (merge duplicates with person_merge).
+    /// "self" for the user. Unknown names create a person.
     /// Pass null to clear; omit to keep — never guess.
     #[schemars(default)]
     author: Option<String>,
@@ -425,15 +423,6 @@ struct PersonUpsertArgs {
     /// to one person only.
     #[schemars(default)]
     emails: Option<Vec<String>>,
-}
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct PersonMergeArgs {
-    /// Duplicate person to merge away (deleted afterwards).
-    from: String,
-    /// Person that keeps everything (authorship, links, aliases, emails).
-    into: String,
 }
 
 // ── Project arg structs (master entity) ──────────────────────────────────────
@@ -801,7 +790,7 @@ const TOOL_DEFS: &[ToolDef] = &[
         description: "Get the top-level structure of the knowledge graph as a tree (max 3 levels). \
                       Call at session start and before creating nodes to know where to place them. \
                       Strategy: small graph → pick parent from tree; large graph (100+ nodes) → \
-                      use knowledge_search to find the closest existing node; unsure → use Inbox node id.",
+                      use knowledge_search to find the closest existing node; unsure → use review_add.",
         schema_fn: || schema::<EmptyArgs>(),
     },
     ToolDef {
@@ -809,7 +798,7 @@ const TOOL_DEFS: &[ToolDef] = &[
         description: "Search the knowledge graph: keyword (BM25) plus, when a local embedding model \
                       is configured, semantic similarity (finds notes phrased differently). Returns \
                       id/title/type/tags ranked by relevance. Call BEFORE knowledge_save (dedup) and knowledge_update (find id). \
-                      node_type='workflow' finds project procedures. Default limit 10, max 50. \
+                      Default limit 10, max 50. \
                       Set project_id/project_path/project_name to scope results to one project — \
                       recommended when asked about a project decision, to avoid cross-project noise. \
                       Set module to search only one module of the project.",
@@ -824,10 +813,10 @@ const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "knowledge_save",
         description: "Create a node in the knowledge graph. Call knowledge_search first (dedup). \
-                      node_type: atomic (default)|concept|research|project|person|moc|daily|workflow|idea|decision \
+                      node_type (required): decision|idea|task|person \
                       Always set parent_id (use knowledge_get_tree or knowledge_search to choose). \
-                      If unsure where to place the node, set parent_id to the Inbox node id. \
-                      'daily' requires links[]. Set created_by_name (your model) and agent_context (why). \
+                      If unsure where to place the node, use review_add. \
+                      Set created_by_name (your model) and agent_context (why). \
                       For session learnings (conventions, errors, patterns, gotchas), use learning_save instead. \
                       For 'decision': set project_id/project_path/project_name so it is scoped to the right \
                       project (auto-creates the project from project_path if no match) — otherwise it will \
@@ -872,7 +861,7 @@ const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "knowledge_list",
         description: "List nodes with optional filters: node_type, tag, status, title_contains. \
-                      node_type='workflow' lists all project procedures. Default status=active, limit=20. \
+                      Default status=active, limit=20. \
                       Set project_id/project_path/project_name to scope results to one project — \
                       e.g. node_type='decision' + project_id to list a project's active decisions. \
                       Set module to list only one module's nodes.",
@@ -922,19 +911,19 @@ const TOOL_DEFS: &[ToolDef] = &[
     // ── Review inbox ──────────────────────────────────────────────────────────
     ToolDef {
         name: "review_list",
-        description: "Items waiting for the user\'s decision in the project\'s \"to review\" inbox: things placed \
-                      without certainty and open questions. Call it before review_add so you don\'t \
+        description: "Items waiting for the user's decision in the project's \"to review\" inbox: things placed \
+                      without certainty and open questions. Call it before review_add so you don't \
                       raise the same thing twice.",
         schema_fn: || schema::<ReviewListArgs>(),
     },
     ToolDef {
         name: "review_add",
-        description: "Put something in the user\'s \"to review\" inbox when you are NOT sure where it belongs or \
+        description: "Put something in the user's \"to review\" inbox when you are NOT sure where it belongs or \
                       what it means — never guess it into the map. Typical case: you saved a node \
                       (knowledge_save) but cannot tell which module it belongs to; pass node_id plus your \
                       best guess (suggested_modules) and the user confirms with one click. Also for plain \
                       questions only the user can answer. Search first (knowledge_search, review_list): \
-                      don\'t add what already exists.",
+                      don't add what already exists.",
         schema_fn: || schema::<ReviewAddArgs>(),
     },
     // ── Activity (git) ────────────────────────────────────────────────────────
@@ -960,7 +949,7 @@ const TOOL_DEFS: &[ToolDef] = &[
         name: "person_list",
         description: "List people (name, aliases, emails). With a project reference, only the people \
                       who participate in it. People flagged auto_created came from an unknown author \
-                      name — check them for duplicates (person_merge).",
+                      name.",
         schema_fn: || schema::<PersonListArgs>(),
     },
     ToolDef {
@@ -968,12 +957,6 @@ const TOOL_DEFS: &[ToolDef] = &[
         description: "Create a person (omit id) or update one (name, aliases, emails). Use when the \
                       user tells you who someone is, e.g. their git email or nickname.",
         schema_fn: || schema::<PersonUpsertArgs>(),
-    },
-    ToolDef {
-        name: "person_merge",
-        description: "Merge a duplicate person into another: authorship and links move over, aliases \
-                      and emails are combined, the duplicate is deleted. Confirm with the user first.",
-        schema_fn: || schema::<PersonMergeArgs>(),
     },
     // ── Projects ──────────────────────────────────────────────────────────────
     ToolDef {
@@ -1199,7 +1182,7 @@ const MODULE_WRITE_TOOLS: &[&str] = &[
 const REVIEW_WRITE_TOOLS: &[&str] = &["review_add"];
 
 const PEOPLE_WRITE_TOOLS: &[&str] = &[
-    "person_upsert", "person_merge",
+    "person_upsert",
 ];
 
 const LEARNING_WRITE_TOOLS: &[&str] = &[
@@ -1590,18 +1573,15 @@ async fn dispatch(
             let root_id = user
                 .and_then(|u| u.root_node_id)
                 .ok_or("user has no root node — complete onboarding first")?;
-            let inbox = state.store.get_inbox_node(user_id).await
-                .ok().flatten();
             let tree = state.store.get_tree(&root_id, 3).await.map_err(|e| e.to_string())?;
-            let inbox_info = inbox.map(|n| format!("\n\nInbox node id (for unclassified nodes): {}", n.id))
-                .unwrap_or_default();
-            Ok(format!("{}{inbox_info}", serde_json::to_string_pretty(&tree).unwrap_or_default()))
+            Ok(serde_json::to_string_pretty(&tree).unwrap_or_default())
         }
 
         "knowledge_save" => {
             let title: String = get(&args, "title").ok_or("missing 'title'")?;
             let content: String = get(&args, "content").ok_or("missing 'content'")?;
-            let node_type_str: String = get(&args, "node_type").unwrap_or_else(|| "atomic".to_string());
+            let node_type_str: String = get(&args, "node_type")
+                .ok_or("missing 'node_type' (decision, idea, task or person)")?;
             let tags: Vec<String> = get(&args, "tags").unwrap_or_default();
             let links: Vec<String> = get(&args, "links").unwrap_or_default();
             let created_by_name: Option<String> = get(&args, "created_by_name");
@@ -1616,13 +1596,6 @@ async fn dispatch(
 
             if node_type == elodyne_memory::NodeType::Module {
                 return Err("use module_create to create modules".to_string());
-            }
-            if node_type == elodyne_memory::NodeType::Daily && links.is_empty() {
-                return Err(
-                    "daily notes must be linked to at least one existing node. \
-                     Use knowledge_search to find a relevant node (project, person, concept, etc.) \
-                     and include its id in the 'links' field.".to_string()
-                );
             }
 
             // Only 'decision' auto-creates a project from project_path — mirrors learning_save's
@@ -1813,7 +1786,7 @@ async fn dispatch(
 
             if project_created {
                 if let Some(ref pid) = project_id {
-                    crate::routes::projects::link_project_to_hub(state.clone(), pid.clone()).await;
+                    crate::routes::projects::link_project_to_root(state.clone(), pid.clone()).await;
                 }
                 crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "projects");
             }
@@ -2126,14 +2099,6 @@ async fn dispatch(
             Ok(format!("{verb} person:\n{}", format_person(&person)))
         }
 
-        "person_merge" => {
-            let from: String = get(&args, "from").ok_or("missing 'from'")?;
-            let into: String = get(&args, "into").ok_or("missing 'into'")?;
-            let person = state.people.merge(user_id, &from, &into).await.map_err(|e| e.to_string())?;
-            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "knowledge");
-            Ok(format!("Merged into:\n{}", format_person(&person)))
-        }
-
         "module_list" => {
             let project_id = require_project_arg(&args, state).await?;
             let overview = state.modules.overview(user_id, &project_id).await.map_err(|e| e.to_string())?;
@@ -2281,7 +2246,7 @@ async fn dispatch(
                 conventions,
             };
             let project = state.projects.create(input).await.map_err(|e| e.to_string())?;
-            crate::routes::projects::link_project_to_hub(state.clone(), project.id.clone()).await;
+            crate::routes::projects::link_project_to_root(state.clone(), project.id.clone()).await;
             Ok(format!("Created project '{}' (id: {})", project.name, project.id))
         }
 

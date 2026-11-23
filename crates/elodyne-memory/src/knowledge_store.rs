@@ -1,9 +1,8 @@
 // KnowledgeStore — SurrealDB-backed personal knowledge graph.
 //
-// Stores notes, projects, research, concepts and their relationships.
+// Stores people, projects, decisions, ideas and their relationships.
 // Designed to replicate the core capabilities of Obsidian as a backend:
-//   - Typed nodes (atomic, research, project, daily, moc, person, concept,
-//     workflow, idea, task, decision)
+//   - Typed nodes (project, person, idea, task, decision, module)
 //   - Bidirectional links between nodes with typed relations
 //   - Full-text search (BM25) on title + content
 //   - Semantic search (HNSW vector index) on embeddings
@@ -34,18 +33,10 @@ use crate::traits::MemoryError;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeType {
-    Atomic,
-    Research,
     Project,
-    Daily,
-    Moc,
     Person,
-    Concept,
-    /// Step-by-step procedure or recipe for a recurring task.
-    Workflow,
     /// Spark, hypothesis, or creative idea not yet developed.
     Idea,
-    /// Task — stored as knowledge_node with node_type='task'.
     Task,
     /// A decision made about a project, with rationale and alternatives in
     /// `properties`. Superseded by a newer decision via a `supersedes` link
@@ -56,27 +47,17 @@ pub enum NodeType {
     /// feature, phase, ...). Other nodes join it through `module_ids`; modules relate to
     /// each other through `part_of` / `uses` links.
     Module,
-    /// Something the project must achieve, possibly nested (phase → item). Legacy type: the
-    /// goal store was removed; new work uses requirements and components.
-    Goal,
 }
 
 impl NodeType {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::Atomic    => "atomic",
-            Self::Research  => "research",
-            Self::Project   => "project",
-            Self::Daily     => "daily",
-            Self::Moc       => "moc",
-            Self::Person    => "person",
-            Self::Concept   => "concept",
-            Self::Workflow  => "workflow",
-            Self::Idea      => "idea",
-            Self::Task      => "task",
-            Self::Decision  => "decision",
-            Self::Module    => "module",
-            Self::Goal      => "goal",
+            Self::Project  => "project",
+            Self::Person   => "person",
+            Self::Idea     => "idea",
+            Self::Task     => "task",
+            Self::Decision => "decision",
+            Self::Module   => "module",
         }
     }
 }
@@ -92,21 +73,14 @@ impl TryFrom<&str> for NodeType {
 
     fn try_from(s: &str) -> Result<Self, Self::Error> {
         match s {
-            "atomic"   => Ok(Self::Atomic),
-            "research" => Ok(Self::Research),
             "project"  => Ok(Self::Project),
-            "daily"    => Ok(Self::Daily),
-            "moc"      => Ok(Self::Moc),
             "person"   => Ok(Self::Person),
-            "concept"  => Ok(Self::Concept),
-            "workflow" => Ok(Self::Workflow),
             "idea"     => Ok(Self::Idea),
             "task"     => Ok(Self::Task),
             "decision" => Ok(Self::Decision),
             "module"   => Ok(Self::Module),
-            "goal"     => Ok(Self::Goal),
             other => Err(format!(
-                "invalid node_type '{other}'; valid: atomic, research, project, daily, moc, person, concept, workflow, idea, task, decision, module, goal"
+                "invalid node_type '{other}'; valid: project, person, idea, task, decision, module"
             )),
         }
     }
@@ -510,18 +484,7 @@ impl KnowledgeStore {
 
         let node_type = node.node_type.as_str().to_owned();
 
-        // Tasks need task_status in properties.
-        let properties = if node.node_type == NodeType::Task {
-            let mut props = match node.properties {
-                Value::Object(m) => m,
-                _ => serde_json::Map::new(),
-            };
-            props.entry("task_status").or_insert_with(|| Value::String("todo".to_string()));
-            props.entry("position").or_insert_with(|| serde_json::json!(0));
-            Value::Object(props)
-        } else {
-            node.properties
-        };
+        let properties = node.properties;
 
         // Option<Vec<f32>> cannot be bound directly — SurrealDB 2.x serializer rejects None enums.
         let embedding: serde_json::Value = node_embedding
@@ -1763,40 +1726,6 @@ impl KnowledgeStore {
         })
     }
 
-    // ── Daily notes ──────────────────────────────────────────────────────────
-
-    /// Get or create the daily note for a given date (YYYY-MM-DD). Idempotent.
-    pub async fn get_or_create_daily_note(
-        &self,
-        user_id: &str,
-        date: &str,
-    ) -> Result<KnowledgeNode, MemoryError> {
-        let title = format!("Daily — {date}");
-
-        if let Some(existing) = self.get_node_by_title(&title, user_id).await? {
-            return Ok(existing);
-        }
-
-        self.create_node(NewKnowledgeNode {
-            title,
-            content: format!("# Daily Note — {date}\n\n"),
-            node_type: NodeType::Daily,
-            tags: vec!["daily".into()],
-            aliases: vec![date.into()],
-            properties: serde_json::json!({ "date": date }),
-            embedding: None,
-            user_id: user_id.into(),
-            project_id: None,
-            parent_id: None,
-            module_ids: Vec::new(),
-            author_id: None,
-            created_by: None,
-            created_by_name: None,
-            agent_context: None,
-        })
-        .await
-    }
-
     // ── Private helpers ──────────────────────────────────────────────────────
 
     async fn get_links_between(&self, ids: &[&str]) -> Result<Vec<KnowledgeLink>, MemoryError> {
@@ -1913,23 +1842,6 @@ impl KnowledgeStore {
         ))
     }
 
-    /// Find the inbox node for a user (tagged `__inbox__`).
-    pub async fn get_inbox_node(&self, user_id: &str) -> Result<Option<KnowledgeNode>, MemoryError> {
-        let uid = user_id.to_owned();
-        let mut res = self
-            .db
-            .query("SELECT * OMIT embedding FROM knowledge_node WHERE user_id = $uid AND tags CONTAINS '__inbox__' AND status != 'archived' LIMIT 1")
-            .bind(("uid", uid))
-            .await
-            .map_err(|e| MemoryError::Storage(format!("get_inbox_node failed: {e}")))?;
-
-        let records: Vec<NodeRecord> = res
-            .take(0)
-            .map_err(|e| MemoryError::Storage(format!("get_inbox_node deserialize: {e}")))?;
-
-        Ok(records.into_iter().next().map(NodeRecord::into_node))
-    }
-
     async fn count_links(&self) -> Result<usize, MemoryError> {
         #[derive(Deserialize)]
         struct Row {
@@ -2004,7 +1916,7 @@ mod tests {
         NewKnowledgeNode {
             title: title.to_string(),
             content: content.to_string(),
-            node_type: NodeType::Atomic,
+            node_type: NodeType::Idea,
             tags: vec![],
             aliases: vec![],
             properties: Value::Object(Default::default()),

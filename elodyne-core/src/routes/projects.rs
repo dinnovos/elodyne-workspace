@@ -18,7 +18,7 @@ use axum::response::{IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
-    MemoryError, NewKnowledgeNode, NewProject, NewProjectRoot, NodeFilter, NodeType, PatchProject,
+    MemoryError, NewProject, NewProjectRoot, NodeFilter, PatchProject,
     Project, ProjectRef, ProjectRootPatch, ResolveError, RootRole,
 };
 
@@ -214,8 +214,8 @@ pub async fn create(
 
     match state.projects.create(input).await {
         Ok(p) => {
-            // Link the project node to the "Proyectos" hub in the graph.
-            link_project_to_hub(state.clone(), p.id.clone()).await;
+            // Hang the project node from the user's root person node.
+            link_project_to_root(state.clone(), p.id.clone()).await;
             broadcast_data_changed(&state.canvas_channel, "projects");
             (StatusCode::CREATED, Json(serde_json::json!(p))).into_response()
         }
@@ -223,10 +223,13 @@ pub async fn create(
     }
 }
 
-/// Find the project's knowledge_node and attach it to the "Proyectos" hub.
-/// The node was already created by ProjectStore::create(); this only sets parent_id.
-pub async fn link_project_to_hub(state: AppState, project_id: String) {
-    // Find the node just created by ProjectStore::create().
+/// Hangs the project's knowledge node from the user's root person node, so the project shows
+/// up in the tree under its owner. The node was already created by `ProjectStore::create()`;
+/// this only sets `parent_id`.
+pub async fn link_project_to_root(state: AppState, project_id: String) {
+    let Some(root_id) = state.users.get().await.ok().flatten().and_then(|u| u.root_node_id) else {
+        return;
+    };
     let existing = state.store.list_nodes(NodeFilter {
         user_id:    Some(state.user_id.clone()),
         project_id: Some(project_id.clone()),
@@ -237,75 +240,17 @@ pub async fn link_project_to_hub(state: AppState, project_id: String) {
 
     let project_node = match existing {
         Ok(mut v) if !v.is_empty() => v.remove(0),
-        _ => { tracing::warn!(project_id, "project node not found for hub linking"); return; }
+        _ => { tracing::warn!(project_id, "project node not found for linking to the root"); return; }
     };
 
-    let hub = match find_or_create_hub(&state).await {
-        Ok(h)  => h,
-        Err(e) => { tracing::warn!("projects hub node failed: {e}"); return; }
-    };
-
-    if project_node.parent_id.as_deref() != Some(&hub.id) {
+    if project_node.parent_id.as_deref() != Some(root_id.as_str()) {
         let _ = state.store.update_node(
             &project_node.id,
-            elodyne_memory::NodePatch {
-                parent_id: Some(hub.id),
-                ..Default::default()
-            },
+            elodyne_memory::NodePatch { parent_id: Some(root_id), ..Default::default() },
         ).await;
     }
 
     broadcast_data_changed(&state.canvas_channel, "knowledge");
-}
-
-/// Find the "Proyectos" hub node by title or tag, creating it only if absent.
-async fn find_or_create_hub(state: &AppState) -> Result<elodyne_memory::KnowledgeNode, String> {
-    // Try by title first — respects any existing node the user already named "Proyectos".
-    if let Ok(Some(hub)) = state.store.get_node_by_title("Proyectos", &state.user_id).await {
-        return Ok(hub);
-    }
-
-    // Fall back to the tag used when this function auto-creates the hub.
-    let by_tag = state.store.list_nodes(NodeFilter {
-        user_id:   Some(state.user_id.clone()),
-        node_type: Some("moc".to_string()),
-        tag:       Some("hub-projects".to_string()),
-        limit:     Some(1),
-        ..Default::default()
-    }).await.map_err(|e| e.to_string())?;
-
-    if let Some(hub) = by_tag.into_iter().next() {
-        return Ok(hub);
-    }
-
-    // Attach hub to root node if available.
-    let root_parent_id = state
-        .users
-        .get()
-        .await
-        .ok()
-        .flatten()
-        .and_then(|u| u.root_node_id);
-
-    // Create the hub for the first time.
-    let hub_node = NewKnowledgeNode {
-        user_id:         state.user_id.clone(),
-        project_id:      None,
-        parent_id:       root_parent_id,
-        title:           "Proyectos".to_string(),
-        content:         "Hub de todos los proyectos del workspace.".to_string(),
-        node_type:       NodeType::Moc,
-        tags:            vec!["hub-projects".to_string()],
-        aliases:         vec![],
-        properties:      serde_json::Value::Object(Default::default()),
-        embedding:       None,
-        module_ids:      Vec::new(),
-        author_id:       None,
-        created_by:      Some("system".to_string()),
-        created_by_name: None,
-        agent_context:   None,
-    };
-    state.store.create_node(hub_node).await.map_err(|e| e.to_string())
 }
 
 pub async fn update(

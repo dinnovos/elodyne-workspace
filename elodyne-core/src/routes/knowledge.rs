@@ -13,7 +13,6 @@
 //   GET    /api/v1/knowledge/graph               full graph (nodes + edges)
 //   GET    /api/v1/knowledge/graph/:id/local     local ego-network
 //   GET    /api/v1/knowledge/stats               graph statistics
-//   GET    /api/v1/knowledge/daily/:date         get or create daily note
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -268,7 +267,10 @@ pub async fn create_node(
     if let Err(e) = validate_properties(&body.properties) {
         return bad_request(e).into_response();
     }
-    let node_type = match NodeType::try_from(body.node_type.as_deref().unwrap_or("atomic")) {
+    let Some(raw_type) = body.node_type.as_deref() else {
+        return bad_request("node_type is required (decision, idea, task or person)").into_response();
+    };
+    let node_type = match NodeType::try_from(raw_type) {
         Ok(t) => t,
         Err(e) => return bad_request(e).into_response(),
     };
@@ -277,9 +279,6 @@ pub async fn create_node(
     }
     if node_type == NodeType::Module {
         return bad_request("use POST /api/v1/projects/:id/modules to create modules").into_response();
-    }
-    if node_type == NodeType::Goal {
-        return bad_request("goals are no longer supported").into_response();
     }
     let user_id = body.user_id.unwrap_or_else(|| state.user_id.clone());
     let module_ids = match state.modules
@@ -358,7 +357,7 @@ pub async fn update_node(
         return bad_request(e).into_response();
     }
     if let Some(nt) = &body.node_type {
-        if nt == "project" || nt == "module" || nt == "goal" {
+        if nt == "project" || nt == "module" {
             return bad_request(format!(
                 "node_type '{nt}' cannot be set via this endpoint; use the projects/modules API"
             )).into_response();
@@ -615,24 +614,8 @@ pub async fn get_stats(
     }
 }
 
-/// GET /api/v1/knowledge/daily/:date
-pub async fn get_or_create_daily(
-    State(state): State<AppState>,
-    Path(date): Path<String>,
-    Query(q): Query<GraphQuery>,
-) -> impl IntoResponse {
-    let uid = q.user_id.unwrap_or_else(|| state.user_id.clone());
-    match state.store.get_or_create_daily_note(&uid, &date).await {
-        Ok(node) => match serde_json::to_value(node) {
-            Ok(v)  => (StatusCode::OK, Json(v)).into_response(),
-            Err(e) => internal_error(e).into_response(),
-        },
-        Err(e) => internal_error(e).into_response(),
-    }
-}
-
 // ---------------------------------------------------------------------------
-// Tree + Inbox
+// Tree
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
@@ -666,16 +649,6 @@ pub async fn get_tree(
     match state.store.get_tree(&root_id, depth).await {
         Ok(tree) => Json(tree).into_response(),
         Err(e)   => internal_error(e).into_response(),
-    }
-}
-
-/// GET /api/v1/knowledge/inbox
-/// Returns the user's inbox node (tagged __inbox__).
-pub async fn get_inbox(State(state): State<AppState>) -> impl IntoResponse {
-    match state.store.get_inbox_node(&state.user_id).await {
-        Ok(Some(node)) => Json(node).into_response(),
-        Ok(None)       => not_found("inbox node not found").into_response(),
-        Err(e)         => internal_error(e).into_response(),
     }
 }
 

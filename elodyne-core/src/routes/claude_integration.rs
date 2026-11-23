@@ -124,9 +124,8 @@ MCP server: `{url}/api/v1/mcp/sse` (already registered — tools are available).
 | Goal | Tool |
 |------|------|
 | Find existing info | `knowledge_search query="..."` — always call before saving |
-| Save a finding | `knowledge_save title="..." content="..." node_type="atomic"` |
+| Save a decision | `knowledge_save title="..." content="..." node_type="decision"` |
 | Link nodes | `knowledge_link from_id="..." to_id="..."` |
-| Save workflow | `knowledge_save ... node_type="workflow"` |
 
 ## Learnings (cross-session memory)
 
