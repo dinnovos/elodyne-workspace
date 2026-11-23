@@ -1,14 +1,13 @@
 // SurrealDB connection factory and schema initializer.
 //
 // Provides a single embedded SurrealDB connection (SurrealKV backend) shared
-// across span_buffer and knowledge_store. Schemas are defined idempotently at
+// across the stores. Schemas are defined idempotently at
 // open time so the caller never has to run migrations manually.
 //
 // Namespace: elodyne
 // Database:  memory
 //
 // Tables:
-//   span_buffer     — episodic conversation spans
 //   knowledge_node  — knowledge graph nodes (includes task_group nodes)
 //   links           — typed edges between knowledge_node records
 //   projects        — slim path-resolution index (id, name, path, color)
@@ -28,36 +27,6 @@ use crate::traits::MemoryError;
 // ---------------------------------------------------------------------------
 
 pub type SurrealDb = Arc<Surreal<Db>>;
-
-// ---------------------------------------------------------------------------
-// Schema SQL — span_buffer
-// ---------------------------------------------------------------------------
-
-const SPAN_BUFFER_SCHEMA: &str = "
-DEFINE TABLE span_buffer SCHEMAFULL;
-DEFINE FIELD span_id            ON TABLE span_buffer TYPE string;
-DEFINE FIELD parent_span_id     ON TABLE span_buffer TYPE option<string>;
-DEFINE FIELD session_id         ON TABLE span_buffer TYPE string;
-DEFINE FIELD operator_id        ON TABLE span_buffer TYPE string;
-DEFINE FIELD user_id            ON TABLE span_buffer TYPE option<string>;
-DEFINE FIELD scope              ON TABLE span_buffer TYPE string;
-DEFINE FIELD summary            ON TABLE span_buffer TYPE string;
-DEFINE FIELD content            ON TABLE span_buffer TYPE string;
-DEFINE FIELD embedding          ON TABLE span_buffer TYPE array<float>;
-DEFINE FIELD embedding_model_ver ON TABLE span_buffer TYPE string;
-DEFINE FIELD embedding_dim      ON TABLE span_buffer TYPE int;
-DEFINE FIELD close_reason       ON TABLE span_buffer TYPE string;
-DEFINE FIELD created_at         ON TABLE span_buffer TYPE datetime;
-DEFINE FIELD archived           ON TABLE span_buffer TYPE bool DEFAULT false;
-
-DEFINE INDEX span_user_idx  ON TABLE span_buffer FIELDS user_id;
-DEFINE INDEX span_scope_idx ON TABLE span_buffer FIELDS scope;
-DEFINE INDEX span_arch_idx  ON TABLE span_buffer FIELDS archived;
-
-DEFINE ANALYZER span_analyzer TOKENIZERS class FILTERS lowercase, ascii;
-DEFINE INDEX span_summary_fts ON TABLE span_buffer
-    FIELDS summary SEARCH ANALYZER span_analyzer BM25;
-";
 
 // ---------------------------------------------------------------------------
 // Schema SQL — project activity (read from git)
@@ -363,14 +332,6 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         .await
         .map_err(|e| {
             let msg = format!("failed to select namespace/db: {e}");
-            tracing::error!("{msg}");
-            MemoryError::Storage(msg)
-        })?;
-
-    db.query(SPAN_BUFFER_SCHEMA)
-        .await
-        .map_err(|e| {
-            let msg = format!("span_buffer schema init failed: {e}");
             tracing::error!("{msg}");
             MemoryError::Storage(msg)
         })?;
@@ -886,25 +847,6 @@ async fn run_migration_007_people(db: &Surreal<Db>) -> Result<(), MemoryError> {
 
 const HNSW_MIN_DIM: usize = 32;
 const HNSW_MAX_DIM: usize = 4096;
-
-/// (Re)create the HNSW vector index on span_buffer for the given embedding
-/// dimension. Called by SpanBuffer when it detects a dimension change.
-pub async fn rebuild_span_vector_index(db: &Surreal<Db>, dim: usize) -> Result<(), MemoryError> {
-    if !(HNSW_MIN_DIM..=HNSW_MAX_DIM).contains(&dim) {
-        return Err(MemoryError::Storage(format!(
-            "invalid HNSW dimension {dim}: must be {HNSW_MIN_DIM}..={HNSW_MAX_DIM}"
-        )));
-    }
-    let sql = format!(
-        "REMOVE INDEX IF EXISTS span_vector_idx ON TABLE span_buffer;
-         DEFINE INDEX span_vector_idx ON TABLE span_buffer FIELDS embedding
-             HNSW DIMENSION {dim} DIST COSINE EFC 150 M 12;"
-    );
-    db.query(&sql)
-        .await
-        .map_err(|e| MemoryError::Storage(format!("rebuild span vector index failed: {e}")))?;
-    Ok(())
-}
 
 /// (Re)create the HNSW vector index on knowledge_node for the given embedding
 /// dimension. Called by KnowledgeStore when embeddings are first written.

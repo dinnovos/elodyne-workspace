@@ -1,9 +1,5 @@
-// Elodyne Memory — span-based memory system + knowledge graph.
-//
-// Architecture:
-//   SurrealDB (embedded) → span_buffer (episodic) + knowledge_store (graph)
+// Elodyne Memory — knowledge graph and project stores on embedded SurrealDB.
 
-pub mod domains;
 pub mod traits;
 
 // SurrealDB connection factory and schema definitions
@@ -24,12 +20,8 @@ pub mod goal_store;
 pub mod review_store;
 pub mod task_store;
 pub mod knowledge_store;
-pub mod span_buffer;
 pub mod app_settings;
 pub mod embedding;
-
-// Token monitoring (used for span trigger)
-pub mod token_monitor;
 
 #[cfg(test)]
 pub mod test_utils;
@@ -65,7 +57,6 @@ pub use knowledge_store::{
     NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType, SearchScope, TreeNode,
 };
 pub use surreal_db::{SurrealDb, open_surreal_connection};
-pub use token_monitor::{TokenMonitor, TokenMonitorConfig, estimate_tokens};
 pub use traits::MemoryError;
 pub use agent_learnings_store::{
     AgentLearning, AgentLearningsStore, LearningFilter, NewAgentLearning,

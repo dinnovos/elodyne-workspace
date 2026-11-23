@@ -21,7 +21,6 @@ const TABLES: &[&str] = &[
     "kanban_tasks",
     "projects",
     "canvas_settings",
-    "span_buffer",
 ];
 
 /// POST /api/v1/admin/reset
