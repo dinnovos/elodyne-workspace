@@ -82,11 +82,6 @@
   transition: none;
 }
 
-/* Landing spring — triggered by drag.ts after momentum settles */
-.ed-widget.is-landing {
-  animation: widget-land 320ms var(--ease-spring);
-}
-
 /* ── Minimized — collapse to titlebar, keep original width ────────────────── */
 
 .ed-widget.is-minimized {
@@ -106,7 +101,6 @@
   border-bottom: none;
   border-radius: var(--radius-lg);
 }
-
 
 /* ── Maximized — smooth position/size + glass transitions ─────────────────── */
 
@@ -141,12 +135,6 @@
 /* During drag: zero transitions — engine writes DOM directly every frame */
 .ed-widget.is-dragging {
   transition: none;
-}
-
-/* Leave animation */
-.ed-widget.is-leaving {
-  animation: widget-leave var(--dur-fast) var(--ease-out) forwards;
-  pointer-events: none;
 }
 
 /* ── Titlebar ──────────────────────────────────────────────────────────────── */

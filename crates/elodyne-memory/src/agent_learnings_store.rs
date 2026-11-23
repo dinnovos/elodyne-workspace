@@ -19,7 +19,7 @@ use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
 use uuid::Uuid;
 
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
 // Constants

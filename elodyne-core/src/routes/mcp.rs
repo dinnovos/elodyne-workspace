@@ -1987,7 +1987,7 @@ async fn dispatch(
             };
             let item = state.reviews.add(elodyne_memory::NewReview {
                 user_id: user_id.to_string(), project_id, kind, title,
-                detail: get(&args, "detail"), key: None, payload,
+                detail: get(&args, "detail"), payload,
                 created_by: "agent".to_string(), created_by_name: get(&args, "created_by_name"),
                 agent_context: get(&args, "agent_context"),
             }).await.map_err(|e| e.to_string())?;

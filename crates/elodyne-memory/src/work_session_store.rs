@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
 
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -460,21 +460,5 @@ impl WorkSessionStore {
             .map_err(|e| MemoryError::Storage(format!("work_session_logs list deserialize: {e}")))?;
 
         Ok(rows.into_iter().map(WorkSessionLog::from).collect())
-    }
-
-    /// Delete all work_session_logs for sessions belonging to a project.
-    /// Called by ProjectStore::delete() before deleting the work_sessions themselves.
-    pub async fn delete_logs_by_project(&self, project_id: &str) -> Result<(), MemoryError> {
-        self.db
-            .query(
-                "DELETE FROM work_session_logs
-                 WHERE session_id IN (
-                     SELECT VALUE meta::id(id) FROM work_sessions WHERE project_id = $pid
-                 )",
-            )
-            .bind(("pid", project_id.to_string()))
-            .await
-            .map_err(|e| MemoryError::Storage(format!("work_session_logs delete_by_project failed: {e}")))?;
-        Ok(())
     }
 }

@@ -22,7 +22,7 @@ use rig::providers::ollama;
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 pub const DEFAULT_OLLAMA_MODEL: &str = "nomic-embed-text";
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://localhost:11434";

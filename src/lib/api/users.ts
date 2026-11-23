@@ -1,4 +1,4 @@
-import { apiGet, apiPost, apiPatch, SERVER_URL } from "./client";
+import { apiPost, apiPatch, SERVER_URL } from "./client";
 
 export interface User {
   name: string;
@@ -16,15 +16,6 @@ export interface UpdateUserPayload {
   name?: string;
   root_node_id?: string;
   onboarding_completed?: boolean;
-}
-
-export async function getUser(): Promise<User | null> {
-  try {
-    return await apiGet<User>("/api/v1/user");
-  } catch (e: unknown) {
-    if (e instanceof Error && e.message.startsWith("404")) return null;
-    throw e;
-  }
 }
 
 /** What the server says about the user: found, definitely none yet, or not reachable at all. */

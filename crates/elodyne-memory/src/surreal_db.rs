@@ -20,7 +20,7 @@ use std::sync::Arc;
 use surrealdb::Surreal;
 use surrealdb::engine::local::{Db, SurrealKv};
 
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
 // Public type alias
@@ -48,7 +48,6 @@ DEFINE FIELD state           ON TABLE review_item TYPE string DEFAULT 'open';
 DEFINE FIELD title           ON TABLE review_item TYPE string;
 DEFINE FIELD detail          ON TABLE review_item TYPE string DEFAULT '';
 -- Identifies what the item is about (a pair of people), so it is raised only once.
-DEFINE FIELD key             ON TABLE review_item TYPE option<string>;
 DEFINE FIELD payload         ON TABLE review_item FLEXIBLE TYPE object DEFAULT {};
 DEFINE FIELD created_by      ON TABLE review_item TYPE string DEFAULT 'agent';
 DEFINE FIELD created_by_name ON TABLE review_item TYPE option<string>;
@@ -56,7 +55,6 @@ DEFINE FIELD agent_context   ON TABLE review_item TYPE option<string>;
 DEFINE FIELD created_at      ON TABLE review_item TYPE datetime;
 DEFINE FIELD resolved_at     ON TABLE review_item TYPE option<datetime>;
 DEFINE INDEX ri_project_state_idx ON TABLE review_item FIELDS project_id, state;
-DEFINE INDEX ri_key_idx           ON TABLE review_item FIELDS user_id, key;
 ";
 
 const ACTIVITY_SCHEMA: &str = "

@@ -41,23 +41,14 @@ surrealdb = { version = "2", features = ["kv-surrealkv"] }
 
 # HTTP server
 axum = { version = "0.8", features = ["ws"] }
-tower = "0.5"
 tower-http = { version = "0.6", features = ["cors", "trace"] }
 
 # Schema generation (for MCP tool schemas)
 schemars = "0.8"
 
-# Crypto
-sha2 = "0.10"
-hmac = "0.12"
-hex = "0.4"
-
 # Async utilities
 futures = "0.3"
 tokio-stream = { version = "0.1", features = ["sync"] }
-
-# Regex
-regex = "1"
 
 # HTTP client (tools)
 reqwest = { version = "0.12", features = ["json", "multipart"] }

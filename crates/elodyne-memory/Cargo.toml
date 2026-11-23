@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Memory system: 4 layers, staging, consolidation, router, decay"
+description = "Project memory: entities and relations, git activity, projects, people and the review inbox"
 
 [dependencies]
 rig-core = { workspace = true }
@@ -15,10 +15,7 @@ tracing = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
 tokio = { workspace = true }
-sha2 = { workspace = true }
-hex = { workspace = true }
 surrealdb = { workspace = true }
-futures = { workspace = true }
 async-trait = { workspace = true }
 # Must match the reqwest major used by rig-core: an Ollama client is built with a custom
 # reqwest::Client (redirects disabled), which rig only accepts from its own reqwest version.

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use surrealdb::sql::Datetime as SurrealDatetime;
 
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 const MAX_NAME_LEN: usize = 200;
 

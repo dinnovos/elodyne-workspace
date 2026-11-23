@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::project_roots::{self, NewProjectRoot, ProjectRoot, ProjectRootPatch, RootRole};
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
 // Limits and validation

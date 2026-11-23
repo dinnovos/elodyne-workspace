@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use surrealdb::sql::Datetime as SurrealDatetime;
 
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 /// Default and maximum page size of `list`.
 pub const DEFAULT_ACTIVITY_LIMIT: usize = 200;
@@ -317,21 +317,6 @@ impl ActivityStore {
             .map_err(|e| storage("record import", e))?;
         Ok(())
     }
-
-    /// Removes everything imported for a project (used when the project is deleted).
-    pub async fn delete_project(&self, project_id: &str) -> Result<(), MemoryError> {
-        self.db
-            .query(
-                "DELETE activity_event WHERE project_id = $pid;
-                 DELETE git_branch WHERE project_id = $pid;
-                 DELETE type::thing('git_import_state', $pid);",
-            )
-            .bind(("pid", project_id.to_string()))
-            .await
-            .and_then(surrealdb::Response::check)
-            .map_err(|e| storage("delete project activity", e))?;
-        Ok(())
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -416,7 +401,5 @@ mod tests {
         assert_eq!(st.last_error.as_deref(), Some("boom"));
         assert!(st.last_import_at.is_some(), "a failed attempt keeps the last good import time");
 
-        s.delete_project(PID).await.unwrap();
-        assert!(s.list_branches(UID, PID).await.unwrap().is_empty());
     }
 }

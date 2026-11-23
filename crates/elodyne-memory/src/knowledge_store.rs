@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::embedding::EmbeddingProvider;
 use crate::surreal_db::{SurrealDb, knowledge_vector_index_dim, rebuild_knowledge_vector_index};
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
 // Node types

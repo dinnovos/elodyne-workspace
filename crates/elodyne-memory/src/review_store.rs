@@ -2,11 +2,11 @@
 //
 // Whatever Elodyne or Claude is not sure about waits here for one click from the user, instead
 // of being guessed into the map:
-//   - placement:    something Claude recorded without knowing which goal/module it belongs to;
+//   - placement:    something Claude recorded without knowing which module it belongs to;
 //   - question:     anything else that needs the user's answer.
 //
-// The store only holds the items and their state. Applying a decision (merging people,
-// linking a node to a goal) is orchestrated by the caller, which owns the other stores.
+// The store only holds the items and their state. Applying a decision (placing a node in a
+// module) is orchestrated by the caller, which owns the other stores.
 //
 // Direction: docs/requirements-draft.md.
 
@@ -15,7 +15,7 @@ use surrealdb::sql::Datetime as SurrealDatetime;
 use uuid::Uuid;
 
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 pub const MAX_REVIEW_TITLE_LEN: usize = 200;
 pub const MAX_REVIEW_DETAIL_LEN: usize = 5_000;
@@ -85,8 +85,6 @@ pub struct ReviewItem {
     pub state:           ReviewState,
     pub title:           String,
     pub detail:          String,
-    /// What the item is about (a pair of people); an item with the same key is raised once.
-    pub key:             Option<String>,
     /// Kind-specific data:
     ///   `placement`    → `{ node_id, suggested_module_ids? }`
     pub payload:         serde_json::Value,
@@ -106,7 +104,6 @@ pub struct NewReview {
     pub kind:            ReviewKind,
     pub title:           String,
     pub detail:          Option<String>,
-    pub key:             Option<String>,
     pub payload:         serde_json::Value,
     pub created_by:      String,
     pub created_by_name: Option<String>,
@@ -122,8 +119,6 @@ struct ReviewRow {
     title:           String,
     #[serde(default)]
     detail:          String,
-    #[serde(default)]
-    key:             Option<String>,
     #[serde(default)]
     payload:         serde_json::Value,
     #[serde(default)]
@@ -146,7 +141,6 @@ impl ReviewRow {
             state: ReviewState::parse(&self.state)?,
             title: self.title,
             detail: self.detail,
-            key: self.key,
             payload: self.payload,
             created_by: self.created_by,
             created_by_name: self.created_by_name,
@@ -203,7 +197,7 @@ impl ReviewStore {
             .query(format!(
                 "CREATE type::thing('{TABLE}', $id) CONTENT {{
                     user_id: $uid, project_id: $pid, kind: $kind, state: 'open',
-                    title: $title, detail: $detail, key: $key, payload: $payload,
+                    title: $title, detail: $detail, payload: $payload,
                     created_by: $by, created_by_name: $by_name, agent_context: $ctx,
                     created_at: time::now()
                  }} RETURN NONE;
@@ -215,7 +209,6 @@ impl ReviewStore {
             .bind(("kind", input.kind.as_str()))
             .bind(("title", title.to_string()))
             .bind(("detail", detail))
-            .bind(("key", input.key))
             .bind(("payload", input.payload))
             .bind(("by", input.created_by))
             .bind(("by_name", input.created_by_name))
@@ -268,19 +261,6 @@ impl ReviewStore {
         Ok(counts.first().map_or(0, |c| c.n))
     }
 
-    /// Whether an item with this key was ever raised, whatever its state — a dismissed pair
-    /// of people must not come back.
-    pub async fn key_exists(&self, user_id: &str, key: &str) -> Result<bool, MemoryError> {
-        let mut res = self.db
-            .query("SELECT count() AS n FROM review_item WHERE user_id = $uid AND key = $key GROUP ALL")
-            .bind(("uid", user_id.to_string()))
-            .bind(("key", key.to_string()))
-            .await
-            .map_err(|e| storage("review key lookup failed", e))?;
-        let counts: Vec<Count> = res.take(0).map_err(|e| storage("review key deserialize", e))?;
-        Ok(counts.first().is_some_and(|c| c.n > 0))
-    }
-
     /// Closes an open item. `None` when it doesn't exist or was already resolved.
     pub async fn resolve(&self, user_id: &str, id: &str, state: ReviewState) -> Result<Option<ReviewItem>, MemoryError> {
         if state == ReviewState::Open {
@@ -309,10 +289,10 @@ mod tests {
     use crate::surreal_db::open_surreal_connection;
     use tempfile::TempDir;
 
-    fn new_review(project: &str, title: &str, key: Option<&str>) -> NewReview {
+    fn new_review(project: &str, title: &str) -> NewReview {
         NewReview {
             user_id: "u".into(), project_id: project.into(), kind: ReviewKind::Question,
-            title: title.into(), detail: None, key: key.map(Into::into),
+            title: title.into(), detail: None,
             payload: serde_json::json!({ "hello": "world" }),
             created_by: "agent".into(), created_by_name: Some("Claude".into()),
             agent_context: Some("saw it in the session".into()),
@@ -324,9 +304,9 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let store = ReviewStore::new(open_surreal_connection(dir.path()).await.unwrap());
 
-        let a = store.add(new_review("p1", "Where does the audit go?", None)).await.unwrap();
-        store.add(new_review("p1", "Second", None)).await.unwrap();
-        store.add(new_review("p2", "Other project", None)).await.unwrap();
+        let a = store.add(new_review("p1", "Where does the audit go?")).await.unwrap();
+        store.add(new_review("p1", "Second")).await.unwrap();
+        store.add(new_review("p2", "Other project")).await.unwrap();
 
         assert_eq!(a.state, ReviewState::Open);
         assert_eq!(a.payload["hello"], "world");
@@ -345,20 +325,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_dismissed_key_is_remembered_and_the_inbox_has_a_limit() {
+    async fn the_inbox_has_a_limit() {
         let dir = TempDir::new().unwrap();
         let store = ReviewStore::new(open_surreal_connection(dir.path()).await.unwrap());
 
-        let r = store.add(new_review("p1", "Same person?", Some("a|b"))).await.unwrap();
-        assert!(store.key_exists("u", "a|b").await.unwrap());
-        store.resolve("u", &r.id, ReviewState::Dismissed).await.unwrap();
-        assert!(store.key_exists("u", "a|b").await.unwrap(), "dismissed pairs must not come back");
-        assert!(!store.key_exists("u", "c|d").await.unwrap());
-
-        assert!(store.add(new_review("p1", "   ", None)).await.is_err());
+        assert!(store.add(new_review("p1", "   ")).await.is_err());
         for i in 0..MAX_OPEN_REVIEWS_PER_PROJECT {
-            store.add(new_review("p2", &format!("item {i}"), None)).await.unwrap();
+            store.add(new_review("p2", &format!("item {i}"))).await.unwrap();
         }
-        assert!(store.add(new_review("p2", "one too many", None)).await.is_err());
+        assert!(store.add(new_review("p2", "one too many")).await.is_err());
     }
 }

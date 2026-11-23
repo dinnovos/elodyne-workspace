@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::knowledge_store::{KnowledgeStore, NewKnowledgeNode, NodePatch, NodeType};
 use crate::project_roots::{self, PRIMARY_ROOT_ID};
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 pub const MAX_MODULE_TITLE_LEN: usize = 120;
 pub const MAX_MODULE_DESCRIPTION_LEN: usize = 10_000;

@@ -1,6 +1,6 @@
 // Elodyne Memory — knowledge graph and project stores on embedded SurrealDB.
 
-pub mod traits;
+pub mod error;
 
 // SurrealDB connection factory and schema definitions
 pub mod surreal_db;
@@ -57,7 +57,7 @@ pub use knowledge_store::{
     NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType, SearchScope, TreeNode,
 };
 pub use surreal_db::{SurrealDb, open_surreal_connection};
-pub use traits::MemoryError;
+pub use error::MemoryError;
 pub use agent_learnings_store::{
     AgentLearning, AgentLearningsStore, LearningFilter, NewAgentLearning,
     PatchAgentLearning, VALID_CATEGORIES, VALID_SCOPES,

@@ -3,11 +3,10 @@
 // Provides a deterministic mock embedding model and common helpers
 // reused across test modules.
 
-use chrono::Utc;
 use rig::embeddings::{Embedding, EmbeddingError, EmbeddingModel};
 
 use crate::embedding::EmbeddingProvider;
-use crate::traits::{MemoryCategory, MemoryEntry, MemoryMetadata, MemoryError, MemoryScope};
+use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
 // Mock EmbeddingProvider (our own async-trait, used by knowledge_store/app_settings tests)
@@ -49,10 +48,6 @@ impl EmbeddingProvider for MockEmbeddingProvider {
 // ---------------------------------------------------------------------------
 // Mock embedding model
 // ---------------------------------------------------------------------------
-
-/// Dimension of the mock embedding model's output vector.
-/// Kept in sync with `MockEmbeddingModel::ndims` and `text_to_embedding`.
-pub const MOCK_EMBEDDING_DIM: usize = 3;
 
 /// Deterministic embedding model for testing.
 /// Produces fixed-dimension vectors based on text content,
@@ -98,41 +93,5 @@ pub fn text_to_embedding(text: &str) -> Embedding {
     Embedding {
         document: text.to_string(),
         vec: v,
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Entry builder
-// ---------------------------------------------------------------------------
-
-/// Create a test `MemoryEntry` with sensible defaults.
-pub fn make_test_entry(
-    id: &str,
-    text: &str,
-    user_id: Option<&str>,
-    domain: &str,
-    category: MemoryCategory,
-) -> MemoryEntry {
-    let now = Utc::now();
-    MemoryEntry {
-        id: id.into(),
-        text: text.into(),
-        metadata: MemoryMetadata {
-            source: "test".into(),
-            category,
-            domain: domain.into(),
-            user_id: user_id.map(Into::into),
-            scope: if user_id.is_some() {
-                MemoryScope::User(user_id.unwrap().into())
-            } else {
-                MemoryScope::Global
-            },
-            content_hash: format!("hash_{id}"),
-            valid_from: now,
-            valid_to: None,
-            supersedes: None,
-            confidence: 0.9,
-            last_confirmed: now,
-        },
     }
 }

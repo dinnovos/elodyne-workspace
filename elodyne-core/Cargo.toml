@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Elodyne sidecar: knowledge graph + MCP SSE server"
+description = "Elodyne sidecar: project memory, git reader and MCP server"
 
 [[bin]]
 name = "elodyne-core"
@@ -13,13 +13,11 @@ path = "src/main.rs"
 [dependencies]
 elodyne-memory = { workspace = true }
 axum = { workspace = true }
-tower = { workspace = true }
 tower-http = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
-thiserror = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true }

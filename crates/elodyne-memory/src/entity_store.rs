@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::catalog::{CatalogStore, KIND_COMMIT};
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 pub const MAX_TITLE_LEN: usize = 200;
 pub const MAX_SUMMARY_LEN: usize = 2_000;

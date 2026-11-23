@@ -13,7 +13,7 @@ use serde_json::Value;
 use surrealdb::sql::Datetime as SurrealDatetime;
 
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
 // Public types

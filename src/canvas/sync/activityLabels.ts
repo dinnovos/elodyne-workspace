@@ -31,13 +31,3 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   // System event
   "agent.progress":      "completó una operación",
 };
-
-/** Icon character that represents an action category in the feed. */
-export function activityIcon(action: string): string {
-  if (action.startsWith("knowledge_")) return "◈";
-  if (action.startsWith("project_"))   return "◫";
-  if (action.startsWith("canvas_"))    return "◌";
-  if (action.startsWith("terminal_"))  return "▶";
-  if (action === "agent.progress")     return "▣";
-  return "·";
-}

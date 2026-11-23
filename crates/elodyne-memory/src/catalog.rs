@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 pub const MAX_NAME_LEN: usize = 40;
 pub const MIN_DESCRIPTION_LEN: usize = 10;

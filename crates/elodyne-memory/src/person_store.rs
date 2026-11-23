@@ -16,7 +16,7 @@ use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
 use uuid::Uuid;
 
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 pub const MAX_PERSON_NAME_LEN: usize = 120;
 pub const MAX_PERSON_ALIASES: usize = 50;
