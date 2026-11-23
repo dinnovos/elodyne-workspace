@@ -85,7 +85,7 @@ helpers appear when they matter. The project's code is never imported wholesale.
 | Error | something that failed | — |
 | Idea | something to analyse, not decided yet | — |
 | Open question | something unresolved | — |
-| Lesson | short technical note an agent keeps to avoid repeating mistakes; loaded at the start of each session | convention, error, pattern, gotcha |
+| Lesson | short technical note an agent keeps to avoid repeating mistakes; loaded at the start of each session | convention, error_fix, pattern, gotcha |
 
 Type-specific fields:
 
@@ -153,7 +153,7 @@ confirmed or suggested.
 | `entity_type` | catalog of types and subtypes | name, description (required), parent type, fields |
 | `relation_type` | catalog of relations | name, inverse name, description (required), allowed from/to types |
 | `entity` | every card | project, type, subtype, title, summary, status, confirmed/suggested, date of the fact, created by, origin reference, type-specific fields |
-| `relation` | every line | from, to (any record), type, asserted by, confirmed/suggested, date, note |
+| `entity_relation` | every line (named `entity_relation` in the database to avoid the SurrealQL keyword) | from, to (any record, as `entity:<id>` or `commit:<repo>:<sha>`), relation, asserted by, confirmed/suggested, date, note |
 | `component_anchor` | where a component lives in code | component, repo, path pattern, optional symbol |
 | `person_identity` | git emails and names that belong to a person (reversible, replaces irreversible merge) | person, kind, value |
 | `repo` | repositories of a project, including submodules | project, name, folder, parent repo |
@@ -165,6 +165,36 @@ confirmed or suggested.
 Example of the question "why was X changed on this screen?": find the screen Component,
 follow `affects` to the Decisions, `came from` to the Source (meeting), `decided by` to the
 Person, and list the commits whose files match the screen's anchors.
+
+### 4.5 MCP surface — agreed direction (17 tools, down from 44)
+
+The agent interface must be small and uniform so Claude uses it well: few tools, names that
+say what they do, short descriptions, compact answers. Entities and relations are generic, so
+a new type never needs a new tool.
+
+| Tool | What it does |
+|---|---|
+| `entity_save` | Create or update any entity (type, subtype, title, summary, fields, origin). Optional inline `links`. Warns about a similar existing item instead of duplicating. `confirmed=false` (or a doubtful item) also lands in the review inbox |
+| `entity_find` | Search text and/or filter by type, subtype, status, project, component, person, date, unconfirmed |
+| `entity_get` | One entity with its connections grouped by relation (and its commits when it is a component or a person) |
+| `entity_trace` | Follow connections from an entity or a component: the decisions with their reasons, the sources they came from, the people, the commits. Answers "why was X changed?" |
+| `entity_delete` | Archive or delete an entity |
+| `relation_add` / `relation_remove` | Connect or disconnect two things (entities or commits), with who asserted it and confirmed/suggested |
+| `catalog_list` / `catalog_add` | See the entity types, subtypes and relation types; add one (name and description required) |
+| `review_list` | What waits for the user in the review inbox |
+| `commit_list` | Commits of a project filtered by person, component, date; imports on demand |
+| `project_list` / `project_save` / `project_delete` / `project_setup` | Projects and their folders (`project_save` takes the folder list); `project_setup` installs the Claude Code hooks and context |
+| `session_save` | End-of-session summary, stored as a Source of subtype conversation |
+| `canvas_open_project` | Show a project's desktop |
+
+Folded into the generic tools (no tool of their own): people and their identities, modules and
+components with their anchors, learnings (Lesson), sessions beyond saving the summary
+(Source), questions (Open question).
+
+Removed: `terminal_exec` (Claude Code already has a shell; it is an unnecessary attack
+surface), and the canvas tools that reorganised widgets (`canvas_get_state`,
+`canvas_set_layout`, `canvas_send_event`): the app has three widgets and presence comes from
+hooks. Both removals are proposals to confirm with the owner.
 
 ## 5. Views — open
 

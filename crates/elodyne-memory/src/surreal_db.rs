@@ -154,6 +154,78 @@ DEFINE INDEX links_out_idx  ON TABLE links FIELDS out;
 ";
 
 // ---------------------------------------------------------------------------
+// Schema SQL — the project memory model (entities, relations and their catalogs)
+// ---------------------------------------------------------------------------
+
+// Entity and relation types are rows of a catalog, not code: adding one is an insert. An
+// entity is any piece of project knowledge (a person, a decision, a meeting...). A relation
+// connects two things by reference (`entity:<uuid>` or `commit:<repo>:<sha>`), so it can
+// point at anything, and it records who asserted it and whether it is confirmed.
+const MODEL_SCHEMA: &str = "
+DEFINE TABLE entity_type SCHEMAFULL;
+DEFINE FIELD key         ON TABLE entity_type TYPE string;
+DEFINE FIELD name        ON TABLE entity_type TYPE string;
+DEFINE FIELD parent      ON TABLE entity_type TYPE option<string>;
+DEFINE FIELD description ON TABLE entity_type TYPE string;
+DEFINE FIELD builtin     ON TABLE entity_type TYPE bool;
+DEFINE FIELD created_by  ON TABLE entity_type TYPE string;
+DEFINE FIELD created_at  ON TABLE entity_type TYPE datetime;
+DEFINE INDEX et_key_idx ON TABLE entity_type FIELDS key UNIQUE;
+
+DEFINE TABLE relation_type SCHEMAFULL;
+DEFINE FIELD name        ON TABLE relation_type TYPE string;
+DEFINE FIELD inverse     ON TABLE relation_type TYPE string;
+DEFINE FIELD description ON TABLE relation_type TYPE string;
+DEFINE FIELD pairs       ON TABLE relation_type TYPE array<string>;
+DEFINE FIELD builtin     ON TABLE relation_type TYPE bool;
+DEFINE FIELD created_by  ON TABLE relation_type TYPE string;
+DEFINE FIELD created_at  ON TABLE relation_type TYPE datetime;
+DEFINE INDEX rt_name_idx ON TABLE relation_type FIELDS name UNIQUE;
+
+DEFINE TABLE entity SCHEMAFULL;
+DEFINE FIELD user_id         ON TABLE entity TYPE string;
+DEFINE FIELD project_id      ON TABLE entity TYPE option<string>;
+DEFINE FIELD kind            ON TABLE entity TYPE string;
+DEFINE FIELD subtype         ON TABLE entity TYPE option<string>;
+DEFINE FIELD title           ON TABLE entity TYPE string;
+DEFINE FIELD title_key       ON TABLE entity TYPE string;
+DEFINE FIELD summary         ON TABLE entity TYPE string;
+DEFINE FIELD content         ON TABLE entity TYPE option<string>;
+DEFINE FIELD status          ON TABLE entity TYPE string;
+DEFINE FIELD confirmation    ON TABLE entity TYPE string;
+DEFINE FIELD occurred_at     ON TABLE entity TYPE option<datetime>;
+DEFINE FIELD origin          ON TABLE entity FLEXIBLE TYPE object;
+DEFINE FIELD fields          ON TABLE entity FLEXIBLE TYPE object;
+DEFINE FIELD created_by      ON TABLE entity TYPE string;
+DEFINE FIELD created_by_name ON TABLE entity TYPE option<string>;
+DEFINE FIELD agent_context   ON TABLE entity TYPE option<string>;
+DEFINE FIELD created_at      ON TABLE entity TYPE datetime;
+DEFINE FIELD updated_at      ON TABLE entity TYPE datetime;
+DEFINE INDEX ent_user_kind_idx ON TABLE entity FIELDS user_id, kind;
+DEFINE INDEX ent_project_idx   ON TABLE entity FIELDS project_id;
+DEFINE INDEX ent_title_idx     ON TABLE entity FIELDS user_id, project_id, kind, title_key;
+DEFINE ANALYZER ent_analyzer TOKENIZERS class FILTERS lowercase, ascii;
+DEFINE INDEX ent_title_fts   ON TABLE entity FIELDS title   SEARCH ANALYZER ent_analyzer BM25;
+DEFINE INDEX ent_summary_fts ON TABLE entity FIELDS summary SEARCH ANALYZER ent_analyzer BM25;
+DEFINE INDEX ent_content_fts ON TABLE entity FIELDS content SEARCH ANALYZER ent_analyzer BM25;
+
+DEFINE TABLE entity_relation SCHEMAFULL;
+DEFINE FIELD user_id           ON TABLE entity_relation TYPE string;
+DEFINE FIELD project_id        ON TABLE entity_relation TYPE option<string>;
+DEFINE FIELD from_ref          ON TABLE entity_relation TYPE string;
+DEFINE FIELD to_ref            ON TABLE entity_relation TYPE string;
+DEFINE FIELD relation          ON TABLE entity_relation TYPE string;
+DEFINE FIELD asserted_by       ON TABLE entity_relation TYPE string;
+DEFINE FIELD asserted_by_name  ON TABLE entity_relation TYPE option<string>;
+DEFINE FIELD confirmation      ON TABLE entity_relation TYPE string;
+DEFINE FIELD note              ON TABLE entity_relation TYPE option<string>;
+DEFINE FIELD created_at        ON TABLE entity_relation TYPE datetime;
+DEFINE FIELD ended_at          ON TABLE entity_relation TYPE option<datetime>;
+DEFINE INDEX er_from_idx ON TABLE entity_relation FIELDS user_id, from_ref;
+DEFINE INDEX er_to_idx   ON TABLE entity_relation FIELDS user_id, to_ref;
+";
+
+// ---------------------------------------------------------------------------
 // Schema SQL — canvas settings
 // ---------------------------------------------------------------------------
 
@@ -323,6 +395,15 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         .await
         .map_err(|e| {
             let msg = format!("knowledge schema init failed: {e}");
+            tracing::error!("{msg}");
+            MemoryError::Storage(msg)
+        })?;
+
+    db.query(MODEL_SCHEMA)
+        .await
+        .and_then(surrealdb::Response::check)
+        .map_err(|e| {
+            let msg = format!("project memory schema init failed: {e}");
             tracing::error!("{msg}");
             MemoryError::Storage(msg)
         })?;

@@ -1,0 +1,1188 @@
+// EntityStore — the project memory: entities and the relations between them.
+//
+// An entity is any piece of project knowledge (a person, a decision, a meeting, a component...)
+// whose type and subtype live in the catalog. A relation connects two things by reference
+// (`entity:<uuid>` or `commit:<repo>:<sha>`), says who asserted it and whether it is confirmed,
+// and must be allowed by its relation type.
+//
+// Rules this store enforces so the memory stays ordered:
+//   - the kind (and subtype) must exist in the catalog;
+//   - saving an entity whose title already exists for the same kind and project returns the
+//     existing one instead of creating a duplicate, unless the caller insists;
+//   - a relation must connect kinds its type allows, may not connect a thing to itself, is not
+//     stored twice, and `part_of` may not form a cycle.
+//
+// Design: docs/requirements-draft.md §4.
+
+use std::collections::HashSet;
+
+use chrono::{DateTime, NaiveDate};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use surrealdb::sql::Datetime as SurrealDatetime;
+use uuid::Uuid;
+
+use crate::catalog::{CatalogStore, KIND_COMMIT};
+use crate::surreal_db::SurrealDb;
+use crate::traits::MemoryError;
+
+pub const MAX_TITLE_LEN: usize = 200;
+pub const MAX_SUMMARY_LEN: usize = 2_000;
+pub const MAX_CONTENT_LEN: usize = 100_000;
+pub const MAX_NOTE_LEN: usize = 500;
+pub const DEFAULT_LIST_LIMIT: usize = 50;
+pub const MAX_LIST_LIMIT: usize = 200;
+/// Hops followed when checking that `part_of` stays acyclic.
+const MAX_PART_OF_DEPTH: usize = 64;
+
+pub const STATUSES: &[&str] = &["active", "superseded", "archived"];
+pub const AUTHORS: &[&str] = &["user", "agent", "auto"];
+
+const ENTITY_PREFIX: &str = "entity:";
+const COMMIT_PREFIX: &str = "commit:";
+
+// ---------------------------------------------------------------------------
+// Public types
+// ---------------------------------------------------------------------------
+
+/// Whether a person has confirmed a piece of knowledge, or an agent only suggested it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confirmation {
+    Confirmed,
+    Suggested,
+}
+
+impl Confirmation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirmed => "confirmed",
+            Self::Suggested => "suggested",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "confirmed" => Some(Self::Confirmed),
+            "suggested" => Some(Self::Suggested),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Entity {
+    /// `entity:<uuid>`.
+    pub id:              String,
+    pub project_id:      Option<String>,
+    pub kind:            String,
+    pub subtype:         Option<String>,
+    pub title:           String,
+    pub summary:         String,
+    /// Full text, kept only when the original does not exist as a file.
+    pub content:         Option<String>,
+    pub status:          String,
+    pub confirmation:    String,
+    /// When the thing happened (RFC 3339): the date of a meeting, of a decision.
+    pub occurred_at:     Option<String>,
+    /// Where it comes from: `{ "kind": "file" | "commit" | "url" | ..., "ref": "..." }`.
+    pub origin:          Value,
+    /// Fields specific to the type (rationale, priority, anchors, emails...).
+    pub fields:          Value,
+    pub created_by:      String,
+    pub created_by_name: Option<String>,
+    pub agent_context:   Option<String>,
+    pub created_at:      String,
+    pub updated_at:      String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewEntity {
+    pub user_id:         String,
+    pub project_id:      Option<String>,
+    pub kind:            String,
+    pub subtype:         Option<String>,
+    pub title:           String,
+    pub summary:         String,
+    pub content:         Option<String>,
+    /// Defaults to `active`.
+    pub status:          Option<String>,
+    pub confirmation:    Confirmation,
+    pub occurred_at:     Option<String>,
+    pub origin:          Value,
+    pub fields:          Value,
+    /// `user`, `agent` or `auto`.
+    pub created_by:      String,
+    pub created_by_name: Option<String>,
+    pub agent_context:   Option<String>,
+}
+
+/// A partial update. `None` leaves a field as it is; for the optional fields `Some(None)`
+/// clears it.
+#[derive(Debug, Clone, Default)]
+pub struct EntityPatch {
+    pub subtype:      Option<Option<String>>,
+    pub title:        Option<String>,
+    pub summary:      Option<String>,
+    pub content:      Option<Option<String>>,
+    pub status:       Option<String>,
+    pub confirmation: Option<Confirmation>,
+    pub occurred_at:  Option<Option<String>>,
+    /// Replaces the origin.
+    pub origin:       Option<Value>,
+    /// Merged into the existing fields; a `null` value removes that field.
+    pub fields:       Option<Value>,
+}
+
+/// Result of `create`: the new entity, or the entities that already look like it.
+#[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // short-lived value returned once per save
+pub enum CreateOutcome {
+    Created(Entity),
+    Similar(Vec<Entity>),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EntityFilter {
+    pub user_id:      String,
+    pub project_id:   Option<String>,
+    /// With a project filter, also return entities that belong to no project (people...).
+    pub with_global:  bool,
+    pub kind:         Option<String>,
+    pub subtype:      Option<String>,
+    /// `None` lists every status except `archived`.
+    pub status:       Option<String>,
+    pub confirmation: Option<Confirmation>,
+    /// Full-text query over title, summary and content.
+    pub text:         Option<String>,
+    /// RFC 3339 or `YYYY-MM-DD`; only entities updated since then.
+    pub since:        Option<String>,
+    pub limit:        Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Relation {
+    pub id:               String,
+    pub from_ref:         String,
+    pub to_ref:           String,
+    pub relation:         String,
+    pub asserted_by:      String,
+    pub asserted_by_name: Option<String>,
+    pub confirmation:     String,
+    pub note:             Option<String>,
+    pub created_at:       String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewRelation {
+    pub user_id:          String,
+    pub from:             String,
+    pub to:               String,
+    pub relation:         String,
+    /// `user`, `agent` or `auto`.
+    pub asserted_by:      String,
+    pub asserted_by_name: Option<String>,
+    pub confirmation:     Confirmation,
+    pub note:             Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Outgoing,
+    Incoming,
+}
+
+/// A relation seen from one entity, with the entity at the other end when it is one.
+#[derive(Debug, Clone, Serialize)]
+pub struct Connection {
+    pub relation:  Relation,
+    pub direction: Direction,
+    pub other_ref: String,
+    pub other:     Option<Entity>,
+}
+
+// ---------------------------------------------------------------------------
+// References and helpers
+// ---------------------------------------------------------------------------
+
+/// A parsed reference to something a relation can point at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Ref {
+    Entity(String),
+    Commit(String),
+}
+
+impl Ref {
+    fn parse(raw: &str) -> Result<Self, MemoryError> {
+        let raw = raw.trim();
+        if let Some(rest) = raw.strip_prefix(COMMIT_PREFIX) {
+            return if rest.len() >= 4 && rest.len() <= 300 && !rest.contains(char::is_whitespace) {
+                Ok(Self::Commit(rest.to_string()))
+            } else {
+                Err(invalid(format!("'{raw}' is not a commit reference; use commit:<repo>:<sha>")))
+            };
+        }
+        let id = raw.strip_prefix(ENTITY_PREFIX).unwrap_or(raw);
+        Uuid::parse_str(id)
+            .map(|u| Self::Entity(u.to_string()))
+            .map_err(|_| invalid(format!("'{raw}' is not a valid reference; use entity:<id> or commit:<repo>:<sha>")))
+    }
+
+    fn render(&self) -> String {
+        match self {
+            Self::Entity(id) => format!("{ENTITY_PREFIX}{id}"),
+            Self::Commit(c) => format!("{COMMIT_PREFIX}{c}"),
+        }
+    }
+}
+
+fn invalid(msg: impl Into<String>) -> MemoryError {
+    MemoryError::Invalid(msg.into())
+}
+
+fn storage(context: &str, e: impl std::fmt::Display) -> MemoryError {
+    MemoryError::Storage(format!("{context}: {e}"))
+}
+
+/// Lowercased, trimmed, whitespace collapsed: two titles with the same key are the same title.
+fn title_key(title: &str) -> String {
+    title.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Accepts RFC 3339 or `YYYY-MM-DD` and returns RFC 3339.
+fn normalize_instant(what: &str, raw: &str) -> Result<String, MemoryError> {
+    let raw = raw.trim();
+    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
+        return Ok(dt.to_rfc3339());
+    }
+    if let Ok(d) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return Ok(format!("{d}T00:00:00+00:00"));
+    }
+    Err(invalid(format!("{what} '{raw}' is not a date; use YYYY-MM-DD or RFC 3339")))
+}
+
+fn object_or_empty(what: &str, v: Value) -> Result<Value, MemoryError> {
+    match v {
+        Value::Null => Ok(Value::Object(Map::new())),
+        Value::Object(_) => Ok(v),
+        _ => Err(invalid(format!("{what} must be a JSON object"))),
+    }
+}
+
+fn check_len(what: &str, s: &str, max: usize) -> Result<(), MemoryError> {
+    if s.chars().count() > max {
+        Err(invalid(format!("{what} exceeds {max} characters")))
+    } else {
+        Ok(())
+    }
+}
+
+fn check_title(title: &str) -> Result<String, MemoryError> {
+    let t = title.trim();
+    if t.is_empty() {
+        return Err(invalid("title must not be empty"));
+    }
+    check_len("title", t, MAX_TITLE_LEN)?;
+    Ok(t.to_string())
+}
+
+fn check_status(status: &str) -> Result<(), MemoryError> {
+    if STATUSES.contains(&status) {
+        Ok(())
+    } else {
+        Err(invalid(format!("invalid status '{status}'; valid: {}", STATUSES.join(", "))))
+    }
+}
+
+fn check_author(author: &str) -> Result<(), MemoryError> {
+    if AUTHORS.contains(&author) {
+        Ok(())
+    } else {
+        Err(invalid(format!("invalid author '{author}'; valid: {}", AUTHORS.join(", "))))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rows
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct EntityRow {
+    rid:             String,
+    #[serde(default)]
+    project_id:      Option<String>,
+    kind:            String,
+    #[serde(default)]
+    subtype:         Option<String>,
+    title:           String,
+    #[serde(default)]
+    summary:         String,
+    #[serde(default)]
+    content:         Option<String>,
+    status:          String,
+    confirmation:    String,
+    #[serde(default)]
+    occurred_at:     Option<SurrealDatetime>,
+    #[serde(default)]
+    origin:          Value,
+    #[serde(default)]
+    fields:          Value,
+    created_by:      String,
+    #[serde(default)]
+    created_by_name: Option<String>,
+    #[serde(default)]
+    agent_context:   Option<String>,
+    created_at:      SurrealDatetime,
+    updated_at:      SurrealDatetime,
+}
+
+impl From<EntityRow> for Entity {
+    fn from(r: EntityRow) -> Self {
+        Self {
+            id: format!("{ENTITY_PREFIX}{}", r.rid),
+            project_id: r.project_id,
+            kind: r.kind,
+            subtype: r.subtype,
+            title: r.title,
+            summary: r.summary,
+            content: r.content,
+            status: r.status,
+            confirmation: r.confirmation,
+            occurred_at: r.occurred_at.map(|d| d.0.to_rfc3339()),
+            origin: if r.origin.is_null() { json!({}) } else { r.origin },
+            fields: if r.fields.is_null() { json!({}) } else { r.fields },
+            created_by: r.created_by,
+            created_by_name: r.created_by_name,
+            agent_context: r.agent_context,
+            created_at: r.created_at.0.to_rfc3339(),
+            updated_at: r.updated_at.0.to_rfc3339(),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RelationRow {
+    rid:              String,
+    from_ref:         String,
+    to_ref:           String,
+    relation:         String,
+    asserted_by:      String,
+    #[serde(default)]
+    asserted_by_name: Option<String>,
+    confirmation:     String,
+    #[serde(default)]
+    note:             Option<String>,
+    created_at:       SurrealDatetime,
+}
+
+impl From<RelationRow> for Relation {
+    fn from(r: RelationRow) -> Self {
+        Self {
+            id: r.rid,
+            from_ref: r.from_ref,
+            to_ref: r.to_ref,
+            relation: r.relation,
+            asserted_by: r.asserted_by,
+            asserted_by_name: r.asserted_by_name,
+            confirmation: r.confirmation,
+            note: r.note,
+            created_at: r.created_at.0.to_rfc3339(),
+        }
+    }
+}
+
+const SELECT_ENTITY: &str = "SELECT *, meta::id(id) AS rid FROM entity";
+const SELECT_RELATION: &str = "SELECT *, meta::id(id) AS rid FROM entity_relation";
+
+// ---------------------------------------------------------------------------
+// Store
+// ---------------------------------------------------------------------------
+
+pub struct EntityStore {
+    db:      SurrealDb,
+    catalog: CatalogStore,
+}
+
+impl EntityStore {
+    pub fn new(db: SurrealDb) -> Self {
+        Self { catalog: CatalogStore::new(db.clone()), db }
+    }
+
+    pub fn catalog(&self) -> &CatalogStore {
+        &self.catalog
+    }
+
+    // ── Entities ─────────────────────────────────────────────────────────────
+
+    /// Creates an entity, or returns the entities that already carry the same title for the
+    /// same kind and project (unless `allow_duplicate`).
+    pub async fn create(&self, new: NewEntity, allow_duplicate: bool) -> Result<CreateOutcome, MemoryError> {
+        let title = check_title(&new.title)?;
+        check_len("summary", &new.summary, MAX_SUMMARY_LEN)?;
+        if let Some(c) = &new.content {
+            check_len("content", c, MAX_CONTENT_LEN)?;
+        }
+        let status = new.status.clone().unwrap_or_else(|| "active".to_string());
+        check_status(&status)?;
+        check_author(&new.created_by)?;
+        let origin = object_or_empty("origin", new.origin.clone())?;
+        let fields = object_or_empty("fields", new.fields.clone())?;
+        let occurred_at = new.occurred_at.as_deref().map(|d| normalize_instant("occurred_at", d)).transpose()?;
+        self.catalog.check_entity_kind(&new.kind, new.subtype.as_deref()).await?;
+
+        let key = title_key(&title);
+        if !allow_duplicate {
+            let similar = self.same_title(&new.user_id, new.project_id.as_deref(), &new.kind, &key).await?;
+            if !similar.is_empty() {
+                return Ok(CreateOutcome::Similar(similar));
+            }
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let mut sets = vec![
+            "user_id = $uid", "kind = $kind", "title = $title", "title_key = $tkey", "summary = $summary",
+            "status = $status", "confirmation = $conf", "origin = $origin", "fields = $fields",
+            "created_by = $by", "created_at = time::now()", "updated_at = time::now()",
+        ];
+        if new.project_id.is_some()      { sets.push("project_id = $pid"); }
+        if new.subtype.is_some()         { sets.push("subtype = $subtype"); }
+        if new.content.is_some()         { sets.push("content = $content"); }
+        if occurred_at.is_some()         { sets.push("occurred_at = <datetime> $occurred"); }
+        if new.created_by_name.is_some() { sets.push("created_by_name = $by_name"); }
+        if new.agent_context.is_some()   { sets.push("agent_context = $ctx"); }
+
+        let mut q = self.db
+            .query(format!(
+                "CREATE type::thing('entity', $id) SET {} RETURN NONE;
+                 {SELECT_ENTITY} WHERE id = type::thing('entity', $id)",
+                sets.join(", ")
+            ))
+            .bind(("id", id))
+            .bind(("uid", new.user_id))
+            .bind(("kind", new.kind))
+            .bind(("title", title))
+            .bind(("tkey", key))
+            .bind(("summary", new.summary))
+            .bind(("status", status))
+            .bind(("conf", new.confirmation.as_str()))
+            .bind(("origin", origin))
+            .bind(("fields", fields))
+            .bind(("by", new.created_by));
+        if let Some(v) = new.project_id      { q = q.bind(("pid", v)); }
+        if let Some(v) = new.subtype         { q = q.bind(("subtype", v)); }
+        if let Some(v) = new.content         { q = q.bind(("content", v)); }
+        if let Some(v) = occurred_at         { q = q.bind(("occurred", v)); }
+        if let Some(v) = new.created_by_name { q = q.bind(("by_name", v)); }
+        if let Some(v) = new.agent_context   { q = q.bind(("ctx", v)); }
+
+        let mut res = q.await.and_then(surrealdb::Response::check).map_err(|e| storage("create entity failed", e))?;
+        let rows: Vec<EntityRow> = res.take(1).map_err(|e| storage("create entity deserialize", e))?;
+        rows.into_iter().next().map(|r| CreateOutcome::Created(r.into()))
+            .ok_or_else(|| MemoryError::Storage("create entity returned no row".into()))
+    }
+
+    /// Non-archived entities with the same normalized title, kind and project.
+    async fn same_title(&self, user_id: &str, project_id: Option<&str>, kind: &str, key: &str) -> Result<Vec<Entity>, MemoryError> {
+        let project_clause = if project_id.is_some() { "project_id = $pid" } else { "project_id = NONE" };
+        let mut q = self.db
+            .query(format!(
+                "{SELECT_ENTITY} WHERE user_id = $uid AND kind = $kind AND title_key = $tkey
+                   AND status != 'archived' AND {project_clause} LIMIT 5"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("kind", kind.to_string()))
+            .bind(("tkey", key.to_string()));
+        if let Some(p) = project_id {
+            q = q.bind(("pid", p.to_string()));
+        }
+        let mut res = q.await.map_err(|e| storage("similar entity lookup failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("similar entity deserialize", e))?;
+        Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
+    pub async fn get(&self, user_id: &str, id: &str) -> Result<Option<Entity>, MemoryError> {
+        let Ref::Entity(uuid) = Ref::parse(id)? else {
+            return Err(invalid("that reference is not an entity"));
+        };
+        let mut res = self.db
+            .query(format!("{SELECT_ENTITY} WHERE id = type::thing('entity', $id) AND user_id = $uid"))
+            .bind(("id", uuid))
+            .bind(("uid", user_id.to_string()))
+            .await
+            .map_err(|e| storage("get entity failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("get entity deserialize", e))?;
+        Ok(rows.into_iter().next().map(Entity::from))
+    }
+
+    /// Applies a patch. `None` when the entity doesn't exist.
+    pub async fn update(&self, user_id: &str, id: &str, patch: EntityPatch) -> Result<Option<Entity>, MemoryError> {
+        let Some(current) = self.get(user_id, id).await? else { return Ok(None) };
+        let Ref::Entity(uuid) = Ref::parse(id)? else { return Ok(None) };
+
+        let title = match &patch.title {
+            Some(t) => check_title(t)?,
+            None => current.title.clone(),
+        };
+        let summary = patch.summary.clone().unwrap_or_else(|| current.summary.clone());
+        check_len("summary", &summary, MAX_SUMMARY_LEN)?;
+        let content = match patch.content.clone() {
+            Some(c) => c,
+            None => current.content.clone(),
+        };
+        if let Some(c) = &content {
+            check_len("content", c, MAX_CONTENT_LEN)?;
+        }
+        let status = patch.status.clone().unwrap_or_else(|| current.status.clone());
+        check_status(&status)?;
+        let confirmation = patch.confirmation.map_or_else(|| current.confirmation.clone(), |c| c.as_str().to_string());
+        let subtype = match patch.subtype.clone() {
+            Some(s) => s,
+            None => current.subtype.clone(),
+        };
+        if patch.subtype.is_some() {
+            self.catalog.check_entity_kind(&current.kind, subtype.as_deref()).await?;
+        }
+        let occurred_at = match patch.occurred_at.clone() {
+            Some(Some(d)) => Some(normalize_instant("occurred_at", &d)?),
+            Some(None) => None,
+            None => current.occurred_at.clone(),
+        };
+        let origin = match patch.origin.clone() {
+            Some(o) => object_or_empty("origin", o)?,
+            None => current.origin.clone(),
+        };
+        let fields = match patch.fields.clone() {
+            Some(p) => {
+                let Value::Object(changes) = object_or_empty("fields", p)? else { unreachable!() };
+                let mut merged = match current.fields.clone() {
+                    Value::Object(m) => m,
+                    _ => Map::new(),
+                };
+                for (k, v) in changes {
+                    if v.is_null() { merged.remove(&k); } else { merged.insert(k, v); }
+                }
+                Value::Object(merged)
+            }
+            None => current.fields.clone(),
+        };
+
+        let mut sets = vec![
+            "title = $title", "title_key = $tkey", "summary = $summary", "status = $status",
+            "confirmation = $conf", "origin = $origin", "fields = $fields", "updated_at = time::now()",
+        ];
+        sets.push(if subtype.is_some() { "subtype = $subtype" } else { "subtype = NONE" });
+        sets.push(if content.is_some() { "content = $content" } else { "content = NONE" });
+        sets.push(if occurred_at.is_some() { "occurred_at = <datetime> $occurred" } else { "occurred_at = NONE" });
+
+        let mut q = self.db
+            .query(format!(
+                "UPDATE type::thing('entity', $id) SET {} WHERE user_id = $uid RETURN NONE;
+                 {SELECT_ENTITY} WHERE id = type::thing('entity', $id) AND user_id = $uid",
+                sets.join(", ")
+            ))
+            .bind(("id", uuid))
+            .bind(("uid", user_id.to_string()))
+            .bind(("tkey", title_key(&title)))
+            .bind(("title", title))
+            .bind(("summary", summary))
+            .bind(("status", status))
+            .bind(("conf", confirmation))
+            .bind(("origin", origin))
+            .bind(("fields", fields));
+        if let Some(v) = subtype     { q = q.bind(("subtype", v)); }
+        if let Some(v) = content     { q = q.bind(("content", v)); }
+        if let Some(v) = occurred_at { q = q.bind(("occurred", v)); }
+        let mut res = q.await.and_then(surrealdb::Response::check).map_err(|e| storage("update entity failed", e))?;
+        let rows: Vec<EntityRow> = res.take(1).map_err(|e| storage("update entity deserialize", e))?;
+        Ok(rows.into_iter().next().map(Entity::from))
+    }
+
+    /// Deletes an entity and every relation that touches it. `false` when it doesn't exist.
+    pub async fn delete(&self, user_id: &str, id: &str) -> Result<bool, MemoryError> {
+        if self.get(user_id, id).await?.is_none() {
+            return Ok(false);
+        }
+        let reference = Ref::parse(id)?.render();
+        let Ref::Entity(uuid) = Ref::parse(id)? else { return Ok(false) };
+        self.db
+            .query(
+                "DELETE type::thing('entity', $id) WHERE user_id = $uid;
+                 DELETE entity_relation WHERE user_id = $uid AND (from_ref = $ref OR to_ref = $ref);",
+            )
+            .bind(("id", uuid))
+            .bind(("uid", user_id.to_string()))
+            .bind(("ref", reference))
+            .await
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| storage("delete entity failed", e))?;
+        Ok(true)
+    }
+
+    /// Entities matching the filter: best text match first, otherwise most recently updated.
+    pub async fn list(&self, filter: EntityFilter) -> Result<Vec<Entity>, MemoryError> {
+        let mut clauses = vec!["user_id = $uid".to_string()];
+        match (&filter.project_id, filter.with_global) {
+            (Some(_), true)  => clauses.push("(project_id = $pid OR project_id = NONE)".into()),
+            (Some(_), false) => clauses.push("project_id = $pid".into()),
+            (None, _)        => {}
+        }
+        if filter.kind.is_some()         { clauses.push("kind = $kind".into()); }
+        if filter.subtype.is_some()      { clauses.push("subtype = $subtype".into()); }
+        if filter.confirmation.is_some() { clauses.push("confirmation = $conf".into()); }
+        clauses.push(if filter.status.is_some() { "status = $status".into() } else { "status != 'archived'".into() });
+        let since = filter.since.as_deref().map(|s| normalize_instant("since", s)).transpose()?;
+        if since.is_some() { clauses.push("updated_at >= <datetime> $since".into()); }
+        let text = filter.text.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        if text.is_some() {
+            clauses.push("(title @1@ $q OR summary @2@ $q OR content @3@ $q)".into());
+        }
+        let limit = filter.limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT);
+        let (select, order) = if text.is_some() {
+            ("SELECT *, meta::id(id) AS rid, search::score(1) + search::score(2) + search::score(3) AS _score FROM entity", "_score DESC")
+        } else {
+            (SELECT_ENTITY, "updated_at DESC")
+        };
+        let sql = format!("{select} WHERE {} ORDER BY {order} LIMIT {limit}", clauses.join(" AND "));
+
+        let mut q = self.db.query(sql).bind(("uid", filter.user_id.clone()));
+        if let Some(v) = filter.project_id   { q = q.bind(("pid", v)); }
+        if let Some(v) = filter.kind         { q = q.bind(("kind", v)); }
+        if let Some(v) = filter.subtype      { q = q.bind(("subtype", v)); }
+        if let Some(v) = filter.confirmation { q = q.bind(("conf", v.as_str())); }
+        if let Some(v) = filter.status       { q = q.bind(("status", v)); }
+        if let Some(v) = since               { q = q.bind(("since", v)); }
+        if let Some(v) = text                { q = q.bind(("q", v.to_string())); }
+        let mut res = q.await.map_err(|e| storage("list entities failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("list entities deserialize", e))?;
+        Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
+    // ── Relations ────────────────────────────────────────────────────────────
+
+    /// Connects two things. Returns the relation and whether it was created now (`false` when
+    /// the same connection already existed; a confirmed assertion upgrades a suggested one).
+    pub async fn add_relation(&self, new: NewRelation) -> Result<(Relation, bool), MemoryError> {
+        check_author(&new.asserted_by)?;
+        if let Some(n) = &new.note {
+            check_len("note", n, MAX_NOTE_LEN)?;
+        }
+        let from = Ref::parse(&new.from)?;
+        let to = Ref::parse(&new.to)?;
+        if from == to {
+            return Err(invalid("a thing cannot be related to itself"));
+        }
+        let rel_type = self.catalog.relation_type(&new.relation).await?.ok_or_else(|| {
+            invalid(format!("unknown relation '{}'; see catalog_list for the valid ones", new.relation))
+        })?;
+
+        let (from_kind, from_project) = self.kind_of(&new.user_id, &from).await?;
+        let (to_kind, to_project) = self.kind_of(&new.user_id, &to).await?;
+        if !rel_type.allows(&from_kind, &to_kind) {
+            return Err(invalid(format!(
+                "'{}' cannot connect a {from_kind} to a {to_kind}; it allows: {}",
+                rel_type.name, rel_type.pairs.join(", ")
+            )));
+        }
+        if rel_type.name == "part_of" {
+            if let (Ref::Entity(f), Ref::Entity(t)) = (&from, &to) {
+                if self.is_ancestor_by_part_of(&new.user_id, f, t).await? {
+                    return Err(invalid("that would make a thing part of itself through a cycle of 'part_of'"));
+                }
+            }
+        }
+
+        let (from_ref, to_ref) = (from.render(), to.render());
+        if let Some(existing) = self.find_relation(&new.user_id, &from_ref, &to_ref, &new.relation).await? {
+            if new.confirmation == Confirmation::Confirmed && existing.confirmation == Confirmation::Suggested.as_str() {
+                self.set_relation_confirmation(&new.user_id, &existing.id, Confirmation::Confirmed).await?;
+                let upgraded = self.find_relation(&new.user_id, &from_ref, &to_ref, &new.relation).await?.unwrap_or(existing);
+                return Ok((upgraded, false));
+            }
+            return Ok((existing, false));
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let project = from_project.or(to_project);
+        let mut sets = vec![
+            "user_id = $uid", "from_ref = $from", "to_ref = $to", "relation = $rel", "asserted_by = $by",
+            "confirmation = $conf", "created_at = time::now()",
+        ];
+        if project.is_some()               { sets.push("project_id = $pid"); }
+        if new.asserted_by_name.is_some()  { sets.push("asserted_by_name = $by_name"); }
+        if new.note.is_some()              { sets.push("note = $note"); }
+        let mut q = self.db
+            .query(format!(
+                "CREATE type::thing('entity_relation', $id) SET {} RETURN NONE;
+                 {SELECT_RELATION} WHERE id = type::thing('entity_relation', $id)",
+                sets.join(", ")
+            ))
+            .bind(("id", id))
+            .bind(("uid", new.user_id))
+            .bind(("from", from_ref))
+            .bind(("to", to_ref))
+            .bind(("rel", new.relation))
+            .bind(("by", new.asserted_by))
+            .bind(("conf", new.confirmation.as_str()));
+        if let Some(v) = project           { q = q.bind(("pid", v)); }
+        if let Some(v) = new.asserted_by_name { q = q.bind(("by_name", v)); }
+        if let Some(v) = new.note          { q = q.bind(("note", v)); }
+        let mut res = q.await.and_then(surrealdb::Response::check).map_err(|e| storage("add relation failed", e))?;
+        let rows: Vec<RelationRow> = res.take(1).map_err(|e| storage("add relation deserialize", e))?;
+        let relation = rows.into_iter().next().map(Relation::from)
+            .ok_or_else(|| MemoryError::Storage("add relation returned no row".into()))?;
+        Ok((relation, true))
+    }
+
+    pub async fn remove_relation(&self, user_id: &str, id: &str) -> Result<bool, MemoryError> {
+        let Some(uuid) = self.relation_uuid(user_id, id).await? else { return Ok(false) };
+        self.db
+            .query("DELETE type::thing('entity_relation', $id) WHERE user_id = $uid")
+            .bind(("id", uuid))
+            .bind(("uid", user_id.to_string()))
+            .await
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| storage("remove relation failed", e))?;
+        Ok(true)
+    }
+
+    pub async fn set_relation_confirmation(&self, user_id: &str, id: &str, confirmation: Confirmation) -> Result<bool, MemoryError> {
+        let Some(uuid) = self.relation_uuid(user_id, id).await? else { return Ok(false) };
+        self.db
+            .query("UPDATE type::thing('entity_relation', $id) SET confirmation = $conf WHERE user_id = $uid RETURN NONE")
+            .bind(("id", uuid))
+            .bind(("uid", user_id.to_string()))
+            .bind(("conf", confirmation.as_str()))
+            .await
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| storage("confirm relation failed", e))?;
+        Ok(true)
+    }
+
+    /// The id of a relation of this user, when it exists.
+    async fn relation_uuid(&self, user_id: &str, id: &str) -> Result<Option<String>, MemoryError> {
+        let Ok(uuid) = Uuid::parse_str(id.trim()) else { return Ok(None) };
+        let mut res = self.db
+            .query("SELECT VALUE meta::id(id) FROM entity_relation WHERE id = type::thing('entity_relation', $id) AND user_id = $uid")
+            .bind(("id", uuid.to_string()))
+            .bind(("uid", user_id.to_string()))
+            .await
+            .map_err(|e| storage("relation lookup failed", e))?;
+        let found: Vec<String> = res.take(0).map_err(|e| storage("relation lookup deserialize", e))?;
+        Ok(found.into_iter().next())
+    }
+
+    /// Every relation that starts or ends at `reference`.
+    pub async fn relations_of(&self, user_id: &str, reference: &str) -> Result<Vec<Relation>, MemoryError> {
+        let reference = Ref::parse(reference)?.render();
+        let mut res = self.db
+            .query(format!(
+                "{SELECT_RELATION} WHERE user_id = $uid AND ended_at = NONE
+                   AND (from_ref = $ref OR to_ref = $ref) ORDER BY created_at DESC"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("ref", reference))
+            .await
+            .map_err(|e| storage("relations lookup failed", e))?;
+        let rows: Vec<RelationRow> = res.take(0).map_err(|e| storage("relations deserialize", e))?;
+        Ok(rows.into_iter().map(Relation::from).collect())
+    }
+
+    /// The connections of an entity, each with the entity at the other end.
+    pub async fn connections(&self, user_id: &str, id: &str) -> Result<Vec<Connection>, MemoryError> {
+        let reference = Ref::parse(id)?.render();
+        let relations = self.relations_of(user_id, &reference).await?;
+        let others: Vec<String> = relations.iter()
+            .map(|r| if r.from_ref == reference { r.to_ref.clone() } else { r.from_ref.clone() })
+            .filter_map(|r| r.strip_prefix(ENTITY_PREFIX).map(str::to_string))
+            .collect::<HashSet<_>>().into_iter().collect();
+        let entities = self.entities_by_ids(user_id, &others).await?;
+        Ok(relations.into_iter().map(|relation| {
+            let outgoing = relation.from_ref == reference;
+            let other_ref = if outgoing { relation.to_ref.clone() } else { relation.from_ref.clone() };
+            let other = entities.iter().find(|e| e.id == other_ref).cloned();
+            Connection { relation, direction: if outgoing { Direction::Outgoing } else { Direction::Incoming }, other_ref, other }
+        }).collect())
+    }
+
+    async fn entities_by_ids(&self, user_id: &str, ids: &[String]) -> Result<Vec<Entity>, MemoryError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut res = self.db
+            .query(format!("{SELECT_ENTITY} WHERE user_id = $uid AND meta::id(id) IN $ids"))
+            .bind(("uid", user_id.to_string()))
+            .bind(("ids", ids.to_vec()))
+            .await
+            .map_err(|e| storage("entities by id failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("entities by id deserialize", e))?;
+        Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
+    /// The kind of what a reference points at, and its project. A commit is a kind of its own.
+    async fn kind_of(&self, user_id: &str, reference: &Ref) -> Result<(String, Option<String>), MemoryError> {
+        match reference {
+            Ref::Commit(_) => Ok((KIND_COMMIT.to_string(), None)),
+            Ref::Entity(id) => {
+                let e = self.get(user_id, id).await?
+                    .ok_or_else(|| MemoryError::NotFound(format!("entity '{ENTITY_PREFIX}{id}' not found")))?;
+                Ok((e.kind, e.project_id))
+            }
+        }
+    }
+
+    async fn find_relation(&self, user_id: &str, from_ref: &str, to_ref: &str, relation: &str) -> Result<Option<Relation>, MemoryError> {
+        let mut res = self.db
+            .query(format!(
+                "{SELECT_RELATION} WHERE user_id = $uid AND from_ref = $from AND to_ref = $to
+                   AND relation = $rel AND ended_at = NONE LIMIT 1"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("from", from_ref.to_string()))
+            .bind(("to", to_ref.to_string()))
+            .bind(("rel", relation.to_string()))
+            .await
+            .map_err(|e| storage("find relation failed", e))?;
+        let rows: Vec<RelationRow> = res.take(0).map_err(|e| storage("find relation deserialize", e))?;
+        Ok(rows.into_iter().next().map(Relation::from))
+    }
+
+    /// Whether adding `from part_of to` would close a cycle: is `from` reachable by following
+    /// `part_of` upwards from `to`?
+    async fn is_ancestor_by_part_of(&self, user_id: &str, from: &str, to: &str) -> Result<bool, MemoryError> {
+        let target = format!("{ENTITY_PREFIX}{from}");
+        let mut frontier = vec![format!("{ENTITY_PREFIX}{to}")];
+        let mut seen: HashSet<String> = HashSet::new();
+        for _ in 0..MAX_PART_OF_DEPTH {
+            if frontier.is_empty() {
+                break;
+            }
+            let mut res = self.db
+                .query("SELECT VALUE to_ref FROM entity_relation WHERE user_id = $uid AND relation = 'part_of' AND ended_at = NONE AND from_ref IN $refs")
+                .bind(("uid", user_id.to_string()))
+                .bind(("refs", frontier.clone()))
+                .await
+                .map_err(|e| storage("part_of walk failed", e))?;
+            let parents: Vec<String> = res.take(0).map_err(|e| storage("part_of walk deserialize", e))?;
+            if parents.contains(&target) {
+                return Ok(true);
+            }
+            frontier = parents.into_iter().filter(|p| seen.insert(p.clone())).collect();
+        }
+        Ok(false)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surreal_db::open_surreal_connection;
+    use tempfile::TempDir;
+
+    const UID: &str = "u";
+    const PID: &str = "p1";
+
+    async fn store() -> (TempDir, EntityStore) {
+        let dir = TempDir::new().unwrap();
+        let s = EntityStore::new(open_surreal_connection(dir.path()).await.unwrap());
+        s.catalog().seed().await.unwrap();
+        (dir, s)
+    }
+
+    fn new_entity(kind: &str, title: &str) -> NewEntity {
+        NewEntity {
+            user_id: UID.into(), project_id: Some(PID.into()), kind: kind.into(), subtype: None,
+            title: title.into(), summary: String::new(), content: None, status: None,
+            confirmation: Confirmation::Confirmed, occurred_at: None, origin: json!({}), fields: json!({}),
+            created_by: "agent".into(), created_by_name: Some("Claude".into()), agent_context: None,
+        }
+    }
+
+    async fn save(s: &EntityStore, kind: &str, title: &str) -> Entity {
+        match s.create(new_entity(kind, title), false).await.unwrap() {
+            CreateOutcome::Created(e) => e,
+            CreateOutcome::Similar(_) => panic!("unexpected duplicate of {title}"),
+        }
+    }
+
+    fn rel(from: &Entity, relation: &str, to: &str) -> NewRelation {
+        NewRelation {
+            user_id: UID.into(), from: from.id.clone(), to: to.into(), relation: relation.into(),
+            asserted_by: "agent".into(), asserted_by_name: Some("Claude".into()),
+            confirmation: Confirmation::Confirmed, note: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_entity_is_created_read_back_and_private_to_its_user() {
+        let (_d, s) = store().await;
+        let mut n = new_entity("source", "Monday planning");
+        n.subtype = Some("meeting".into());
+        n.summary = "We agreed on the weighted score".into();
+        n.occurred_at = Some("2026-11-17".into());
+        n.origin = json!({ "kind": "file", "ref": "docs/acta-lunes.md" });
+        n.fields = json!({ "participants": ["Ana", "Luis"] });
+        let CreateOutcome::Created(e) = s.create(n, false).await.unwrap() else { panic!("not created") };
+
+        assert!(e.id.starts_with("entity:"));
+        assert_eq!((e.kind.as_str(), e.subtype.as_deref()), ("source", Some("meeting")));
+        assert_eq!(e.status, "active");
+        assert_eq!(e.confirmation, "confirmed");
+        assert!(e.occurred_at.as_deref().unwrap().starts_with("2026-11-17"));
+        assert_eq!(e.origin["ref"], "docs/acta-lunes.md");
+        assert_eq!(e.fields["participants"][1], "Luis");
+
+        let got = s.get(UID, &e.id).await.unwrap().unwrap();
+        assert_eq!(got.title, "Monday planning");
+        assert!(s.get("someone-else", &e.id).await.unwrap().is_none(), "scoped to the user");
+        assert!(s.get(UID, "entity:00000000-0000-0000-0000-000000000000").await.unwrap().is_none());
+        assert!(s.get(UID, "nonsense").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn bad_input_is_refused_before_anything_is_stored() {
+        let (_d, s) = store().await;
+        assert!(s.create(new_entity("note", "x"), false).await.is_err(), "unknown kind");
+        let mut sub = new_entity("decision", "x");
+        sub.subtype = Some("big".into());
+        assert!(s.create(sub, false).await.is_err(), "unknown subtype");
+        assert!(s.create(new_entity("decision", "   "), false).await.is_err(), "empty title");
+        assert!(s.create(new_entity("decision", &"t".repeat(MAX_TITLE_LEN + 1)), false).await.is_err());
+        let mut bad_status = new_entity("decision", "x");
+        bad_status.status = Some("done".into());
+        assert!(s.create(bad_status, false).await.is_err());
+        let mut bad_date = new_entity("decision", "x");
+        bad_date.occurred_at = Some("last tuesday".into());
+        assert!(s.create(bad_date, false).await.is_err());
+        let mut bad_fields = new_entity("decision", "x");
+        bad_fields.fields = json!(["not", "an", "object"]);
+        assert!(s.create(bad_fields, false).await.is_err());
+        let mut bad_author = new_entity("decision", "x");
+        bad_author.created_by = "robot".into();
+        assert!(s.create(bad_author, false).await.is_err());
+        assert!(s.list(EntityFilter { user_id: UID.into(), ..Default::default() }).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_title_returns_the_existing_entity_unless_insisted() {
+        let (_d, s) = store().await;
+        let first = save(&s, "decision", "Use weighted score").await;
+
+        let CreateOutcome::Similar(similar) = s.create(new_entity("decision", "  use  WEIGHTED score "), false).await.unwrap() else {
+            panic!("expected the existing one")
+        };
+        assert_eq!(similar.len(), 1);
+        assert_eq!(similar[0].id, first.id);
+
+        save(&s, "idea", "Use weighted score").await; // another kind is not a duplicate
+        let mut other_project = new_entity("decision", "Use weighted score");
+        other_project.project_id = Some("p2".into());
+        assert!(matches!(s.create(other_project, false).await.unwrap(), CreateOutcome::Created(_)));
+
+        assert!(matches!(s.create(new_entity("decision", "Use weighted score"), true).await.unwrap(), CreateOutcome::Created(_)));
+
+        s.update(UID, &first.id, EntityPatch { status: Some("archived".into()), ..Default::default() }).await.unwrap();
+        let remaining = s.same_title(UID, Some(PID), "decision", "use weighted score").await.unwrap();
+        assert_eq!(remaining.len(), 1, "an archived entity does not count; the forced copy does");
+    }
+
+    #[tokio::test]
+    async fn an_update_changes_only_what_it_names_and_merges_fields() {
+        let (_d, s) = store().await;
+        let mut n = new_entity("decision", "Use weighted score");
+        n.summary = "Rules were brittle".into();
+        n.content = Some("long text".into());
+        n.fields = json!({ "rationale": "rules were brittle", "priority": "high" });
+        let CreateOutcome::Created(e) = s.create(n, false).await.unwrap() else { panic!() };
+
+        let updated = s.update(UID, &e.id, EntityPatch {
+            summary: Some("Rules were brittle and slow".into()),
+            fields: Some(json!({ "priority": null, "alternatives": ["rules"] })),
+            content: Some(None),
+            occurred_at: Some(Some("2026-11-20".into())),
+            ..Default::default()
+        }).await.unwrap().unwrap();
+        assert_eq!(updated.title, "Use weighted score");
+        assert_eq!(updated.summary, "Rules were brittle and slow");
+        assert_eq!(updated.content, None, "cleared");
+        assert_eq!(updated.fields["rationale"], "rules were brittle", "untouched field stays");
+        assert!(updated.fields.get("priority").is_none(), "null removes a field");
+        assert_eq!(updated.fields["alternatives"][0], "rules");
+        assert!(updated.occurred_at.unwrap().starts_with("2026-11-20"));
+        assert!(updated.updated_at >= e.updated_at);
+
+        assert!(s.update(UID, &e.id, EntityPatch { status: Some("nope".into()), ..Default::default() }).await.is_err());
+        assert!(s.update(UID, &e.id, EntityPatch { subtype: Some(Some("big".into())), ..Default::default() }).await.is_err());
+        assert!(s.update("other", &e.id, EntityPatch::default()).await.unwrap().is_none());
+
+        let confirmed = s.update(UID, &e.id, EntityPatch { confirmation: Some(Confirmation::Suggested), ..Default::default() }).await.unwrap().unwrap();
+        assert_eq!(confirmed.confirmation, "suggested");
+    }
+
+    #[tokio::test]
+    async fn listing_filters_searches_and_hides_archived() {
+        let (_d, s) = store().await;
+        let mut a = new_entity("decision", "Use weighted score");
+        a.summary = "Candidates are ranked by distance".into();
+        s.create(a, false).await.unwrap();
+        let b = save(&s, "task", "Tune the weights").await;
+        let mut person = new_entity("person", "Ana");
+        person.project_id = None;
+        s.create(person, false).await.unwrap();
+        let mut sug = new_entity("idea", "Maybe a heatmap");
+        sug.confirmation = Confirmation::Suggested;
+        s.create(sug, false).await.unwrap();
+        s.update(UID, &b.id, EntityPatch { status: Some("archived".into()), ..Default::default() }).await.unwrap();
+
+        let f = |mut f: EntityFilter| { f.user_id = UID.into(); f };
+        let titles = |v: Vec<Entity>| v.into_iter().map(|e| e.title).collect::<Vec<_>>();
+
+        let all = s.list(f(EntityFilter { project_id: Some(PID.into()), ..Default::default() })).await.unwrap();
+        assert_eq!(all.len(), 2, "archived and global entities are left out: {:?}", titles(all));
+        let with_global = s.list(f(EntityFilter { project_id: Some(PID.into()), with_global: true, ..Default::default() })).await.unwrap();
+        assert_eq!(with_global.len(), 3);
+        let archived = s.list(f(EntityFilter { status: Some("archived".into()), ..Default::default() })).await.unwrap();
+        assert_eq!(titles(archived), vec!["Tune the weights"]);
+        let ideas = s.list(f(EntityFilter { kind: Some("idea".into()), confirmation: Some(Confirmation::Suggested), ..Default::default() })).await.unwrap();
+        assert_eq!(titles(ideas), vec!["Maybe a heatmap"]);
+
+        let by_title = s.list(f(EntityFilter { text: Some("weighted".into()), ..Default::default() })).await.unwrap();
+        assert_eq!(titles(by_title), vec!["Use weighted score"]);
+        let by_summary = s.list(f(EntityFilter { text: Some("distance".into()), ..Default::default() })).await.unwrap();
+        assert_eq!(titles(by_summary), vec!["Use weighted score"], "the summary is searched too");
+        let nothing = s.list(f(EntityFilter { text: Some("zebra".into()), ..Default::default() })).await.unwrap();
+        assert!(nothing.is_empty());
+
+        let future = s.list(f(EntityFilter { since: Some("2999-01-01".into()), ..Default::default() })).await.unwrap();
+        assert!(future.is_empty());
+        let past = s.list(f(EntityFilter { since: Some("2000-01-01".into()), limit: Some(1), ..Default::default() })).await.unwrap();
+        assert_eq!(past.len(), 1);
+        assert!(s.list(EntityFilter { user_id: "other".into(), ..Default::default() }).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_relation_must_connect_kinds_its_type_allows() {
+        let (_d, s) = store().await;
+        let decision = save(&s, "decision", "Use weighted score").await;
+        let module = save(&s, "component", "Auto assignment").await;
+        let meeting = save(&s, "source", "Monday planning").await;
+
+        let (r, created) = s.add_relation(rel(&decision, "affects", &module.id)).await.unwrap();
+        assert!(created);
+        assert_eq!((r.relation.as_str(), r.asserted_by.as_str(), r.confirmation.as_str()), ("affects", "agent", "confirmed"));
+        s.add_relation(rel(&decision, "came_from", &meeting.id)).await.unwrap();
+
+        let wrong = s.add_relation(rel(&module, "affects", &decision.id)).await.unwrap_err().to_string();
+        assert!(wrong.contains("decision>component"), "the error says what is allowed: {wrong}");
+        assert!(s.add_relation(rel(&decision, "likes", &module.id)).await.is_err(), "unknown relation");
+        assert!(s.add_relation(rel(&decision, "affects", &decision.id)).await.is_err(), "self");
+        assert!(s.add_relation(rel(&decision, "affects", "entity:00000000-0000-0000-0000-000000000000")).await.is_err(), "missing target");
+        assert!(s.add_relation(rel(&decision, "affects", "garbage")).await.is_err());
+        let mut other_user = rel(&decision, "affects", &module.id);
+        other_user.user_id = "other".into();
+        assert!(s.add_relation(other_user).await.is_err(), "another user's entities are invisible");
+        let mut bad_author = rel(&decision, "affects", &module.id);
+        bad_author.asserted_by = "robot".into();
+        assert!(s.add_relation(bad_author).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn the_same_connection_is_stored_once_and_a_confirmation_upgrades_a_suggestion() {
+        let (_d, s) = store().await;
+        let decision = save(&s, "decision", "Use weighted score").await;
+        let module = save(&s, "component", "Auto assignment").await;
+
+        let mut suggested = rel(&decision, "affects", &module.id);
+        suggested.confirmation = Confirmation::Suggested;
+        let (first, created) = s.add_relation(suggested).await.unwrap();
+        assert!(created);
+        assert_eq!(first.confirmation, "suggested");
+
+        let (again, created) = s.add_relation(rel(&decision, "affects", &module.id)).await.unwrap();
+        assert!(!created, "no second copy");
+        assert_eq!(again.id, first.id);
+        assert_eq!(again.confirmation, "confirmed", "the person's confirmation wins");
+        assert_eq!(s.relations_of(UID, &decision.id).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_commit_can_be_attached_to_anything_with_related_to() {
+        let (_d, s) = store().await;
+        let err = save(&s, "error", "Score ignores candidates without location").await;
+        let commit = "commit:albi:3f2a9c1d";
+
+        let (r, _) = s.add_relation(rel(&err, "related_to", commit)).await.unwrap();
+        assert_eq!(r.to_ref, commit);
+        assert!(s.add_relation(rel(&err, "affects", commit)).await.is_err(), "only related_to accepts a commit");
+        assert!(s.add_relation(rel(&err, "related_to", "commit:x")).await.is_err(), "too short to be a commit");
+
+        let connections = s.connections(UID, &err.id).await.unwrap();
+        assert_eq!(connections.len(), 1);
+        assert_eq!(connections[0].direction, Direction::Outgoing);
+        assert_eq!(connections[0].other_ref, commit);
+        assert!(connections[0].other.is_none(), "a commit is not an entity");
+        let from_the_commit_side = s.relations_of(UID, commit).await.unwrap();
+        assert_eq!(from_the_commit_side.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn part_of_may_not_form_a_cycle() {
+        let (_d, s) = store().await;
+        let product = save(&s, "component", "Product").await;
+        let assignment = save(&s, "component", "Auto assignment").await;
+        let score = save(&s, "component", "Weighted score").await;
+
+        s.add_relation(rel(&score, "part_of", &assignment.id)).await.unwrap();
+        s.add_relation(rel(&assignment, "part_of", &product.id)).await.unwrap();
+        let cycle = s.add_relation(rel(&product, "part_of", &score.id)).await.unwrap_err().to_string();
+        assert!(cycle.contains("cycle"), "{cycle}");
+        assert!(s.add_relation(rel(&product, "part_of", &product.id)).await.is_err());
+        s.add_relation(rel(&score, "depends_on", &product.id)).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn connections_show_both_directions_with_the_entity_at_the_other_end() {
+        let (_d, s) = store().await;
+        let decision = save(&s, "decision", "Use weighted score").await;
+        let module = save(&s, "component", "Auto assignment").await;
+        let ana = save(&s, "person", "Ana").await;
+        s.add_relation(rel(&decision, "affects", &module.id)).await.unwrap();
+        s.add_relation(rel(&decision, "decided_by", &ana.id)).await.unwrap();
+
+        let of_decision = s.connections(UID, &decision.id).await.unwrap();
+        assert_eq!(of_decision.len(), 2);
+        assert!(of_decision.iter().all(|c| c.direction == Direction::Outgoing));
+        let names: HashSet<String> = of_decision.iter().filter_map(|c| c.other.as_ref().map(|e| e.title.clone())).collect();
+        assert_eq!(names, HashSet::from(["Auto assignment".to_string(), "Ana".to_string()]));
+
+        let of_module = s.connections(UID, &module.id).await.unwrap();
+        assert_eq!(of_module.len(), 1);
+        assert_eq!(of_module[0].direction, Direction::Incoming);
+        assert_eq!(of_module[0].other.as_ref().unwrap().title, "Use weighted score");
+        assert!(s.connections("other", &module.id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn deleting_an_entity_removes_its_relations_and_a_relation_can_be_removed_alone() {
+        let (_d, s) = store().await;
+        let decision = save(&s, "decision", "Use weighted score").await;
+        let module = save(&s, "component", "Auto assignment").await;
+        let (r, _) = s.add_relation(rel(&decision, "affects", &module.id)).await.unwrap();
+
+        assert!(!s.remove_relation("other", &r.id).await.unwrap(), "scoped to the user");
+        assert!(s.remove_relation(UID, &r.id).await.unwrap());
+        assert!(!s.remove_relation(UID, &r.id).await.unwrap(), "already gone");
+        assert!(s.connections(UID, &module.id).await.unwrap().is_empty());
+
+        s.add_relation(rel(&decision, "affects", &module.id)).await.unwrap();
+        assert!(!s.delete("other", &decision.id).await.unwrap());
+        assert!(s.delete(UID, &decision.id).await.unwrap());
+        assert!(!s.delete(UID, &decision.id).await.unwrap());
+        assert!(s.get(UID, &decision.id).await.unwrap().is_none());
+        assert!(s.connections(UID, &module.id).await.unwrap().is_empty(), "the relation went with it");
+    }
+}

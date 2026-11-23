@@ -17,6 +17,8 @@ pub mod person_store;
 pub mod activity_store;
 pub mod review_store;
 pub mod knowledge_store;
+pub mod catalog;
+pub mod entity_store;
 pub mod app_settings;
 pub mod embedding;
 
@@ -38,6 +40,12 @@ pub use project_roots::{NewProjectRoot, ProjectRoot, ProjectRootPatch, RootRole}
 pub use activity_store::{
     ActivityEvent, ActivityFilter, ActivityStore, GitBranch, ImportState, NewActivityEvent,
     ACTIVITY_KIND_COMMIT, ACTIVITY_KIND_MERGE,
+};
+// `catalog::RelationType` is used by path until the old knowledge store (and its RelationType) goes.
+pub use catalog::{CatalogStore, EntityType, ANY_KIND, KIND_COMMIT};
+pub use entity_store::{
+    Confirmation, Connection, CreateOutcome, Direction, Entity, EntityFilter, EntityPatch, EntityStore, NewEntity,
+    NewRelation, Relation,
 };
 pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};
