@@ -132,34 +132,28 @@ function syncActive(
 const PROJECT_DESKTOP_TOP = 48;
 const PROJECT_DESKTOP_BOTTOM = 110;
 const PROJECT_DESKTOP_GAP = 16;
-/** Share of the width given to the Kanban; the Knowledge graph gets the rest. */
-const PROJECT_DESKTOP_KANBAN_SHARE = 0.6;
 
 /**
- * A new project desktop: the project's Kanban next to its knowledge graph. Both widgets
- * read the project from the desktop, so they need no config of their own.
+ * A new project desktop: one terminal that fills it. The terminal reads the project from the
+ * desktop and opens in the project's folder, so it needs no config of its own.
  */
 function makeProjectCanvas(id: string, projectId: string, projectName: string): CanvasTab {
   const width = typeof window !== "undefined" ? window.innerWidth : 1440;
   const height = typeof window !== "undefined" ? window.innerHeight : 900;
   const usableH = Math.max(320, height - PROJECT_DESKTOP_TOP - PROJECT_DESKTOP_BOTTOM);
-  const kanbanW = Math.round((width - PROJECT_DESKTOP_GAP * 3) * PROJECT_DESKTOP_KANBAN_SHARE);
-  const graphW = width - PROJECT_DESKTOP_GAP * 3 - kanbanW;
-  const widget = (type: string, x: number, w: number, z: number): WidgetRecord => ({
-    id: uid(), type,
-    pos: [x, PROJECT_DESKTOP_TOP], size: [w, usableH],
-    zIndex: z, minimized: false, maximized: false, savedRect: null, config: {},
-  });
+  const terminal: WidgetRecord = {
+    id: uid(), type: "terminal",
+    pos: [PROJECT_DESKTOP_GAP, PROJECT_DESKTOP_TOP],
+    size: [width - PROJECT_DESKTOP_GAP * 2, usableH],
+    zIndex: 11, minimized: false, maximized: false, savedRect: null, config: {},
+  };
   return {
     id,
     label: projectName,
     projectId,
-    widgets: [
-      widget("kanban", PROJECT_DESKTOP_GAP, kanbanW, 11),
-      widget("knowledge", PROJECT_DESKTOP_GAP * 2 + kanbanW, graphW, 12),
-    ],
+    widgets: [terminal],
     viewport: { x: 0, y: 0, zoom: 1 },
-    maxZ: 12,
+    maxZ: 11,
   };
 }
 

@@ -4,6 +4,7 @@ import { useDesktopStore }  from "../canvas/layout/store";
 import { registry }         from "../canvas/registry/registry";
 import { useClickOutside }  from "../hooks/useClickOutside";
 import { useProjects }      from "../lib/hooks/useProjects";
+import { NewProjectDialog } from "./NewProjectDialog";
 import "./CanvasTabs.css";
 
 interface ContextMenu {
@@ -34,7 +35,8 @@ export function CanvasTabs() {
     switchCanvas, addCanvas, closeCanvas, renameCanvas, setBackgroundWidget,
     openProjectDesktop, syncProjectDesktops,
   } = useDesktopStore();
-  const { items: projects, loaded: projectsLoaded } = useProjects();
+  const { items: projects, loaded: projectsLoaded, create: createProject } = useProjects();
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
 
   // Closed project desktops keep their layout but leave the tab bar.
   const canvases = allCanvases.filter(c => !c.hidden);
@@ -160,6 +162,9 @@ export function CanvasTabs() {
 
       {addMenu && createPortal(
         <div ref={addMenuRef} className="ct-context-menu ct-add-menu" style={menuPos(addMenu.x, addMenu.y)}>
+          <button className="ct-menu-item" onClick={() => { setNewProjectOpen(true); setAddMenu(null); }}>
+            Nuevo proyecto…
+          </button>
           <button className="ct-menu-item" onClick={() => { addCanvas(); setAddMenu(null); }}>
             Nuevo escritorio libre
           </button>
@@ -187,6 +192,16 @@ export function CanvasTabs() {
           )}
         </div>,
         document.body,
+      )}
+
+      {newProjectOpen && (
+        <NewProjectDialog
+          onCreate={createProject}
+          // Created through this component's own project list, so the new desktop is never
+          // mistaken for the desktop of a deleted project.
+          onCreated={project => openProjectDesktop(project.id, project.name)}
+          onClose={() => setNewProjectOpen(false)}
+        />
       )}
 
       {ctx && createPortal(

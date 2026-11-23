@@ -144,9 +144,14 @@ function buildXtermTheme(theme: Theme): ITheme {
 
 const DRAG_IDLE: DragState = { active: false, x: 0, y: 0, text: "" };
 
+/**
+ * `projectId`: the shell starts in that project's folder (the server resolves the id; the
+ * client never sends a path). `null` keeps the default shell location.
+ */
 export function useTerminal(
   containerRef: RefObject<HTMLDivElement | null>,
   onDrop: (text: string, x: number, y: number) => void,
+  projectId: string | null = null,
 ): UseTerminalResult {
   const [status, setStatus]             = useState<TerminalStatus>("connecting");
   const [exitCode, setExitCode]         = useState<number | null>(null);
@@ -160,6 +165,9 @@ export function useTerminal(
   const wsRef            = useRef<WebSocket | null>(null);
   const pendingCmdRef    = useRef<string | null>(null);
   onDropRef.current = onDrop;
+  // Read when a session opens, so a project change never tears down a running shell.
+  const projectIdRef     = useRef(projectId);
+  projectIdRef.current = projectId;
 
   const clearSelection = () => {
     termRef.current?.clearSelection();
@@ -238,7 +246,10 @@ export function useTerminal(
     termRef.current = term;
 
     // ── WebSocket ──────────────────────────────────────────────────────────────
-    const wsUrl = SERVER_URL.replace(/^http/, "ws") + "/api/v1/terminal/ws";
+    const query = projectIdRef.current
+      ? `?project_id=${encodeURIComponent(projectIdRef.current)}`
+      : "";
+    const wsUrl = SERVER_URL.replace(/^http/, "ws") + "/api/v1/terminal/ws" + query;
     const ws    = new WebSocket(wsUrl);
     ws.binaryType = "arraybuffer";
     wsRef.current = ws;

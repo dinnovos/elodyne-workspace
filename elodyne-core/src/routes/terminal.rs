@@ -1,6 +1,8 @@
 // Terminal — PTY WebSocket bridge.
 //
-//   GET /api/v1/terminal/ws   WebSocket — one PTY session per connection
+//   GET /api/v1/terminal/ws[?project_id=<id>]
+//       WebSocket — one PTY session per connection. With a project id the shell starts in that
+//       project's primary folder; the client sends an id, never a path.
 //
 // Messages (frontend → backend, JSON text frames):
 //   { "type": "input",  "data": "<string>" }   keyboard input
@@ -12,12 +14,17 @@
 //   { "type": "error", "message": "..." }
 
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use elodyne_memory::{Project, RootRole};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant, sleep_until};
@@ -60,10 +67,33 @@ enum ServerMsg {
 // Handler
 // ---------------------------------------------------------------------------
 
-pub async fn terminal_ws_handler(ws: WebSocketUpgrade, headers: HeaderMap) -> Response {
+#[derive(Deserialize)]
+pub struct TerminalQuery {
+    project_id: Option<String>,
+}
+
+/// Where a project's terminal starts: its primary folder, if it still exists on disk.
+fn primary_folder(project: &Project) -> Option<PathBuf> {
+    let primary = project.roots.iter().find(|r| r.role == RootRole::Primary)?;
+    let dir = PathBuf::from(&primary.path);
+    dir.is_dir().then_some(dir)
+}
+
+pub async fn terminal_ws_handler(
+    State(state): State<AppState>,
+    Query(query): Query<TerminalQuery>,
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+) -> Response {
     if !crate::local_only::is_loopback_host(&headers) {
         return (StatusCode::FORBIDDEN, "host not allowed").into_response();
     }
+    // An unknown project or a missing folder is not an error: the shell just starts where it
+    // always did, so a terminal never fails to open because of a stale project.
+    let working_dir = match query.project_id.as_deref() {
+        Some(id) => state.projects.get(id).await.ok().flatten().as_ref().and_then(primary_folder),
+        None => None,
+    };
     // Refuse new connections when the session limit is reached
     if ACTIVE_SESSIONS.load(Ordering::Relaxed) >= MAX_SESSIONS {
         tracing::warn!("terminal session limit ({MAX_SESSIONS}) reached, rejecting connection");
@@ -74,7 +104,7 @@ pub async fn terminal_ws_handler(ws: WebSocketUpgrade, headers: HeaderMap) -> Re
         let n = ACTIVE_SESSIONS.fetch_add(1, Ordering::Relaxed) + 1;
         tracing::info!(active = n, "terminal session opened");
 
-        if let Err(e) = run_terminal(socket).await {
+        if let Err(e) = run_terminal(socket, working_dir).await {
             tracing::error!("terminal session error: {e:#}");
         }
 
@@ -87,7 +117,7 @@ pub async fn terminal_ws_handler(ws: WebSocketUpgrade, headers: HeaderMap) -> Re
 // Session
 // ---------------------------------------------------------------------------
 
-async fn run_terminal(mut socket: WebSocket) -> anyhow::Result<()> {
+async fn run_terminal(mut socket: WebSocket, working_dir: Option<PathBuf>) -> anyhow::Result<()> {
     let pty_system = native_pty_system();
 
     let pair = pty_system.openpty(PtySize {
@@ -100,6 +130,9 @@ async fn run_terminal(mut socket: WebSocket) -> anyhow::Result<()> {
     // Spawn the default shell.
     let mut cmd = CommandBuilder::new(default_shell());
     cmd.env("TERM", "xterm-256color");
+    if let Some(dir) = working_dir {
+        cmd.cwd(dir);
+    }
     let mut child = pair.slave.spawn_command(cmd)?;
 
     // A1 — save PID before moving child into the exit-monitor thread.
@@ -280,5 +313,44 @@ fn default_shell() -> String {
         ];
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
         if ALLOWED.contains(&shell.as_str()) { shell } else { "/bin/bash".to_string() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elodyne_memory::project_roots::primary_root_from_path;
+    use elodyne_memory::{ProjectRoot};
+
+    fn project_with(roots: Vec<ProjectRoot>) -> Project {
+        Project {
+            id: "p1".into(),
+            user_id: "u1".into(),
+            name: "Demo".into(),
+            color: "#000000".into(),
+            path: None,
+            roots,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_project_terminal_starts_in_the_primary_folder() {
+        let dir = std::env::temp_dir();
+        let project = project_with(vec![primary_root_from_path(dir.to_str().unwrap(), "Demo")]);
+        assert_eq!(primary_folder(&project), Some(dir));
+    }
+
+    #[test]
+    fn a_folder_that_no_longer_exists_falls_back_to_the_default_shell() {
+        let gone = std::env::temp_dir().join("elodyne-terminal-test-no-such-folder");
+        let project = project_with(vec![primary_root_from_path(gone.to_str().unwrap(), "Demo")]);
+        assert_eq!(primary_folder(&project), None);
+    }
+
+    #[test]
+    fn a_project_without_a_folder_falls_back_to_the_default_shell() {
+        assert_eq!(primary_folder(&project_with(vec![])), None);
     }
 }

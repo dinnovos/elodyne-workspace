@@ -1,7 +1,7 @@
 import { useRef, useCallback } from "react";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useWidgetReport } from "../../canvas/hooks/useWidgetReport";
-import { useDesktopStore } from "../../canvas/layout/store";
+import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
 import { useTerminal } from "./useTerminal";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { DragGhost } from "./DragGhost";
@@ -22,6 +22,8 @@ const NOTE_H      = 200;
 export function TerminalWidget({ id }: WidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const addWidget    = useDesktopStore(s => s.addWidget);
+  // On a project desktop the shell opens in the project's folder.
+  const projectId    = useDesktopProjectId();
 
   const onDrop = useCallback(
     (text: string, x: number, y: number) => {
@@ -31,7 +33,7 @@ export function TerminalWidget({ id }: WidgetProps) {
   );
 
   const { status, exitCode, selectedText, selectionAnchor, dragState, clearSelection, reconnect } =
-    useTerminal(containerRef, onDrop);
+    useTerminal(containerRef, onDrop, projectId);
 
   useWidgetReport(id, { status, exitCode });
 
