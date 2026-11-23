@@ -55,7 +55,7 @@ pub fn new_pending_layout() -> PendingLayout {
 ///
 /// Single entry point for cross-resource notifications — call from anywhere
 /// after a mutation so widgets refresh without polling. The `resource` value
-/// is delivered verbatim to the frontend (e.g. "knowledge", "kanban",
+/// is delivered verbatim to the frontend (e.g. "knowledge",
 /// "learnings", "*"); widgets choose whether to react.
 ///
 /// Returns the number of clients that received the message; 0 means no

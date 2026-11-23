@@ -21,13 +21,6 @@ use elodyne_memory::{
     NodeFilter, NodeType, Project, ProjectRef, SessionFilter, WorkSession,
 };
 
-#[derive(Default)]
-struct TaskCounts {
-    todo:  usize,
-    doing: usize,
-    done:  usize,
-}
-
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -150,7 +143,6 @@ pub async fn session_start(
     })?;
 
     let project         = project_result;
-    let counts          = count_tasks(&state, project_id.as_deref()).await;
     let knowledge_node  = knowledge_node_result;
     let recent_sessions = sessions_result.unwrap_or_default();
 
@@ -179,7 +171,7 @@ pub async fn session_start(
     };
 
     let map = project_map_summary(&state, project_id.as_deref()).await;
-    let context = build_briefing(agent, &project, &counts, &learnings, &decisions, knowledge_node.as_ref(), &recent_sessions, map.as_deref());
+    let context = build_briefing(agent, &project, &learnings, &decisions, knowledge_node.as_ref(), &recent_sessions, map.as_deref());
 
     if context.is_empty() {
         return Ok(Json(SessionStartResponse { additional_context: None, server_session_id }));
@@ -443,13 +435,6 @@ pub async fn session_end(
 // Helpers (shared with session_start)
 // ---------------------------------------------------------------------------
 
-async fn count_tasks(state: &AppState, project_id: Option<&str>) -> TaskCounts {
-    match state.tasks.count_by_status(&state.user_id, project_id).await {
-        Ok(c)  => TaskCounts { todo: c.todo, doing: c.doing, done: c.done },
-        Err(_) => TaskCounts::default(),
-    }
-}
-
 async fn fetch_project(state: &AppState, project_id: Option<&str>) -> Option<Project> {
     let id = project_id?;
     state.projects.get(id).await.ok().flatten()
@@ -480,34 +465,21 @@ async fn fetch_active_decisions(state: &AppState, project_id: Option<&str>) -> V
     }).await.unwrap_or_default()
 }
 
-/// One line on the project map: goals and what waits in the review inbox. `None` outside a
-/// project or when there is nothing to say yet.
+/// One line on what waits in the project's review inbox. `None` outside a project or when
+/// nothing waits.
 async fn project_map_summary(state: &AppState, project_id: Option<&str>) -> Option<String> {
     let pid = project_id?;
-    let goals = state.goals.list(&state.user_id, pid).await.unwrap_or_default();
     let open = state.reviews.count_open(&state.user_id, pid).await.unwrap_or(0);
-    if goals.is_empty() && open == 0 {
+    if open == 0 {
         return None;
     }
-    use elodyne_memory::GoalStatus;
-    let in_progress = goals.iter().filter(|g| g.status == GoalStatus::InProgress).count();
-    let alerts = goals.iter().filter(|g| g.overlap || g.stalled).count();
-    let mut line = format!("goals: {} ({in_progress} in progress", goals.len());
-    if alerts > 0 {
-        line.push_str(&format!(", {alerts} with alerts"));
-    }
-    line.push(')');
-    if open > 0 {
-        line.push_str(&format!("; {open} item(s) waiting for the user in the review inbox (review_list)"));
-    }
-    Some(line)
+    Some(format!("{open} item(s) waiting for the user in the review inbox (review_list)"))
 }
 
 #[allow(clippy::too_many_arguments)]
 fn build_briefing(
     agent:           &str,
     project:         &Option<Project>,
-    counts:          &TaskCounts,
     learnings:       &[elodyne_memory::AgentLearning],
     decisions:       &[KnowledgeNode],
     knowledge_node:  Option<&KnowledgeNode>,
@@ -537,14 +509,6 @@ fn build_briefing(
                 "[PROJECT] (path not registered — showing global learnings only)".to_string(),
             );
         }
-    }
-
-    let total = counts.todo + counts.doing + counts.done;
-    if total > 0 {
-        sections.push(format!(
-            "[TASKS] todo:{} doing:{} done:{} — use kanban_next_task to get next pending task",
-            counts.todo, counts.doing, counts.done,
-        ));
     }
 
     if let Some(conv) = conventions {
@@ -637,7 +601,6 @@ fn build_briefing(
         "[TOOLS] knowledge_search → find existing nodes before creating | \
          knowledge_save → create node (use project_id to scope it) | \
          knowledge_link → connect nodes (link new findings to the project knowledge node above) | \
-         kanban_next_task → next pending task | \
          learning_save → record conventions/patterns for future sessions | \
          session_list → read full summaries of past sessions shown above | \
          session_save → CALL THIS at end of session or before /compact: summarize tasks completed, \

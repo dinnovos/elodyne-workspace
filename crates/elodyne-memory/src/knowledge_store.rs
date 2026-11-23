@@ -45,7 +45,7 @@ pub enum NodeType {
     Workflow,
     /// Spark, hypothesis, or creative idea not yet developed.
     Idea,
-    /// Kanban task — stored as knowledge_node with node_type='task'.
+    /// Task — stored as knowledge_node with node_type='task'.
     Task,
     /// A decision made about a project, with rationale and alternatives in
     /// `properties`. Superseded by a newer decision via a `supersedes` link
@@ -56,8 +56,8 @@ pub enum NodeType {
     /// feature, phase, ...). Other nodes join it through `module_ids`; modules relate to
     /// each other through `part_of` / `uses` links.
     Module,
-    /// Something the project must achieve, possibly nested (phase → item). Status is
-    /// computed from linked work — see `GoalStore`.
+    /// Something the project must achieve, possibly nested (phase → item). Legacy type: the
+    /// goal store was removed; new work uses requirements and components.
     Goal,
 }
 
@@ -510,7 +510,7 @@ impl KnowledgeStore {
 
         let node_type = node.node_type.as_str().to_owned();
 
-        // Tasks need task_status in properties so the kanban board can display them.
+        // Tasks need task_status in properties.
         let properties = if node.node_type == NodeType::Task {
             let mut props = match node.properties {
                 Value::Object(m) => m,

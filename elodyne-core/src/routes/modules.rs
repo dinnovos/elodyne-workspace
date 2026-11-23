@@ -111,8 +111,6 @@ pub async fn delete(State(state): State<AppState>, Path(id): Path<String>) -> im
     match state.modules.delete(&state.user_id, &id).await {
         Ok(true) => {
             broadcast_data_changed(&state.canvas_channel, MODULES_RESOURCE);
-            // Memberships changed on nodes and tasks too.
-            broadcast_data_changed(&state.canvas_channel, "kanban");
             (StatusCode::NO_CONTENT, "").into_response()
         }
         Ok(false) => not_found(&format!("module '{id}'")),

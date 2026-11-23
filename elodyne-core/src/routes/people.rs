@@ -136,9 +136,8 @@ pub async fn merge(
     match state.people.merge(&state.user_id, &id, &body.into).await {
         Ok(person) => {
             broadcast_data_changed(&state.canvas_channel, PEOPLE_RESOURCE);
-            // Authorship moved on nodes and tasks too.
+            // Authorship moved on nodes too.
             broadcast_data_changed(&state.canvas_channel, "knowledge");
-            broadcast_data_changed(&state.canvas_channel, "kanban");
             (StatusCode::OK, Json(serde_json::json!(person))).into_response()
         }
         Err(e) => error_response(&e),

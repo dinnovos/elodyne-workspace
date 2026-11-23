@@ -279,7 +279,7 @@ pub async fn create_node(
         return bad_request("use POST /api/v1/projects/:id/modules to create modules").into_response();
     }
     if node_type == NodeType::Goal {
-        return bad_request("use POST /api/v1/projects/:id/goals to create goals").into_response();
+        return bad_request("goals are no longer supported").into_response();
     }
     let user_id = body.user_id.unwrap_or_else(|| state.user_id.clone());
     let module_ids = match state.modules

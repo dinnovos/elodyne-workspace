@@ -80,23 +80,6 @@ DEFINE INDEX ae_project_time_idx ON TABLE activity_event FIELDS project_id, occu
 DEFINE INDEX ae_person_idx       ON TABLE activity_event FIELDS person_id;
 DEFINE INDEX ae_module_idx       ON TABLE activity_event FIELDS module_ids;
 
--- Commit ↔ goal links. A small table of their own (instead of an array on activity_event)
--- so a goal's commits are read through an index rather than by scanning every commit.
--- Id: [project_id, goal_id, sha]. `manual` = linked explicitly (survives term changes and
--- re-imports); otherwise the commit message mentions one of the goal's terms.
-DEFINE TABLE activity_goal SCHEMAFULL;
-DEFINE FIELD user_id     ON TABLE activity_goal TYPE string;
-DEFINE FIELD project_id  ON TABLE activity_goal TYPE string;
-DEFINE FIELD goal_id     ON TABLE activity_goal TYPE string;
-DEFINE FIELD sha         ON TABLE activity_goal TYPE string;
-DEFINE FIELD person_id   ON TABLE activity_goal TYPE option<string>;
-DEFINE FIELD occurred_at ON TABLE activity_goal TYPE datetime;
-DEFINE FIELD kind        ON TABLE activity_goal TYPE string;
-DEFINE FIELD manual      ON TABLE activity_goal TYPE bool DEFAULT false;
-DEFINE INDEX ag_project_sha_idx ON TABLE activity_goal FIELDS project_id, sha;
-DEFINE INDEX ag_goal_idx        ON TABLE activity_goal FIELDS goal_id;
-DEFINE INDEX ag_person_idx      ON TABLE activity_goal FIELDS person_id;
-
 DEFINE TABLE git_branch SCHEMAFULL;
 DEFINE FIELD user_id        ON TABLE git_branch TYPE string;
 DEFINE FIELD project_id     ON TABLE git_branch TYPE string;

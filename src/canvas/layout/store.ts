@@ -57,7 +57,7 @@ export interface DesktopStore {
   removeCanvas: (id: string) => void;
   /** Closes a tab: project desktops are hidden (layout kept), free desktops removed. */
   closeCanvas: (id: string) => void;
-  /** Shows the project's desktop, creating it (with scoped Kanban + Knowledge) on first use. */
+  /** Shows the project's desktop, creating it (with a terminal in the project folder) on first use. */
   openProjectDesktop: (projectId: string, projectName: string) => string;
   /**
    * Reconciles project desktops with the current project list: desktops of deleted

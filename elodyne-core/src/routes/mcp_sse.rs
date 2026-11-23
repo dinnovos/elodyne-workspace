@@ -314,37 +314,26 @@ The detailed parameters, widget types, themes, and backgrounds are in each tool'
 /// connect so it works in every project, including those where the Claude Code hooks could not
 /// be installed (a project that versions its `.claude/settings.local.json`).
 ///
-/// Written as trigger phrases like the memory guide: in a real session a plain request such as
-/// "arma los objetivos de la fase 3" was answered with a chat summary because nothing told the
-/// agent that the project map lives in Elodyne.
+/// Written as trigger phrases like the memory guide: a plain request such as "registra esta
+/// decisión" was answered with a chat summary because nothing told the agent that the project
+/// map lives in Elodyne.
 const PROJECT_MAP_GUIDE: &str = "\
-## The project map: goals, activity and the review inbox\n\
+## The project map: decisions, activity and the review inbox\n\
 \n\
-When the user talks about the project's goals, progress or team, the answer lives in Elodyne,\n\
-even if they never say \"Elodyne\". Trigger phrases (Spanish and English) → action:\n\
+When the user talks about what was decided, who did what or what changed, the answer lives in\n\
+Elodyne, even if they never say \"Elodyne\". Trigger phrases (Spanish and English) → action:\n\
 \n\
-  \"arma / crea los objetivos del proyecto (de la fase X)\", \"arma el mapa\", \"build the goals\"\n\
-      → goal_list first (no duplicates), read the project's written plan, then goal_create for EVERY\n\
-        item of it (nest items under their phase with `parent`, give each specific `terms`).\n\
-        Without a plan: propose goals from project_activity and confirm them with the user.\n\
-      CALIBRATE with the real history: before choosing `terms`, call project_activity and see how the\n\
-        team words its commits. English and Spanish are often mixed (\"Phase 3, task 8\" next to\n\
-        \"Fase 3, punto 8\"), and people often write just the feature name. Give each item terms in\n\
-        THOSE words, not only the plan's. Give a phase (a parent goal) NO terms: its progress comes\n\
-        from its items; a generic term such as \"Fase 3\" also matches unrelated work. Afterwards\n\
-        call project_activity(unlinked=true), link what was missed with goal_link or fix the terms,\n\
-        and look again at every goal that shows 0 commits.\n\
-  \"cómo va el proyecto\", \"qué falta\", \"qué está hecho\", \"how is the project\"\n\
-      → goal_list (status is computed from commits, tasks and sub-goals), plus project_activity.\n\
+  \"decidimos que...\", \"registra esta decisión\", \"we decided...\"\n\
+      → knowledge_search first (no duplicates), then knowledge_save node_type=decision\n\
+        (+ rationale, author, modules).\n\
   \"qué hizo X / el equipo esta semana\", \"quién está en qué\", \"what did the team do\"\n\
-      → project_activity (everyone's git history; unlinked=true = not on any goal yet) + goal_list.\n\
-  \"valida la fase\", \"qué partes están hechas\", \"revisa lo que hizo X\"\n\
-      → goal_list + project_activity; link commits the terms missed with goal_link.\n\
-  \"decidimos que...\", \"registra esta decisión\"\n\
-      → knowledge_save node_type=decision (+ rationale, author, modules), then goal_link.\n\
+      → project_activity (everyone's git history).\n\
+  \"qué cambió desde...\", \"qué falta por revisar\"\n\
+      → project_activity plus review_list.\n\
+  Not sure where something belongs → review_add, never guess it into the map.\n\
 \n\
-IMPORTANT: when Elodyne is connected, record goals and decisions THERE. Do not only describe them\n\
-in the chat or write a .md file: the user reads them in Elodyne's Panorama. Say what you created.\n\
+IMPORTANT: when Elodyne is connected, record decisions THERE. Do not only describe them in the\n\
+chat or write a .md file. Say what you saved.\n\
 \n";
 
 /// The instructions an agent receives when it connects.
@@ -418,13 +407,14 @@ mod instruction_tests {
     #[test]
     fn an_agent_is_told_how_to_use_the_project_map_on_connect() {
         let text = elodyne_instructions();
-        for tool in ["goal_list", "project_activity", "goal_create", "review_add", "review_list"] {
+        for tool in ["knowledge_save", "project_activity", "review_add", "review_list"] {
             assert!(text.contains(tool), "the instructions never mention {tool}");
         }
         assert!(text.contains("Never edit the project's own documents"), "the no-write rule travels too");
         assert!(text.contains("Elodyne memory"), "the original memory guide is still there");
-        assert!(text.contains("crea los objetivos del proyecto"), "the goals request is a trigger phrase");
-        assert!(text.contains("record goals and decisions THERE"), "told to record in Elodyne, not just chat");
-        assert!(text.contains("CALIBRATE with the real history"), "told to check the terms against real commits");
+        assert!(text.contains("registra esta decisión"), "recording a decision is a trigger phrase");
+        assert!(text.contains("record decisions THERE"), "told to record in Elodyne, not just chat");
+        assert!(!text.contains("goal_"), "no tool that no longer exists is mentioned");
+        assert!(!text.contains("kanban_"), "no tool that no longer exists is mentioned");
     }
 }

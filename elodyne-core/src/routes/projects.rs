@@ -340,7 +340,6 @@ pub async fn delete(
         Ok(true) => {
             broadcast_data_changed(&state.canvas_channel, "projects");
             broadcast_data_changed(&state.canvas_channel, "learnings");
-            broadcast_data_changed(&state.canvas_channel, "kanban");
             (StatusCode::NO_CONTENT, "").into_response()
         }
         Ok(false) => (

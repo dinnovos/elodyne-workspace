@@ -20,15 +20,6 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   project_get_claude_md:    "leyó config del proyecto",
   project_setup_agents:     "configuró agentes del proyecto",
 
-  // Kanban
-  kanban_create_task:    "creó una tarea",
-  kanban_update_task:    "actualizó una tarea",
-  kanban_move_task:      "movió una tarea",
-  kanban_delete_task:    "eliminó una tarea",
-  kanban_list_tasks:     "listó tareas",
-  kanban_get_task:       "leyó una tarea",
-  kanban_next_task:      "buscó la siguiente tarea",
-
   // Terminal
   terminal_exec:         "ejecutó un comando",
 
@@ -44,7 +35,6 @@ export const ACTIVITY_LABELS: Record<string, string> = {
 /** Icon character that represents an action category in the feed. */
 export function activityIcon(action: string): string {
   if (action.startsWith("knowledge_")) return "◈";
-  if (action.startsWith("kanban_"))    return "◉";
   if (action.startsWith("project_"))   return "◫";
   if (action.startsWith("canvas_"))    return "◌";
   if (action.startsWith("terminal_"))  return "▶";

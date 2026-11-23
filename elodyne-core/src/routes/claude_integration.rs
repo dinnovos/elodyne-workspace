@@ -108,7 +108,7 @@ fn build_elodyne_skill(port: u16) -> String {
     let url = format!("http://localhost:{port}");
     format!(r##"# Elodyne Workspace
 
-You are connected to **Elodyne** — an AI workspace with persistent memory, kanban tasks, and a knowledge graph.
+You are connected to **Elodyne** — an AI workspace with persistent memory and a knowledge graph.
 
 MCP server: `{url}/api/v1/mcp/sse` (already registered — tools are available).
 
@@ -117,17 +117,7 @@ MCP server: `{url}/api/v1/mcp/sse` (already registered — tools are available).
 ## Session startup
 
 1. Call `project_list` to see available projects.
-2. If working on a specific project, call `kanban_next_task` with `project_id` to pick up pending work.
-3. Call `learning_list` (optionally with `project_path`) to load prior session learnings.
-
-## Task workflow
-
-| Step | Tool |
-|------|------|
-| See pending work | `kanban_next_task project_id="..."` |
-| Claim task | `kanban_move_task id="..." task_status="doing"` |
-| Finish task | `kanban_move_task id="..." task_status="done"` |
-| Create task | `kanban_create_task title="..." project_id="..."` |
+2. Call `learning_list` (optionally with `project_path`) to load prior session learnings.
 
 ## Knowledge graph
 
@@ -172,8 +162,6 @@ session_save
 ## Tool quick reference
 
 **Projects**: `project_list` · `project_create` · `project_resolve` · `project_get_claude_md`
-
-**Tasks**: `kanban_list_tasks` · `kanban_get_task` · `kanban_create_task` · `kanban_update_task` · `kanban_move_task` · `kanban_delete_task` · `kanban_next_task`
 
 **Knowledge**: `knowledge_search` · `knowledge_read` · `knowledge_save` · `knowledge_update` · `knowledge_link` · `knowledge_unlink` · `knowledge_list` · `knowledge_edges`
 

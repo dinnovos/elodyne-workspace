@@ -423,7 +423,6 @@ impl PersonStore {
                    WHERE user_id = $uid AND (parent_id = $from OR parent_id = $from_uuid) RETURN NONE;
                  UPDATE users SET root_node_id = $into WHERE root_node_id = $from RETURN NONE;
                  UPDATE activity_event SET person_id = $into WHERE user_id = $uid AND person_id = $from RETURN NONE;
-                 UPDATE activity_goal SET person_id = $into WHERE user_id = $uid AND person_id = $from RETURN NONE;
                  UPDATE git_branch SET person_id = $into WHERE user_id = $uid AND person_id = $from RETURN NONE;
                  UPDATE type::thing($tb, $into_uuid) SET content = string::concat(content ?? '', $suffix) RETURN NONE;
                  DELETE type::thing($tb, $from_uuid);",

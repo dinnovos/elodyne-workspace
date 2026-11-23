@@ -107,11 +107,9 @@ pub fn build_hook_config(project: &Project, server_url: &str) -> Value {
 /// the generated CLAUDE.md. Every rule here is a guard against a noisy or wrong map, and none
 /// of them asks Claude to edit the project's own files — Elodyne keeps the map.
 pub const PROJECT_MAP_RULES: &str = "Keeping the project map (part of normal work; nobody has to ask):
-- Search before adding (knowledge_search, goal_list, module_list, review_list). Never duplicate.
-- A decision made in conversation -> knowledge_save node_type=\"decision\" with properties.rationale, `author` (who decided; \"self\" for the user) and `modules`; then goal_link(goal, node_ids=[id]) if it serves a goal.
+- Search before adding (knowledge_search, module_list, review_list). Never duplicate.
+- A decision made in conversation -> knowledge_save node_type=\"decision\" with properties.rationale, `author` (who decided; \"self\" for the user) and `modules`.
 - Something real that nobody recorded (a feature, a component, a constraint) -> knowledge_save with `modules` and `links`.
-- A problem or a pending item -> kanban_create_task, linked to the goal it blocks or serves.
-- A commit whose meaning is unclear -> goal_link(goal, shas=[...]) only when you are confident.
 - NOT sure where something belongs or what it means -> review_add (pass node_id and your best guess). Never guess it into the map: the user confirms in one click.
 - Never edit the project's own documents or config to do any of this. If a document looks stale, say so (review_add); the user decides.";
 
@@ -148,21 +146,16 @@ pub fn build_context_file(
     // Session startup
     sections.push(format!(
         "## Session startup\n\n\
-         1. `project_id` is `{}` — use it in kanban and canvas calls.\n\
-         2. Pick a unique `agent_id` for this session (e.g. `claude-{slug}-XXXX`).\n\
-         3. Call `kanban_next_task` with `project_id: \"{}\"` to pick up pending work.",
-        project.id,
+         1. `project_id` is `{}` — use it in canvas calls.\n\
+         2. Pick a unique `agent_id` for this session (e.g. `claude-{slug}-XXXX`).",
         project.id,
     ));
 
-    // Task workflow
+    // Workflow
     sections.push(
-        "## Task workflow\n\n\
+        "## Workflow\n\n\
          | Step | Action |\n\
          |------|--------|\n\
-         | Pick up | `kanban_move_task(id, task_status: \"doing\")` |\n\
-         | Finish   | `kanban_move_task(id, task_status: \"done\")` |\n\
-         | Create   | `kanban_create_task(title, project_id, created_by_name: \"Claude\")` |\n\
          | Search knowledge | `knowledge_search(query)` |\n\
          | Save workflow | `knowledge_save(title, content, node_type: \"workflow\")` |\n\
          | **End of session** | `session_save(summary, agent_name)` — always call before finishing or before `/compact` |\n\

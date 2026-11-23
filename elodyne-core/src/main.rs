@@ -34,7 +34,7 @@ mod local_only;
 mod routes;
 mod state;
 
-use routes::{activity, admin, goals, home, reviews, canvas, claude_integration, hooks, kanban, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
+use routes::{activity, admin, reviews, canvas, claude_integration, hooks, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -74,9 +74,7 @@ async fn main() -> anyhow::Result<()> {
     let modules         = Arc::new(elodyne_memory::ModuleStore::new(surreal.clone(), (*store).clone()));
     let people          = Arc::new(elodyne_memory::PersonStore::new(surreal.clone()));
     let activity        = Arc::new(elodyne_memory::ActivityStore::new(surreal.clone()));
-    let goals           = Arc::new(elodyne_memory::GoalStore::new(surreal.clone(), (*store).clone()));
     let reviews         = Arc::new(elodyne_memory::ReviewStore::new(surreal.clone()));
-    let tasks           = Arc::new(elodyne_memory::TaskStore::new(surreal.clone()));
     let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal.clone()));
     let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal.clone()));
     let work_sessions   = Arc::new(elodyne_memory::WorkSessionStore::new(surreal.clone()));
@@ -90,10 +88,8 @@ async fn main() -> anyhow::Result<()> {
         modules,
         people,
         activity,
-        goals,
         reviews,
         git_import_lock: Arc::new(tokio::sync::Mutex::new(())),
-        tasks,
         learnings,
         users: users_store,
         work_sessions,
@@ -153,20 +149,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/activity",   get(activity::list))
         .route("/api/v1/projects/{id}/activity/refresh", post(activity::refresh))
         .route("/api/v1/projects/{id}/branches",   get(activity::branches))
-        .route("/api/v1/projects/{id}/goals",      get(goals::list).post(goals::create))
-        .route("/api/v1/goals/{id}",               axum::routing::patch(goals::update).delete(goals::delete))
-        .route("/api/v1/goals/{id}/activity",      post(goals::link_activity))
         .route("/api/v1/projects/{id}/reviews",    get(reviews::list))
-        .route("/api/v1/home",                     get(home::home))
         .route("/api/v1/reviews/{id}/resolve",     post(reviews::resolve))
         .route("/api/v1/people/{id}",              axum::routing::patch(people::update))
         .route("/api/v1/people/{id}/merge",        post(people::merge))
-        // Tasks (flat — individual knowledge_node records with node_type='task')
-        .route("/api/v1/tasks",              get(kanban::list_tasks).post(kanban::create_task))
-        .route("/api/v1/tasks/tags",         get(kanban::list_tags))
-        .route("/api/v1/tasks/reorder",      post(kanban::reorder_tasks))
-        .route("/api/v1/tasks/{id}",         get(kanban::get_task).patch(kanban::update_task).delete(kanban::delete_task))
-        .route("/api/v1/tasks/{id}/move",    post(kanban::move_task))
         // Canvas control (declarative)
         .route("/api/v1/canvas/ws",                       get(canvas::canvas_ws_handler))
         .route("/api/v1/canvas/state",                    get(canvas::get_state))

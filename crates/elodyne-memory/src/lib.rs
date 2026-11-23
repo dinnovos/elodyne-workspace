@@ -15,9 +15,7 @@ pub mod project_roots;
 pub mod module_store;
 pub mod person_store;
 pub mod activity_store;
-pub mod goal_store;
 pub mod review_store;
-pub mod task_store;
 pub mod knowledge_store;
 pub mod app_settings;
 pub mod embedding;
@@ -42,13 +40,9 @@ pub use activity_store::{
     ACTIVITY_KIND_COMMIT, ACTIVITY_KIND_MERGE,
 };
 pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore};
-pub use goal_store::{Goal, GoalPatch, GoalStatus, GoalStore, GoalTermMatcher, NewGoal, TaskCounts};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};
 pub use module_store::{
     Module, ModuleMatcher, ModuleOverview, ModulePatch, ModulePath, ModuleRelation, ModuleStore, NewModule,
-};
-pub use task_store::{
-    KanbanTask, NewKanbanTask, PatchKanbanTask, TaskFilter, TaskStatusCounts, TaskStore,
 };
 pub use knowledge_store::{
     GraphData, GraphStats, KnowledgeLink, KnowledgeNode, KnowledgeSearchHit, KnowledgeStore,

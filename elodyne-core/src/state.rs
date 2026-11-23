@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use elodyne_memory::{
-    ActivityStore, AgentLearningsStore, AppSettingsStore, GoalStore, ReviewStore, CanvasSettingsStore, EmbeddingProvider,
-    KnowledgeStore, ModuleStore, PersonStore, ProjectStore, SurrealDb, TaskStore, UserStore, WorkSessionStore,
+    ActivityStore, AgentLearningsStore, AppSettingsStore, ReviewStore, CanvasSettingsStore, EmbeddingProvider,
+    KnowledgeStore, ModuleStore, PersonStore, ProjectStore, SurrealDb, UserStore, WorkSessionStore,
 };
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
@@ -23,11 +23,9 @@ pub struct AppState {
     pub modules:             Arc<ModuleStore>,
     pub people:              Arc<PersonStore>,
     pub activity:            Arc<ActivityStore>,
-    pub goals:               Arc<GoalStore>,
     pub reviews:             Arc<ReviewStore>,
     /// Serializes git imports so two never interleave on the same data.
     pub git_import_lock:     Arc<Mutex<()>>,
-    pub tasks:               Arc<TaskStore>,
     pub learnings:           Arc<AgentLearningsStore>,
     pub users:               Arc<UserStore>,
     pub work_sessions:       Arc<WorkSessionStore>,

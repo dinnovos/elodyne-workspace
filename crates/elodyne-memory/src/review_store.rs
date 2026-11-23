@@ -88,7 +88,7 @@ pub struct ReviewItem {
     /// What the item is about (a pair of people); an item with the same key is raised once.
     pub key:             Option<String>,
     /// Kind-specific data:
-    ///   `placement`    → `{ node_id, suggested_goal_id?, suggested_module_ids? }`
+    ///   `placement`    → `{ node_id, suggested_module_ids? }`
     pub payload:         serde_json::Value,
     /// "user" or "agent" — who raised it (see `created_by_name`).
     pub created_by:      String,

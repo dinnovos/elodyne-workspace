@@ -18,7 +18,6 @@ const TABLES: &[&str] = &[
     "agent_learnings",
     "links",
     "knowledge_node",
-    "kanban_tasks",
     "projects",
     "canvas_settings",
 ];

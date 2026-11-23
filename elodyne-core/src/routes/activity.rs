@@ -117,7 +117,6 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
 
     let commits = git_reader::read_commits(&root, Some(&since_arg), MAX_COMMITS_PER_IMPORT).await?;
     let matcher = state.modules.matcher(uid, project_id, &primary.id).await.map_err(|e| e.to_string())?;
-    let goal_terms = state.goals.term_matcher(uid, project_id).await.map_err(|e| e.to_string())?;
 
     let mut people: HashMap<String, String> = HashMap::new();
     let mut person_for = async |name: &str, email: &str| -> Result<String, String> {
@@ -145,7 +144,6 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
             files:        c.files.iter().take(MAX_FILES_PER_EVENT).cloned().collect(),
             files_total:  c.files.len(),
             module_ids:   matcher.modules_for(&c.files),
-            goal_ids:     goal_terms.goals_for(&c.subject, &c.body),
         });
     }
     state.activity.upsert_events(uid, project_id, &events).await.map_err(|e| e.to_string())?;
@@ -291,10 +289,6 @@ pub struct ActivityQuery {
     pub until:     Option<String>,
     pub person_id: Option<String>,
     pub module_id: Option<String>,
-    pub goal_id:   Option<String>,
-    /// `true` → only commits linked to no goal yet.
-    #[serde(default)]
-    pub unlinked:  bool,
     pub limit:     Option<usize>,
 }
 
@@ -324,8 +318,7 @@ pub async fn list(State(state): State<AppState>, Path(id): Path<String>, Query(q
     }
     let refresh = refresh_if_stale(&state, &id).await;
     let filter = ActivityFilter {
-        since: q.since, until: q.until, person_id: q.person_id, module_id: q.module_id,
-        goal_id: q.goal_id, unlinked: q.unlinked, limit: q.limit,
+        since: q.since, until: q.until, person_id: q.person_id, module_id: q.module_id, limit: q.limit,
     };
     let events = match state.activity.list(&state.user_id, &id, filter).await {
         Ok(v) => v,
