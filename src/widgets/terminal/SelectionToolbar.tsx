@@ -10,7 +10,7 @@ interface Props {
   onDismiss: () => void;
 }
 
-type Action = "knowledge" | "task" | null;
+type Action = "knowledge" | null;
 
 interface QuickFormProps {
   label: string;
@@ -165,17 +165,6 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
     }
   };
 
-  // ── Kanban action ──────────────────────────────────────────────────────────
-  const saveTask = async (title: string) => {
-    try {
-      await apiPost("/api/v1/tasks", { title, description: text });
-      showToast("Tarea creada en Kanban ✓");
-    } catch (e) {
-      console.error("task create failed", e);
-      showToast("Error al crear tarea: " + (e instanceof Error ? e.message : String(e)));
-    }
-  };
-
   // Default title: first non-empty line, capped at 60 chars
   const defaultTitle = text.split("\n").find(l => l.trim()) ?? text.slice(0, 60);
 
@@ -195,13 +184,6 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
           onConfirm={saveKnowledge}
           onCancel={() => setAction(null)}
         />
-      ) : action === "task" ? (
-        <QuickForm
-          label="Título de la tarea"
-          defaultTitle={defaultTitle.slice(0, 60)}
-          onConfirm={saveTask}
-          onCancel={() => setAction(null)}
-        />
       ) : (
         <div className="sel-toolbar-buttons">
           <button className="sel-toolbar-btn" onClick={handleNote} title="Crear nota en el canvas">
@@ -209,9 +191,6 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
           </button>
           <button className="sel-toolbar-btn" onClick={() => setAction("knowledge")} title="Guardar en Knowledge">
             <span>🧠</span> Knowledge
-          </button>
-          <button className="sel-toolbar-btn" onClick={() => setAction("task")} title="Crear tarea en Kanban">
-            <span>✅</span> Tarea
           </button>
         </div>
       )}

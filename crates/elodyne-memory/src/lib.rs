@@ -14,7 +14,6 @@ pub mod project_store;
 pub mod project_roots;
 pub mod module_store;
 pub mod person_store;
-pub mod person_duplicates;
 pub mod activity_store;
 pub mod goal_store;
 pub mod review_store;
@@ -44,7 +43,6 @@ pub use activity_store::{
 };
 pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore};
 pub use goal_store::{Goal, GoalPatch, GoalStatus, GoalStore, GoalTermMatcher, NewGoal, TaskCounts};
-pub use person_duplicates::{find_duplicates, DuplicateCandidate};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};
 pub use module_store::{
     Module, ModuleMatcher, ModuleOverview, ModulePatch, ModulePath, ModuleRelation, ModuleStore, NewModule,
