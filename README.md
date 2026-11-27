@@ -57,7 +57,7 @@ Elodyne is that place:
 │  elodyne-core  (Rust + Axum — port 3335)                        │
 │                                                                 │
 │  REST API     Memory · Projects · People · Reviews · Activity   │
-│  MCP SSE      Tools for agents (Claude Code, etc.)              │
+│  MCP          POST /mcp — tools for agents (Claude Code)        │
 │  Hooks        Session start briefing                            │
 │  Git reader   Read-only import of each project's history        │
 │  Terminal WS  Interactive shell in the project's folder         │
@@ -166,7 +166,7 @@ Opacity of glass panels is adjustable (0–100 %) via the QuickBar settings.
 
 ## MCP tools
 
-Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 21 tools while the project memory moves to its new model
+Served at `POST /mcp` (MCP 2026-07-28 and the older `initialize` handshake; listed at `GET /api/v1/mcp/tools`). 21 tools while the project memory moves to its new model
 (see `docs/requirements-draft.md` §4.5 for the 12-tool surface that replaces them):
 
 | Group | Tools |
@@ -197,7 +197,7 @@ Base URL `http://localhost:3335`. Everything is local-only (loopback host check)
 | **Hooks** | `POST /api/v1/hooks/session-start` (the project briefing) |
 | **Canvas** | `/api/v1/canvas/ws` · `/state` · `/layout` · `/event` |
 | **Terminal** | `GET /api/v1/terminal/ws[?project_id=<id>]` — shell in that project's folder |
-| **MCP** | `/api/v1/mcp/sse` · `/messages` · `/tools` · `/call` |
+| **MCP** | `POST /mcp` (agents) · `/api/v1/mcp/tools` · `/api/v1/mcp/call` (debug) |
 
 ---
 
@@ -234,7 +234,7 @@ falls back to keywords only.
 | HTTP client | Reqwest 0.12 |
 | Schema | Schemars 0.8 (JSON Schema for MCP) |
 | Terminal pty | portable-pty 0.8 |
-| Agent protocol | MCP over SSE |
+| Agent protocol | MCP over Streamable HTTP (spec 2026-07-28) |
 | Canvas protocol | WebSocket (declarative layout) |
 
 ---
@@ -260,7 +260,7 @@ npm run tauri dev
 ### Connect an agent via MCP
 
 ```bash
-claude mcp add elodyne --transport sse http://localhost:3335/api/v1/mcp/sse
+claude mcp add --scope user --transport http elodyne http://localhost:3335/mcp
 ```
 
 The agent can now read and write the project memory and control the canvas. The app can also
@@ -420,7 +420,7 @@ elodyne-core/
       canvas.rs           — Canvas WebSocket + declarative layout API
       hooks.rs            — Claude Code session hooks
       mcp.rs              — MCP tool registry and dispatch
-      mcp_sse.rs          — MCP SSE transport and agent instructions
+      mcp_http.rs         — MCP endpoint (POST /mcp) and agent instructions
     agent_config.rs       — Installs hooks and the CLAUDE.md in a project
     git_reader.rs         — Read-only git access
 

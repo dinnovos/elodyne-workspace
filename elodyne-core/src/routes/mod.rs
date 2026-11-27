@@ -6,7 +6,7 @@ pub mod claude_integration;
 pub mod entities;
 pub mod hooks;
 pub mod mcp;
-pub mod mcp_sse;
+pub mod mcp_http;
 pub mod people;
 pub mod projects;
 pub mod settings;

@@ -114,7 +114,7 @@ export function ClaudeStatusBadge() {
           {showManual && (
             <div className="claude-popover-manual">
               <p>Ejecuta en la terminal:</p>
-              <pre>{`claude mcp add --scope user --transport sse elodyne \\\n  ${status.mcp_url}`}</pre>
+              <pre>{`claude mcp add --scope user --transport http elodyne \\\n  ${status.mcp_url}`}</pre>
               <p>El skill <code>/elodyne</code> se instala automáticamente la próxima vez que Elodyne arranque tras conectar.</p>
             </div>
           )}

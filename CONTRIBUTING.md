@@ -114,7 +114,7 @@ Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`, `ci`
 ## Connecting an agent via MCP
 
 ```bash
-claude mcp add elodyne --transport sse http://localhost:3335/api/v1/mcp/sse
+claude mcp add --scope user --transport http elodyne http://localhost:3335/mcp
 ```
 
 ## License

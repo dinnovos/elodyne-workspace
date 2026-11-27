@@ -21,7 +21,7 @@ Read it before proposing features: most of what existed before it was removed on
 - Frontend: React + Vite + Tauri (floating widget canvas)
 - Backend sidecar (`elodyne-core`): Rust + Axum on port 3335
 - Database: SurrealDB embedded via `elodyne-memory`
-- Agent protocol: MCP SSE at `/api/v1/mcp/sse`
+- Agent protocol: MCP over Streamable HTTP at `POST /mcp` (spec 2026-07-28 + legacy `initialize`)
 - Canvas protocol: WebSocket at `/api/v1/canvas/ws`
 
 ---
@@ -37,7 +37,7 @@ D:\proyectos\dinnovos\elodyne\          ← THIS repo
 │       ├── canvas.rs                   ← WebSocket + declarative layout API
 │       ├── knowledge.rs                ← Knowledge graph REST API
 │       ├── mcp.rs                      ← MCP tool registry + dispatch
-│       └── mcp_sse.rs                  ← MCP SSE transport
+│       └── mcp_http.rs                 ← MCP endpoint (POST /mcp)
 ├── src/                                ← React + Vite frontend
 │   ├── canvas/                         ← Canvas engine, store, renderer
 │   ├── widgets/                        ← All widget components
@@ -370,7 +370,7 @@ Adding a new widget type requires:
 | Database | SurrealDB 2 (embedded, `kv-surrealkv`) |
 | Frontend | React 18 + Vite 5 + Tauri 2 |
 | State management | Zustand |
-| MCP transport | SSE at `/api/v1/mcp/sse` |
+| MCP transport | Streamable HTTP at `POST /mcp` |
 | Canvas transport | WebSocket at `/api/v1/canvas/ws` |
 | Add MCP tool | Schema struct + ToolDef + dispatch arm in `mcp.rs` |
 | Add widget | Component + register in `widgets/index.ts` + update MCP description |

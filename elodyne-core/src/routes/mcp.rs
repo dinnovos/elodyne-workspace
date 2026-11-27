@@ -3,7 +3,7 @@
 //   GET  /api/v1/mcp/tools   — list all tools in MCP format
 //   POST /api/v1/mcp/call    — execute a tool by name
 //
-// Primary transport is SSE — see mcp_sse.rs.
+// Agents connect through POST /mcp — see mcp_http.rs.
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -583,6 +583,11 @@ const TOOL_DEFS: &[ToolDef] = &[
 // ---------------------------------------------------------------------------
 // Shared helpers (used by REST and SSE transports)
 // ---------------------------------------------------------------------------
+
+/// True when `name` is one of the tools this server offers.
+pub fn is_known_tool(name: &str) -> bool {
+    TOOL_DEFS.iter().any(|t| t.name == name)
+}
 
 pub fn tools_list_value() -> Value {
     let tools: Vec<Value> = TOOL_DEFS

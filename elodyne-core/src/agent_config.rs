@@ -541,7 +541,7 @@ async fn register_mcp_server(claude_json: &Path, project_path: &str, server_url:
         .ok_or("\"mcpServers\" is not an object")?
         .insert(
             MCP_SERVER_NAME.to_string(),
-            json!({ "type": "sse", "url": format!("{server_url}/api/v1/mcp/sse") }),
+            json!({ "type": "http", "url": format!("{server_url}/mcp") }),
         );
 
     let updated = serde_json::to_string_pretty(&config).map_err(|e| format!("serialize error: {e}"))?;
@@ -688,7 +688,7 @@ mod install_tests {
         let cfg = read(&path).await;
         assert_eq!(cfg["theme"], "dark");
         assert!(cfg["projects"]["D:/other"].is_object());
-        assert_eq!(cfg["projects"]["D:/work/shop"]["mcpServers"]["elodyne"]["url"], "http://localhost:3335/api/v1/mcp/sse");
+        assert_eq!(cfg["projects"]["D:/work/shop"]["mcpServers"]["elodyne"]["url"], "http://localhost:3335/mcp");
 
         tokio::fs::write(&path, "{ broken").await.unwrap();
         assert!(register_mcp_server(&path, "D:/work/shop", "http://localhost:3335").await.is_err());

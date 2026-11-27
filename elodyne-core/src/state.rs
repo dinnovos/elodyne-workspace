@@ -7,7 +7,6 @@ use elodyne_memory::{
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 use crate::routes::canvas::{CanvasChannel, CanvasState, PendingLayout};
-use crate::routes::mcp_sse::McpSessions;
 
 /// The currently active embedding provider, if any is configured. Held behind a `RwLock`
 /// so `PUT /api/v1/settings` can hot-swap it without restarting the server.
@@ -29,7 +28,6 @@ pub struct AppState {
     pub git_import_lock:     Arc<Mutex<()>>,
     pub users:               Arc<UserStore>,
     pub user_id:             String,
-    pub mcp_sessions:        McpSessions,
     pub canvas_channel:      CanvasChannel,
     pub canvas_state:        CanvasState,
     pub pending_layout:      PendingLayout,

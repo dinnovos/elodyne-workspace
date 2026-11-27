@@ -25,14 +25,20 @@ fn skill_path() -> Option<String> {
 // Status checks
 // ---------------------------------------------------------------------------
 
-pub fn check_mcp_registered() -> bool {
+/// Where Claude Code reaches Elodyne's MCP endpoint.
+pub fn mcp_url(port: u16) -> String {
+    format!("http://localhost:{port}/mcp")
+}
+
+/// True when `~/.claude.json` registers Elodyne at the current endpoint. An entry from an older
+/// version (the SSE transport) counts as missing, so the app offers to reconnect.
+pub fn check_mcp_registered(port: u16) -> bool {
     let Some(path_str) = claude_json_path() else { return false };
     let Ok(raw) = std::fs::read_to_string(path_str) else { return false };
     let Ok(config) = serde_json::from_str::<Value>(&raw) else { return false };
-    config
-        .get("mcpServers")
-        .and_then(|s| s.get("elodyne"))
-        .is_some()
+    let Some(entry) = config.get("mcpServers").and_then(|s| s.get("elodyne")) else { return false };
+    entry.get("type").and_then(Value::as_str) == Some("http")
+        && entry.get("url").and_then(Value::as_str) == Some(mcp_url(port).as_str())
 }
 
 pub fn check_skill_installed() -> bool {
@@ -60,8 +66,8 @@ pub fn register_global_mcp(port: u16) -> bool {
         map.insert(
             "elodyne".to_string(),
             json!({
-                "type": "sse",
-                "url":  format!("http://localhost:{port}/api/v1/mcp/sse"),
+                "type": "http",
+                "url":  mcp_url(port),
             }),
         );
     }
@@ -110,7 +116,7 @@ fn build_elodyne_skill(port: u16) -> String {
 
 You are connected to **Elodyne** — an AI workspace with persistent memory and a knowledge graph.
 
-MCP server: `{url}/api/v1/mcp/sse` (already registered — tools are available).
+MCP server: `{url}/mcp` (already registered — tools are available).
 
 ---
 
@@ -177,13 +183,13 @@ session_save
 // ---------------------------------------------------------------------------
 
 pub async fn get_status(State(state): State<AppState>) -> Json<Value> {
-    let mcp_registered  = check_mcp_registered();
+    let mcp_registered  = check_mcp_registered(state.port);
     let skill_installed = check_skill_installed();
     Json(json!({
         "mcp_registered":  mcp_registered,
         "skill_installed": skill_installed,
         "connected":       mcp_registered && skill_installed,
-        "mcp_url":         format!("http://localhost:{}/api/v1/mcp/sse", state.port),
+        "mcp_url":         mcp_url(state.port),
     }))
 }
 

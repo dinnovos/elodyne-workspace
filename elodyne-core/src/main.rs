@@ -10,8 +10,7 @@
 //   GET  /api/v1/canvas/state              Last canvas state from frontend
 //   PUT  /api/v1/canvas/layout             Push desired layout to frontend
 //   POST /api/v1/canvas/event              Push real-time event to frontend
-//   GET  /api/v1/mcp/sse                   MCP SSE transport
-//   POST /api/v1/mcp/messages              MCP message handler
+//   POST /mcp                              MCP endpoint (Streamable HTTP)
 //   GET  /api/v1/health                    health check
 
 use std::net::SocketAddr;
@@ -32,7 +31,7 @@ mod local_only;
 mod routes;
 mod state;
 
-use routes::{activity, admin, reviews, canvas, claude_integration, entities, hooks, mcp, mcp_sse, people, projects, settings, terminal, users};
+use routes::{activity, admin, reviews, canvas, claude_integration, entities, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
 use state::AppState;
 
 #[tokio::main]
@@ -88,7 +87,6 @@ async fn main() -> anyhow::Result<()> {
         git_import_lock: Arc::new(tokio::sync::Mutex::new(())),
         users: users_store,
         user_id,
-        mcp_sessions:   mcp_sse::new_sessions(),
         canvas_channel: canvas::new_canvas_channel(),
         canvas_state:   canvas::new_canvas_state(),
         pending_layout: canvas::new_pending_layout(),
@@ -135,9 +133,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/canvas/event",                    post(canvas::send_event))
         // Terminal PTY
         .route("/api/v1/terminal/ws",                     get(terminal::terminal_ws_handler))
-        // MCP SSE transport
-        .route("/api/v1/mcp/sse",                         get(mcp_sse::mcp_sse_handler))
-        .route("/api/v1/mcp/messages",                    post(mcp_sse::mcp_messages_handler).layer(DefaultBodyLimit::max(256 * 1024)))
+        // MCP endpoint for agents (Streamable HTTP)
+        .route("/mcp", post(mcp_http::post).get(mcp_http::not_allowed).delete(mcp_http::not_allowed)
+            .layer(DefaultBodyLimit::max(256 * 1024)))
         // Claude Code hook (SessionStart briefing)
         .route("/api/v1/hooks/session-start",             post(hooks::session_start))
         // User profile + onboarding
@@ -218,8 +216,8 @@ fn write_mcp_config(port: u16) {
     let config = serde_json::json!({
         "mcpServers": {
             "elodyne": {
-                "type": "sse",
-                "url":  format!("http://localhost:{port}/api/v1/mcp/sse")
+                "type": "http",
+                "url":  format!("http://localhost:{port}/mcp")
             }
         }
     });
