@@ -7,7 +7,6 @@ pub mod surreal_db;
 
 // Active modules
 pub mod user_store;
-pub mod canvas_settings;
 pub mod project_store;
 pub mod project_roots;
 pub mod person_store;
@@ -23,7 +22,6 @@ pub mod embedding;
 pub mod test_utils;
 
 // ── Re-exports ──────────────────────────────────────────────────────────────
-pub use canvas_settings::{CanvasSettings, CanvasSettingsStore, NewCanvasSettings};
 pub use app_settings::{AppSettings, AppSettingsPatch, AppSettingsStore};
 pub use embedding::{
     EmbeddingConfig, EmbeddingProvider, EmbeddingProviderKind, connect_provider,

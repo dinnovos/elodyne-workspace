@@ -20,7 +20,6 @@ const TABLES: &[&str] = &[
     "git_import_state",
     "review_item",
     "project",
-    "canvas_settings",
 ];
 
 /// POST /api/v1/admin/reset
@@ -50,9 +49,6 @@ pub async fn reset(State(state): State<AppState>) -> impl IntoResponse {
         "UPDATE users:local SET onboarding_completed = false, updated_at = time::now()"
     ).await;
 
-    // Reset canvas state in memory too (layout will be gone after frontend refresh).
-    *state.canvas_state.lock().await   = None;
-    *state.pending_layout.lock().await = None;
 
     // 1) Tell widgets to refetch immediately (even if reload doesn't arrive in time).
     let data_changed = json!({

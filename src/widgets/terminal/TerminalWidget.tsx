@@ -1,6 +1,5 @@
 import { useRef, useCallback } from "react";
 import type { WidgetProps } from "../../canvas/registry/types";
-import { useWidgetReport } from "../../canvas/hooks/useWidgetReport";
 import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
 import { useTerminal } from "./useTerminal";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -32,10 +31,9 @@ export function TerminalWidget({ id }: WidgetProps) {
     [addWidget],
   );
 
-  const { status, exitCode, selectedText, selectionAnchor, dragState, clearSelection, reconnect } =
-    useTerminal(containerRef, onDrop, projectId);
+  const { status, title, selectedText, selectionAnchor, dragState, clearSelection, reconnect } =
+    useTerminal(containerRef, onDrop, id, projectId);
 
-  useWidgetReport(id, { status, exitCode });
 
   return (
     <div className="tw-root">
@@ -43,6 +41,9 @@ export function TerminalWidget({ id }: WidgetProps) {
       <div className="tw-header">
         <span className={`tw-status-dot tw-status-dot--${status}`} />
         <span className="tw-status-label">{STATUS_LABEL[status]}</span>
+        {title && status === "connected" && (
+          <span className="tw-title" title={title}>{title}</span>
+        )}
         {(status === "exited" || status === "error") && (
           <button className="tw-reconnect-btn" onClick={reconnect}>
             Reconectar

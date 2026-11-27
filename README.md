@@ -210,8 +210,8 @@ Base URL `http://localhost:3335`. Everything is local-only (loopback host check)
 | **User / settings** | `/api/v1/user` · `/api/v1/settings` |
 | **Claude Code** | `GET /api/v1/claude/status` · `POST /api/v1/claude/connect` |
 | **Hooks** | `POST /api/v1/hooks/session-start` (the project briefing) |
-| **Canvas** | `/api/v1/canvas/ws` · `/state` · `/layout` · `/event` |
-| **Terminal** | `GET /api/v1/terminal/ws[?project_id=<id>]` — shell in that project's folder |
+| **Canvas events** | `/api/v1/canvas/ws` — data changed, agent activity, reset (server → app) |
+| **Terminal** | `GET /api/v1/terminal/ws?session=<widget id>[&project_id=<id>]` — the shell outlives the widget and is replayed on reattach · `DELETE /api/v1/terminal/sessions/{id}` ends it |
 | **MCP** | `POST /mcp` (agents) · `/api/v1/mcp/tools` · `/api/v1/mcp/call` (debug) |
 
 ---
@@ -251,7 +251,7 @@ falls back to keywords only.
 | Schema | Schemars 0.8 (JSON Schema for MCP) |
 | Terminal pty | portable-pty 0.8 |
 | Agent protocol | MCP over Streamable HTTP (spec 2026-07-28) |
-| Canvas protocol | WebSocket (declarative layout) |
+| Canvas events | WebSocket (server → app) |
 
 ---
 
@@ -433,7 +433,7 @@ elodyne-core/
       reviews.rs          — Review inbox
       people.rs           — People
       terminal.rs         — Terminal WebSocket (PTY)
-      canvas.rs           — Canvas WebSocket + declarative layout API
+      canvas.rs           — Events to the app (data changed, agent activity)
       hooks.rs            — Claude Code session hooks
       mcp.rs              — MCP tool registry and dispatch
       mcp_http.rs         — MCP endpoint (POST /mcp) and agent instructions

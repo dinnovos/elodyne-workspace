@@ -5,11 +5,8 @@
 //
 // Endpoints:
 //   POST /api/v1/entities                  save an entity by hand (see routes/entities.rs)
-//   GET  /api/v1/canvas/ws                 Canvas WebSocket (declarative layout)
-//   GET  /api/v1/terminal/ws               Terminal PTY WebSocket
-//   GET  /api/v1/canvas/state              Last canvas state from frontend
-//   PUT  /api/v1/canvas/layout             Push desired layout to frontend
-//   POST /api/v1/canvas/event              Push real-time event to frontend
+//   GET  /api/v1/canvas/ws                 Events to the app (data changed, agent activity)
+//   GET  /api/v1/terminal/ws               Terminal PTY WebSocket (sessions outlive the widget)
 //   POST /mcp                              MCP endpoint (Streamable HTTP)
 //   GET  /api/v1/health                    health check
 
@@ -20,7 +17,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, Method};
 use axum::middleware;
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use tokio::sync::Semaphore;
 use tower_http::cors::CorsLayer;
 use tracing_subscriber::EnvFilter;
@@ -66,7 +63,6 @@ async fn main() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("failed to open SurrealDB at {db_path}: {e}"))?;
 
     let entities        = Arc::new(elodyne_memory::EntityStore::new(surreal.clone()));
-    let canvas_settings = Arc::new(elodyne_memory::CanvasSettingsStore::new(surreal.clone()));
     let app_settings    = Arc::new(elodyne_memory::AppSettingsStore::new(surreal.clone()));
     let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
     let components      = Arc::new(elodyne_memory::ComponentStore::new(surreal.clone()));
@@ -78,7 +74,6 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         db: surreal,
         entities,
-        canvas_settings,
         app_settings,
         projects,
         components,
@@ -89,8 +84,6 @@ async fn main() -> anyhow::Result<()> {
         users: users_store,
         user_id,
         canvas_channel: canvas::new_canvas_channel(),
-        canvas_state:   canvas::new_canvas_state(),
-        pending_layout: canvas::new_pending_layout(),
         tool_semaphore: Arc::new(Semaphore::new(8)),
         // Filled in by `restore_embeddings_on_boot` below, off the startup path.
         embedding_provider: Arc::new(tokio::sync::RwLock::new(None)),
@@ -131,13 +124,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/reviews",    get(reviews::list))
         .route("/api/v1/reviews/{id}/resolve",     post(reviews::resolve))
         .route("/api/v1/people/{id}",              axum::routing::patch(people::update))
-        // Canvas control (declarative)
+        // Events to the app
         .route("/api/v1/canvas/ws",                       get(canvas::canvas_ws_handler))
-        .route("/api/v1/canvas/state",                    get(canvas::get_state))
-        .route("/api/v1/canvas/layout",                   put(canvas::set_layout).layer(DefaultBodyLimit::max(256 * 1024)))
-        .route("/api/v1/canvas/event",                    post(canvas::send_event))
         // Terminal PTY
         .route("/api/v1/terminal/ws",                     get(terminal::terminal_ws_handler))
+        .route("/api/v1/terminal/sessions/{key}",         axum::routing::delete(terminal::close_session))
         // MCP endpoint for agents (Streamable HTTP)
         .route("/mcp", post(mcp_http::post).get(mcp_http::not_allowed).delete(mcp_http::not_allowed)
             .layer(DefaultBodyLimit::max(256 * 1024)))

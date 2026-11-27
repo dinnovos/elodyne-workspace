@@ -199,21 +199,6 @@ DEFINE INDEX IF NOT EXISTS pi_value_idx  ON TABLE person_identity FIELDS user_id
 ";
 
 // ---------------------------------------------------------------------------
-// Schema SQL — canvas settings
-// ---------------------------------------------------------------------------
-
-const CANVAS_SETTINGS_SCHEMA: &str = "
-DEFINE TABLE IF NOT EXISTS canvas_settings SCHEMAFULL;
-DEFINE FIELD OVERWRITE user_id    ON TABLE canvas_settings TYPE string;
-DEFINE FIELD OVERWRITE theme      ON TABLE canvas_settings TYPE string DEFAULT 'dark';
-DEFINE FIELD OVERWRITE background ON TABLE canvas_settings TYPE string DEFAULT 'none';
-DEFINE FIELD OVERWRITE layout     ON TABLE canvas_settings FLEXIBLE TYPE object DEFAULT {};
-DEFINE FIELD OVERWRITE updated_at ON TABLE canvas_settings TYPE datetime;
-
-DEFINE INDEX IF NOT EXISTS cs_user_idx ON TABLE canvas_settings FIELDS user_id UNIQUE;
-";
-
-// ---------------------------------------------------------------------------
 // Schema SQL — app settings (embedding provider configuration)
 // ---------------------------------------------------------------------------
 
@@ -279,10 +264,9 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
             MemoryError::Storage(msg)
         })?;
 
-    let schemas: [(&str, &str); 7] = [
+    let schemas: [(&str, &str); 6] = [
         ("project", PROJECT_SCHEMA),
         ("project memory", MODEL_SCHEMA),
-        ("canvas_settings", CANVAS_SETTINGS_SCHEMA),
         ("activity", ACTIVITY_SCHEMA),
         ("review", REVIEW_SCHEMA),
         ("app_settings", APP_SETTINGS_SCHEMA),

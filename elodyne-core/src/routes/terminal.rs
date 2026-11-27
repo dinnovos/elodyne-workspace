@@ -1,52 +1,62 @@
-// Terminal — PTY WebSocket bridge.
+// Terminal — PTY sessions that outlive their widget.
 //
-//   GET /api/v1/terminal/ws[?project_id=<id>]
-//       WebSocket — one PTY session per connection. With a project id the shell starts in that
-//       project's primary folder; the client sends an id, never a path.
+//   GET    /api/v1/terminal/ws?session=<key>[&project_id=<id>]
+//       WebSocket attached to the session named <key> (the widget's id). The first attach
+//       starts the shell — in the project's primary folder when project_id is given; the client
+//       sends an id, never a path. Later attaches (its desktop shown again, the app reloaded)
+//       replay the recent output and continue the same shell, so a Claude Code session keeps
+//       running while its widget is off screen. One client is attached at a time.
+//   DELETE /api/v1/terminal/sessions/{key}
+//       Ends the session: the user closed its widget.
 //
 // Messages (frontend → backend, JSON text frames):
 //   { "type": "input",  "data": "<string>" }   keyboard input
 //   { "type": "resize", "cols": N, "rows": M }  terminal resize
 //
 // Messages (backend → frontend):
-//   Binary frame      raw PTY bytes — pass directly to xterm.js
-//   { "type": "exit",  "code": N }   process exited
-//   { "type": "error", "message": "..." }
+//   Binary frame      raw PTY bytes — the replay first, then live output
+//   { "type": "exit",  "code": N }   the shell exited (the session is gone)
 
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use elodyne_memory::{Project, RootRole};
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-
-use crate::state::AppState;
+use portable_pty::{CommandBuilder, MasterPty, PtySize, SlavePty, native_pty_system};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant, sleep_until};
+
+use crate::state::AppState;
 
 const DEFAULT_COLS: u16   = 220;
 const DEFAULT_ROWS: u16   = 50;
 const PTY_BUF_SIZE: usize = 4096;
 const CHANNEL_CAPACITY: usize = 128;
-const MAX_INPUT_BYTES: usize  = 64 * 1024; // 64 KB per frame
+/// Frames waiting for a slow client before it is dropped (it reconnects and gets the replay).
+const CLIENT_CAPACITY: usize = 1024;
+const MAX_INPUT_BYTES: usize  = 64 * 1024; // per frame; the client splits larger pastes
 const MAX_COLS: u16 = 500;
 const MAX_ROWS: u16 = 300;
-// How long to wait after the last resize message before applying it to the PTY.
-// Coalesces bursts from ResizeObserver/widget-drag into a single SIGWINCH so
-// TUI apps (Claude Code, vim, htop…) don't redraw on every animation frame.
+/// Recent output kept per session and replayed when a widget attaches again.
+const REPLAY_BYTES: usize = 256 * 1024;
+const MAX_SESSION_KEY_LEN: usize = 64;
+// Coalesces bursts of resizes (ResizeObserver, widget drag) into a single SIGWINCH so TUI
+// apps (Claude Code, vim, htop…) don't redraw on every animation frame.
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(200);
-const MAX_SESSIONS:       usize    = 5;
-// A session is idle when neither side has said anything for this long. It must outlast a person
-// reading a long answer or thinking between prompts of a coding agent: closing the PTY ends the
-// agent and loses its conversation. Resources stay bounded by MAX_SESSIONS.
+/// Sessions live across desktops, so every project desktop may hold one.
+const MAX_SESSIONS: usize = 16;
+// A session ends when neither side has said anything for this long. It must outlast a person
+// reading a long answer or thinking between prompts of a coding agent, and a desktop left
+// unopened for a while. Resources stay bounded by MAX_SESSIONS.
 const INACTIVITY_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60); // 4 h
-
-static ACTIVE_SESSIONS: AtomicUsize = AtomicUsize::new(0);
+const INACTIVITY_CHECK: Duration = Duration::from_secs(60);
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -58,17 +68,220 @@ enum ClientMsg {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ServerMsg {
-    Exit  { code: u32 },
-    #[allow(dead_code)]
-    Error { message: String },
+    Exit { code: u32 },
 }
 
 // ---------------------------------------------------------------------------
-// Handler
+// Sessions
+// ---------------------------------------------------------------------------
+
+/// What a session sends to its attached client.
+enum Out {
+    Data(Vec<u8>),
+    Exit(u32),
+}
+
+enum Control {
+    Resize(PtySize),
+    Close,
+}
+
+struct Client {
+    id: u64,
+    tx: mpsc::Sender<Out>,
+}
+
+/// Session state shared between its driver task and the attached client.
+struct Shared {
+    replay:        VecDeque<u8>,
+    /// The replay lost its beginning: the first line may start mid-sequence.
+    trimmed:       bool,
+    client:        Option<Client>,
+    last_activity: Instant,
+}
+
+struct Session {
+    input:   mpsc::Sender<Vec<u8>>,
+    control: mpsc::Sender<Control>,
+    shared:  Mutex<Shared>,
+}
+
+impl Session {
+    fn touch(&self) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.last_activity = Instant::now();
+        }
+    }
+}
+
+static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<Session>>>> = LazyLock::new(Default::default);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+fn valid_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_SESSION_KEY_LEN
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Removes `session` from the registry if it is still the one registered under `key`.
+fn unregister(key: &str, session: &Arc<Session>) {
+    if let Ok(mut map) = SESSIONS.lock() {
+        if map.get(key).is_some_and(|s| Arc::ptr_eq(s, session)) {
+            map.remove(key);
+        }
+    }
+}
+
+/// Starts the shell and the threads that move its bytes, then the driver task.
+fn start_session(key: &str, working_dir: Option<PathBuf>) -> anyhow::Result<Arc<Session>> {
+    let pair = native_pty_system().openpty(PtySize {
+        rows: DEFAULT_ROWS,
+        cols: DEFAULT_COLS,
+        pixel_width: 0,
+        pixel_height: 0,
+    })?;
+
+    let mut cmd = CommandBuilder::new(default_shell());
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    if let Some(dir) = working_dir {
+        cmd.cwd(dir);
+    }
+    let mut child = pair.slave.spawn_command(cmd)?;
+    // Kept for an explicit kill when the session ends: dropping the PTY is not guaranteed to
+    // end every process on Windows (ConPTY).
+    let child_pid = child.process_id();
+
+    let mut reader = pair.master.try_clone_reader()?;
+    let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(CHANNEL_CAPACITY);
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; PTY_BUF_SIZE];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if out_tx.blocking_send(buf[..n].to_vec()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let mut writer = pair.master.take_writer()?;
+    let (in_tx, mut in_rx) = mpsc::channel::<Vec<u8>>(CHANNEL_CAPACITY);
+    std::thread::spawn(move || {
+        while let Some(bytes) = in_rx.blocking_recv() {
+            if writer.write_all(&bytes).is_err() {
+                break;
+            }
+        }
+    });
+
+    let (exit_tx, exit_rx) = mpsc::channel::<u32>(1);
+    std::thread::spawn(move || {
+        let code = child.wait().map_or(1, |s| s.exit_code());
+        let _ = exit_tx.blocking_send(code);
+    });
+
+    let (control_tx, control_rx) = mpsc::channel::<Control>(CHANNEL_CAPACITY);
+    let session = Arc::new(Session {
+        input: in_tx,
+        control: control_tx,
+        shared: Mutex::new(Shared {
+            replay: VecDeque::new(),
+            trimmed: false,
+            client: None,
+            last_activity: Instant::now(),
+        }),
+    });
+    tokio::spawn(drive(key.to_string(), Arc::clone(&session), pair.master, pair.slave, child_pid, out_rx, exit_rx, control_rx));
+    Ok(session)
+}
+
+/// Owns the PTY for the session's whole life: records output for the replay, forwards it to
+/// the attached client, applies resizes, and ends the session on exit, close or inactivity.
+#[allow(clippy::too_many_arguments)]
+async fn drive(
+    key:            String,
+    session:        Arc<Session>,
+    master:         Box<dyn MasterPty + Send>,
+    _slave:         Box<dyn SlavePty + Send>,
+    child_pid:      Option<u32>,
+    mut out_rx:     mpsc::Receiver<Vec<u8>>,
+    mut exit_rx:    mpsc::Receiver<u32>,
+    mut control_rx: mpsc::Receiver<Control>,
+) {
+    let mut pending_resize: Option<PtySize> = None;
+    let mut resize_sleep = Box::pin(sleep_until(Instant::now()));
+    let mut inactivity = tokio::time::interval(INACTIVITY_CHECK);
+
+    loop {
+        tokio::select! {
+            Some(data) = out_rx.recv() => {
+                let Ok(mut s) = session.shared.lock() else { break };
+                s.last_activity = Instant::now();
+                s.replay.extend(&data);
+                if s.replay.len() > REPLAY_BYTES {
+                    let excess = s.replay.len() - REPLAY_BYTES;
+                    s.replay.drain(..excess);
+                    s.trimmed = true;
+                }
+                // A client that cannot keep up is dropped; it reconnects and gets the replay.
+                let lagging = s.client.as_ref().is_some_and(|c| c.tx.try_send(Out::Data(data)).is_err());
+                if lagging {
+                    s.client = None;
+                }
+            }
+            Some(code) = exit_rx.recv() => {
+                if let Ok(mut s) = session.shared.lock() {
+                    if let Some(client) = s.client.take() {
+                        let _ = client.tx.try_send(Out::Exit(code));
+                    }
+                }
+                break;
+            }
+            Some(control) = control_rx.recv() => match control {
+                Control::Resize(size) => {
+                    pending_resize = Some(size);
+                    resize_sleep.as_mut().reset(Instant::now() + RESIZE_DEBOUNCE);
+                }
+                Control::Close => break,
+            },
+            () = &mut resize_sleep, if pending_resize.is_some() => {
+                if let Some(size) = pending_resize.take() {
+                    if let Err(e) = master.resize(size) {
+                        tracing::warn!("PTY resize failed: {e}");
+                    }
+                }
+            }
+            _ = inactivity.tick() => {
+                let idle = session.shared.lock().map(|s| s.last_activity.elapsed()).unwrap_or_default();
+                if idle >= INACTIVITY_TIMEOUT {
+                    tracing::info!(session = %key, "terminal inactive, closing session");
+                    break;
+                }
+            }
+        }
+    }
+
+    unregister(&key, &session);
+    if let Ok(mut s) = session.shared.lock() {
+        s.client = None;
+    }
+    if let Some(pid) = child_pid {
+        kill_tree(pid);
+    }
+    tracing::info!(session = %key, "terminal session ended");
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub struct TerminalQuery {
+    session:    Option<String>,
     project_id: Option<String>,
 }
 
@@ -88,197 +301,142 @@ pub async fn terminal_ws_handler(
     if !crate::local_only::is_loopback_host(&headers) {
         return (StatusCode::FORBIDDEN, "host not allowed").into_response();
     }
-    // An unknown project or a missing folder is not an error: the shell just starts where it
-    // always did, so a terminal never fails to open because of a stale project.
-    let working_dir = match query.project_id.as_deref() {
-        Some(id) => state.projects.get(id).await.ok().flatten().as_ref().and_then(primary_folder),
-        None => None,
+    // A client without a key gets a session of its own that nobody can reattach to.
+    let key = match query.session {
+        Some(k) if valid_key(&k) => k,
+        Some(_) => return (StatusCode::BAD_REQUEST, "invalid session key").into_response(),
+        None => format!("anonymous-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed)),
     };
-    // Refuse new connections when the session limit is reached
-    if ACTIVE_SESSIONS.load(Ordering::Relaxed) >= MAX_SESSIONS {
-        tracing::warn!("terminal session limit ({MAX_SESSIONS}) reached, rejecting connection");
-        return (StatusCode::SERVICE_UNAVAILABLE, "terminal session limit reached").into_response();
-    }
 
-    ws.on_upgrade(|socket| async move {
-        let n = ACTIVE_SESSIONS.fetch_add(1, Ordering::Relaxed) + 1;
-        tracing::info!(active = n, "terminal session opened");
-
-        if let Err(e) = run_terminal(socket, working_dir).await {
-            tracing::error!("terminal session error: {e:#}");
+    let existing = SESSIONS.lock().ok().and_then(|map| map.get(&key).cloned());
+    let session = if let Some(s) = existing { s } else {
+        // An unknown project or a missing folder is not an error: the shell starts where it
+        // always did, so a terminal never fails to open because of a stale project.
+        let working_dir = match query.project_id.as_deref() {
+            Some(id) => state.projects.get(id).await.ok().flatten().as_ref().and_then(primary_folder),
+            None => None,
+        };
+        let Ok(mut map) = SESSIONS.lock() else {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "terminal registry unavailable").into_response();
+        };
+        if let Some(s) = map.get(&key) {
+            Arc::clone(s)
+        } else {
+            if map.len() >= MAX_SESSIONS {
+                tracing::warn!("terminal session limit ({MAX_SESSIONS}) reached, rejecting connection");
+                return (StatusCode::SERVICE_UNAVAILABLE, "terminal session limit reached").into_response();
+            }
+            match start_session(&key, working_dir) {
+                Ok(s) => {
+                    map.insert(key.clone(), Arc::clone(&s));
+                    tracing::info!(session = %key, active = map.len(), "terminal session started");
+                    s
+                }
+                Err(e) => {
+                    tracing::error!("could not start a terminal: {e:#}");
+                    return (StatusCode::INTERNAL_SERVER_ERROR, "could not start a terminal").into_response();
+                }
+            }
         }
-
-        let n = ACTIVE_SESSIONS.fetch_sub(1, Ordering::Relaxed) - 1;
-        tracing::info!(active = n, "terminal session closed");
-    })
+    };
+    ws.on_upgrade(move |socket| attach(socket, session))
 }
 
-// ---------------------------------------------------------------------------
-// Session
-// ---------------------------------------------------------------------------
-
-async fn run_terminal(mut socket: WebSocket, working_dir: Option<PathBuf>) -> anyhow::Result<()> {
-    let pty_system = native_pty_system();
-
-    let pair = pty_system.openpty(PtySize {
-        rows: DEFAULT_ROWS,
-        cols: DEFAULT_COLS,
-        pixel_width: 0,
-        pixel_height: 0,
-    })?;
-
-    // Spawn the default shell.
-    let mut cmd = CommandBuilder::new(default_shell());
-    cmd.env("TERM", "xterm-256color");
-    if let Some(dir) = working_dir {
-        cmd.cwd(dir);
+/// Connects a WebSocket to a session until either side leaves. Leaving only detaches: the
+/// shell keeps running.
+async fn attach(mut socket: WebSocket, session: Arc<Session>) {
+    let (tx, mut rx) = mpsc::channel::<Out>(CLIENT_CAPACITY);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let replay = {
+        let Ok(mut s) = session.shared.lock() else { return };
+        // A newer attach replaces the previous client; its socket closes.
+        s.client = Some(Client { id, tx });
+        s.last_activity = Instant::now();
+        let bytes: Vec<u8> = s.replay.iter().copied().collect();
+        if s.trimmed {
+            // Start at a line boundary so the replay does not open mid-sequence.
+            let start = bytes.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
+            bytes[start..].to_vec()
+        } else {
+            bytes
+        }
+    };
+    if !replay.is_empty() && socket.send(Message::Binary(replay.into())).await.is_err() {
+        return;
     }
-    let mut child = pair.slave.spawn_command(cmd)?;
 
-    // A1 — save PID before moving child into the exit-monitor thread.
-    // Used for an explicit kill when the session ends, covering platforms
-    // where dropping pair.master (PTY HUP) is not guaranteed to terminate
-    // the child (e.g. Windows ConPTY edge cases).
-    let child_pid = child.process_id();
-
-    // PTY reader: blocking thread → async channel → WebSocket binary frames
-    let mut reader = pair.master.try_clone_reader()?;
-    let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(CHANNEL_CAPACITY);
-    tokio::task::spawn_blocking(move || {
-        let mut buf = vec![0u8; PTY_BUF_SIZE];
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if out_tx.blocking_send(buf[..n].to_vec()).is_err() {
+    loop {
+        tokio::select! {
+            out = rx.recv() => match out {
+                Some(Out::Data(data)) => {
+                    if socket.send(Message::Binary(data.into())).await.is_err() {
                         break;
                     }
                 }
-            }
-        }
-    });
-
-    // PTY writer: async channel → blocking thread → PTY stdin
-    let mut writer = pair.master.take_writer()?;
-    let (in_tx, mut in_rx) = mpsc::channel::<Vec<u8>>(CHANNEL_CAPACITY);
-    tokio::task::spawn_blocking(move || {
-        while let Some(bytes) = in_rx.blocking_recv() {
-            if writer.write_all(&bytes).is_err() {
-                break;
-            }
-        }
-    });
-
-    // Child exit monitor: blocking wait → async channel
-    let (exit_tx, mut exit_rx) = mpsc::channel::<u32>(1);
-    tokio::task::spawn_blocking(move || {
-        let code = child
-            .wait()
-            .map(|s| if s.success() { 0u32 } else { 1u32 })
-            .unwrap_or(1);
-        let _ = exit_tx.blocking_send(code);
-    });
-
-    // Pending resize: store the latest dimensions and apply them after
-    // RESIZE_DEBOUNCE ms of silence, so widget-drag bursts send only one
-    // SIGWINCH to the child process instead of one per animation frame.
-    let mut pending_resize: Option<PtySize> = None;
-    // Start with an already-elapsed deadline so the guard prevents spurious fires.
-    let mut resize_sleep      = Box::pin(sleep_until(Instant::now()));
-    // Inactivity watchdog — reset on every client frame and every chunk of PTY output.
-    let mut inactivity_sleep  = Box::pin(sleep_until(Instant::now() + INACTIVITY_TIMEOUT));
-
-    // Main event loop: PTY output | child exit | debounced resize | inactivity | WebSocket input
-    loop {
-        tokio::select! {
-            Some(data) = out_rx.recv() => {
-                // Output is activity too: an agent working on a long task while the user only
-                // watches must not be closed under it.
-                inactivity_sleep.as_mut().reset(Instant::now() + INACTIVITY_TIMEOUT);
-                if socket.send(Message::Binary(data.into())).await.is_err() {
+                Some(Out::Exit(code)) => {
+                    if let Ok(msg) = serde_json::to_string(&ServerMsg::Exit { code }) {
+                        let _ = socket.send(Message::Text(msg.into())).await;
+                    }
                     break;
                 }
-            }
-            Some(code) = exit_rx.recv() => {
-                let msg = serde_json::to_string(&ServerMsg::Exit { code })?;
-                let _ = socket.send(Message::Text(msg.into())).await;
-                break;
-            }
-            // Apply the coalesced resize once the debounce window expires.
-            () = &mut resize_sleep, if pending_resize.is_some() => {
-                if let Some(size) = pending_resize.take() {
-                    if let Err(e) = pair.master.resize(size) {
-                        tracing::warn!("PTY resize failed: {e}");
-                    }
-                }
-            }
-            // Inactivity timeout — close sessions where neither the user nor the process has said anything.
-            () = &mut inactivity_sleep => {
-                tracing::info!("terminal PTY inactivity timeout, closing session");
-                break;
-            }
-            frame = socket.recv() => {
-                // Reset inactivity deadline on every client frame.
-                inactivity_sleep.as_mut().reset(Instant::now() + INACTIVITY_TIMEOUT);
-                match frame {
-                    Some(Ok(Message::Text(text))) => {
-                        match serde_json::from_str::<ClientMsg>(&text) {
-                            // A2 — drop oversized input frames silently
-                            Ok(ClientMsg::Input { data }) => {
-                                if data.len() > MAX_INPUT_BYTES {
-                                    tracing::warn!(
-                                        bytes = data.len(),
-                                        "PTY input frame exceeds limit, dropping"
-                                    );
-                                } else {
-                                    let _ = in_tx.send(data.into_bytes()).await;
-                                }
-                            }
-                            // Store the resize and reset the debounce deadline.
-                            Ok(ClientMsg::Resize { cols, rows }) => {
-                                let cols = cols.clamp(1, MAX_COLS);
-                                let rows = rows.clamp(1, MAX_ROWS);
-                                pending_resize = Some(PtySize {
-                                    rows,
-                                    cols,
-                                    pixel_width: 0,
-                                    pixel_height: 0,
-                                });
-                                resize_sleep.as_mut().reset(Instant::now() + RESIZE_DEBOUNCE);
-                            }
-                            Err(e) => {
-                                tracing::warn!("unrecognised terminal message: {e}");
+                // Replaced by a newer client, or the session ended.
+                None => break,
+            },
+            frame = socket.recv() => match frame {
+                Some(Ok(Message::Text(text))) => {
+                    session.touch();
+                    match serde_json::from_str::<ClientMsg>(&text) {
+                        Ok(ClientMsg::Input { data }) => {
+                            if data.len() > MAX_INPUT_BYTES {
+                                tracing::warn!(bytes = data.len(), "PTY input frame exceeds limit, dropping");
+                            } else {
+                                let _ = session.input.send(data.into_bytes()).await;
                             }
                         }
+                        Ok(ClientMsg::Resize { cols, rows }) => {
+                            let size = PtySize {
+                                rows: rows.clamp(1, MAX_ROWS),
+                                cols: cols.clamp(1, MAX_COLS),
+                                pixel_width: 0,
+                                pixel_height: 0,
+                            };
+                            let _ = session.control.send(Control::Resize(size)).await;
+                        }
+                        Err(e) => tracing::warn!("unrecognised terminal message: {e}"),
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
-                    _ => {}
                 }
-            }
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                _ => {}
+            },
         }
     }
 
-    // A1 — explicit kill after the session loop exits.
-    // pair.master dropping (below, on return) sends HUP/ConPTY-close which
-    // is usually sufficient, but this is a direct kill as a safety net.
-    if let Some(pid) = child_pid {
-        kill_by_pid(pid);
+    if let Ok(mut s) = session.shared.lock() {
+        if s.client.as_ref().is_some_and(|c| c.id == id) {
+            s.client = None;
+        }
     }
+}
 
-    Ok(())
+/// DELETE /api/v1/terminal/sessions/{key} — the user closed the widget: end its shell.
+pub async fn close_session(Path(key): Path<String>) -> StatusCode {
+    let session = SESSIONS.lock().ok().and_then(|map| map.get(&key).cloned());
+    if let Some(session) = session {
+        let _ = session.control.send(Control::Close).await;
+    }
+    StatusCode::NO_CONTENT
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Send SIGTERM (Unix) or TASKKILL (Windows) to the given process.
-/// Best-effort — failure is logged at debug level only.
-fn kill_by_pid(pid: u32) {
+/// Ends the shell and everything it started (best effort).
+fn kill_tree(pid: u32) {
     #[cfg(windows)]
     let result = std::process::Command::new("taskkill")
-        .args(["/F", "/PID", &pid.to_string()])
-        .status()
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .output()
         .map(|_| ());
 
     #[cfg(not(windows))]
@@ -288,7 +446,7 @@ fn kill_by_pid(pid: u32) {
         .map(|_| ());
 
     if let Err(e) = result {
-        tracing::debug!("kill_by_pid({pid}) failed: {e}");
+        tracing::debug!("kill_tree({pid}) failed: {e}");
     }
 }
 
@@ -355,5 +513,13 @@ mod tests {
     #[test]
     fn a_project_without_a_folder_falls_back_to_the_default_shell() {
         assert_eq!(primary_folder(&project_with(vec![])), None);
+    }
+
+    #[test]
+    fn session_keys_are_short_and_plain() {
+        assert!(valid_key("w-1a2b_C3"));
+        for bad in ["", "a b", "../x", "x;y", &"k".repeat(65)] {
+            assert!(!valid_key(bad), "{bad} should be refused");
+        }
     }
 }

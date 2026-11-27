@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
 use elodyne_memory::{
-    ActivityStore, AppSettingsStore, ReviewStore, CanvasSettingsStore, EmbeddingProvider,
+    ActivityStore, AppSettingsStore, ReviewStore, EmbeddingProvider,
     ComponentStore, EntityStore, PersonStore, ProjectStore, SurrealDb, UserStore,
 };
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
-use crate::routes::canvas::{CanvasChannel, CanvasState, PendingLayout};
+use crate::routes::canvas::CanvasChannel;
 
 /// The currently active embedding provider, if any is configured. Held behind a `RwLock`
 /// so `PUT /api/v1/settings` can hot-swap it without restarting the server.
@@ -17,7 +17,6 @@ pub struct AppState {
     pub db:                  SurrealDb,
     /// The project memory: entities and relations.
     pub entities:            Arc<EntityStore>,
-    pub canvas_settings:     Arc<CanvasSettingsStore>,
     pub app_settings:        Arc<AppSettingsStore>,
     pub projects:            Arc<ProjectStore>,
     pub components:          Arc<ComponentStore>,
@@ -29,8 +28,6 @@ pub struct AppState {
     pub users:               Arc<UserStore>,
     pub user_id:             String,
     pub canvas_channel:      CanvasChannel,
-    pub canvas_state:        CanvasState,
-    pub pending_layout:      PendingLayout,
     /// Limits concurrent MCP tool calls to avoid overloading the DB.
     pub tool_semaphore:      Arc<Semaphore>,
     pub embedding_provider:  ActiveEmbeddingProvider,

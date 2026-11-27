@@ -22,7 +22,7 @@ Read it before proposing features: most of what existed before it was removed on
 - Backend sidecar (`elodyne-core`): Rust + Axum on port 3335
 - Database: SurrealDB embedded via `elodyne-memory`
 - Agent protocol: MCP over Streamable HTTP at `POST /mcp` (spec 2026-07-28 + legacy `initialize`)
-- Canvas protocol: WebSocket at `/api/v1/canvas/ws`
+- Canvas events: WebSocket at `/api/v1/canvas/ws` (server → app)
 
 ---
 
@@ -254,18 +254,22 @@ Adding or changing a tool:
 - **Folders (roots)** live on the project; code only in the primary root. Elodyne never writes
   into a root. Validation rules: `project_roots.rs`.
 
-### WebSocket protocol (canvas)
+### WebSocket protocols
 
-**Server → Frontend:**
+**Canvas events** (`/api/v1/canvas/ws`) — server → app only; the app sends nothing. The desktop
+layout belongs to the app (saved locally); the server never stores or sends it.
 ```json
-{ "type": "set_layout", "layout": { "theme"?, "background"?, "widgets"? } }
-{ "type": "event", "event_type": "chat.inject", "payload": { "message", "session_id"? } }
+{ "type": "event", "event_type": "data.changed",   "payload": { "resource": "memory" } }
+{ "type": "event", "event_type": "agent.activity", "payload": { "agent_name", "action", "detail" } }
+{ "type": "event", "event_type": "system.reset",   "payload": {} }
 ```
 
-**Frontend → Server:**
-```json
-{ "type": "state", "canvas": { ...CanvasSnapshot } }
-```
+**Terminal** (`/api/v1/terminal/ws?session=<widget id>[&project_id=<id>]`) — the shell lives on
+the server under the widget's id, so hiding the widget (another desktop, a reload) only
+detaches; showing it again replays the recent output (256 KB) and continues the same shell. A
+Claude Code session keeps running while its widget is off screen. Closing the widget calls
+`DELETE /api/v1/terminal/sessions/{id}` (`endTerminalSessions`), which ends the shell and its
+children. Input frames are capped at 64 KB, so the client splits large pastes.
 
 ### Widget types
 
