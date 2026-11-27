@@ -1,10 +1,13 @@
 // Admin endpoints — development/debug only.
 //
-//   POST /api/v1/admin/reset   — wipe all user data from every table
+//   POST /api/v1/admin/reset   — wipe all user data from every table. Needs the body
+//                                {"confirm": "reset"}: one request with nothing in it must never
+//                                be enough to delete everything (a script, a stray call).
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Json};
+use axum::response::{IntoResponse, Json, Response};
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::state::AppState;
@@ -22,12 +25,31 @@ const TABLES: &[&str] = &[
     "project",
 ];
 
+/// What the caller must say to wipe the data.
+const CONFIRMATION: &str = "reset";
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResetBody {
+    confirm: String,
+}
+
+fn is_confirmed(body: Option<&ResetBody>) -> bool {
+    body.is_some_and(|b| b.confirm == CONFIRMATION)
+}
+
 /// POST /api/v1/admin/reset
 ///
 /// Deletes all records from every user-data table. The schema definitions
 /// (DEFINE TABLE / DEFINE FIELD) are preserved — only rows are removed.
 /// Intended for development resets; does NOT require stopping the server.
-pub async fn reset(State(state): State<AppState>) -> impl IntoResponse {
+/// Without `{"confirm": "reset"}` nothing is touched.
+pub async fn reset(State(state): State<AppState>, body: Option<Json<ResetBody>>) -> Response {
+    if !is_confirmed(body.as_ref().map(|Json(b)| b)) {
+        return (StatusCode::BAD_REQUEST, Json(json!({
+            "error": "this deletes every record; send {\"confirm\": \"reset\"} to do it",
+        }))).into_response();
+    }
     let mut deleted: Vec<(&str, usize)> = Vec::new();
     let mut errors:  Vec<String>        = Vec::new();
 
@@ -75,5 +97,30 @@ pub async fn reset(State(state): State<AppState>) -> impl IntoResponse {
         "deleted": deleted.iter().map(|(t, n)| serde_json::json!({ "table": t, "count": n })).collect::<Vec<_>>(),
         "total":   total,
         "errors":  errors,
-    })))
+    }))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_confirmed, ResetBody};
+
+    fn body(confirm: &str) -> ResetBody {
+        ResetBody { confirm: confirm.to_string() }
+    }
+
+    #[test]
+    fn only_the_exact_confirmation_wipes_anything() {
+        assert!(is_confirmed(Some(&body("reset"))));
+        assert!(!is_confirmed(None), "an empty request is not enough");
+        for wrong in ["", "Reset", "RESET", "yes", "true", " reset", "reset "] {
+            assert!(!is_confirmed(Some(&body(wrong))), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn the_body_takes_nothing_else_and_nothing_less() {
+        assert!(serde_json::from_str::<ResetBody>(r#"{"confirm":"reset"}"#).is_ok());
+        assert!(serde_json::from_str::<ResetBody>("{}").is_err());
+        assert!(serde_json::from_str::<ResetBody>(r#"{"confirm":"reset","all":true}"#).is_err());
+    }
 }

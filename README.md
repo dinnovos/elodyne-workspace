@@ -214,6 +214,7 @@ port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://loc
 | **User / settings** | `/api/v1/user` · `/api/v1/settings` |
 | **Claude Code** | `GET /api/v1/claude/status` · `POST /api/v1/claude/connect` |
 | **Hooks** | `POST /api/v1/hooks/session-start` (the project briefing) |
+| **Admin (development)** | `POST /api/v1/admin/reset` with the body `{"confirm": "reset"}` wipes every record; without it nothing is touched (`scripts/reset.ps1` sends it) |
 | **Canvas events** | `/api/v1/canvas/ws` — data changed, agent activity, reset (server → app) |
 | **Terminal** | `GET /api/v1/terminal/ws?session=<widget id>[&project_id=<id>]` — the shell outlives the widget and is replayed on reattach · `DELETE /api/v1/terminal/sessions/{id}` ends it |
 | **MCP** | `POST /mcp` (agents) · `/api/v1/mcp/tools` · `/api/v1/mcp/call` (debug) |

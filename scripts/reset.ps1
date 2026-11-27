@@ -65,7 +65,9 @@ $apiResetOk = $false
 Write-Host ""
 Write-Host "  Attempting live DB reset via API..." -ForegroundColor Yellow
 try {
+    # The server wipes nothing without this body: an empty POST is refused.
     $resp = Invoke-RestMethod -Method Post -Uri "http://localhost:3335/api/v1/admin/reset" `
+                              -ContentType "application/json" -Body '{"confirm":"reset"}' `
                               -TimeoutSec 5 -ErrorAction Stop
     Write-Host "    DB wiped: $($resp.total) records deleted" -ForegroundColor Green
     $apiResetOk = $true
