@@ -8,9 +8,10 @@ import {
 } from "./api";
 import type { HistoryData } from "./useHistory";
 import {
-  KIND_COLOR, MIN_SHA_PREFIX, commitShaPart, itemDay, kindColor, kindLabel, localTime, own,
+  KIND_COLOR, itemDay, kindColor, kindLabel, localTime, own,
   relativeDayLabel, shortSha, statusColor, statusLabel,
 } from "./format";
+import { inThread, threadCommitPrefixes } from "./thread";
 
 const TYPE_CHIPS: { key: string | null; label: string; kinds: string[] | null }[] = [
   { key: null, label: "Todo", kinds: null },
@@ -47,24 +48,6 @@ interface Props {
   onRevealed: () => void;
   onSelect: (s: Selection | null) => void;
   onOpenRelations: (entityId: string) => void;
-}
-
-/** The sha prefixes of the commits in a thread: a commit group is in it when one of its commits is. */
-function threadCommitPrefixes(thread: Set<string> | null): string[] {
-  if (!thread) return [];
-  const out: string[] = [];
-  for (const ref of thread) {
-    const part = commitShaPart(ref);
-    if (part && part.length >= MIN_SHA_PREFIX) out.push(part);
-  }
-  return out;
-}
-
-function inThread(item: TimelineItem, thread: Set<string> | null, commitPrefixes: string[]): boolean {
-  if (!thread) return true;
-  if (item.type === "entity") return thread.has(item.entity.id);
-  if (thread.has(item.id)) return true;
-  return commitPrefixes.length > 0 && item.commits.some(c => commitPrefixes.some(p => c.sha.toLowerCase().startsWith(p)));
 }
 
 function selectionOf(item: TimelineItem): Selection {

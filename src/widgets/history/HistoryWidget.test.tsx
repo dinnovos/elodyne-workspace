@@ -1,0 +1,264 @@
+// The whole widget: the timeline, the thread, the relations and the way between them, with the
+// network as a mock and the clock under the test's control.
+
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const project = vi.hoisted(() => ({ id: "p1" as string | null }));
+vi.mock("../../canvas/layout/store", () => ({ useDesktopProjectId: () => project.id }));
+vi.mock("./api", async importOriginal => {
+  const real = await importOriginal<typeof import("./api")>();
+  return {
+    ...real,
+    fetchTimeline: vi.fn(), fetchSummary: vi.fn(), fetchThread: vi.fn(), fetchConnections: vi.fn(), fetchPeople: vi.fn(),
+  };
+});
+
+import * as api from "./api";
+import { entity, entityItem, page, summary } from "./fixtures";
+import { HistoryWidget } from "./HistoryWidget";
+import { advance, emitChange, flush } from "./testing";
+
+const fetchTimeline = vi.mocked(api.fetchTimeline);
+const fetchSummary = vi.mocked(api.fetchSummary);
+const fetchThread = vi.mocked(api.fetchThread);
+const fetchConnections = vi.mocked(api.fetchConnections);
+const fetchPeople = vi.mocked(api.fetchPeople);
+
+const A = entityItem("a", "Asignación por zona", "2026-11-10T16:15:00+00:00");
+const B = entityItem("b", "Reunión con operaciones", "2026-11-10T15:00:00+00:00", { kind: "source", subtype: "meeting" });
+const C = entityItem("c", "Asignación manual", "2026-09-02T12:00:00+00:00", { occurred_day_only: true });
+
+const mount = () => render(<HistoryWidget id="w1" config={{}} />);
+const banner = () => document.querySelector(".hw-thread")?.textContent ?? "";
+const click = async (name: string | RegExp) => {
+  fireEvent.click(screen.getByRole("button", { name }));
+  await flush();
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  project.id = "p1";
+  for (const f of [fetchTimeline, fetchSummary, fetchThread, fetchConnections, fetchPeople]) f.mockReset();
+  fetchTimeline.mockResolvedValue(page([A, B, C]));
+  fetchSummary.mockResolvedValue(summary());
+  fetchPeople.mockResolvedValue([]);
+  fetchThread.mockResolvedValue({ refs: ["entity:b"] });
+  fetchConnections.mockResolvedValue({ entity: entity("a", "Asignación por zona", "2026-11-10T16:15:00+00:00"), connections: [], truncated: false });
+});
+
+afterEach(() => vi.useRealTimers());
+
+describe("opening", () => {
+  it("asks for a project when the desktop has none", async () => {
+    project.id = null;
+    mount();
+    await flush();
+    screen.getByText(/La historia es de un proyecto/);
+    expect(fetchTimeline).not.toHaveBeenCalled();
+  });
+
+  it("opens on the timeline, with the project's history", async () => {
+    mount();
+    await flush();
+    expect(fetchTimeline).toHaveBeenCalledWith("p1", { kinds: null, person: null, q: "" });
+    screen.getByText("Asignación por zona");
+    expect(screen.getByRole("button", { name: "Línea de tiempo" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Relaciones" }).getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("explains the relations view when nothing is selected, and asks the server nothing", async () => {
+    mount();
+    await flush();
+    await click("Relaciones");
+    screen.getByText(/Elige algo en la línea de tiempo/);
+    expect(fetchConnections).not.toHaveBeenCalled();
+    expect(screen.queryByRole("searchbox")).toBeNull(); // search belongs to the timeline
+  });
+});
+
+describe("the thread", () => {
+  it("lights what is connected to the selection and dims the rest", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    expect(fetchThread).toHaveBeenCalledWith({ ref: "entity:a" });
+    expect(banner()).toContain("Hilo de Asignación por zona · 1 conectados resaltados");
+    const dimmed = [...document.querySelectorAll(".hw-item.dim")].map(e => e.getAttribute("data-item-id"));
+    expect(dimmed).toEqual(["entity:c"]);
+  });
+
+  it("is dropped with 'quitar hilo'", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Quitar hilo");
+    expect(document.querySelector(".hw-thread")).toBeNull();
+    expect(document.querySelectorAll(".hw-item.dim")).toHaveLength(0);
+  });
+
+  it("picks up what Claude linked since, after the changes pause", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    fetchThread.mockResolvedValueOnce({ refs: ["entity:b", "entity:c"] });
+    emitChange("memory");
+    await advance(1_000);
+    expect(banner()).toContain("2 conectados resaltados");
+  });
+
+  it("keeps what was lit when the second read fails, instead of dimming everything (audit B12)", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    expect(banner()).toContain("1 conectados");
+    fetchThread.mockRejectedValueOnce(new Error("busy"));
+    emitChange("memory");
+    await advance(1_000);
+    expect(banner()).toContain("1 conectados resaltados");
+    expect(document.querySelectorAll(".hw-item.dim")).toHaveLength(1);
+  });
+
+  it("is not asked for again and again while Claude saves a burst of things (audit perf 5)", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    expect(fetchThread).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 8; i++) {
+      emitChange("memory");
+      await advance(100);
+    }
+    await advance(1_000);
+    expect(fetchThread).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("relations", () => {
+  it("open for the selection and come back to the same selection", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Ver relaciones");
+    expect(fetchConnections).toHaveBeenCalledWith("entity:a");
+    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+    expect(screen.getByRole("button", { name: "Relaciones" }).getAttribute("aria-pressed")).toBe("true");
+
+    await click("← Atrás");
+    expect(screen.getByRole("button", { name: "Línea de tiempo" }).getAttribute("aria-pressed")).toBe("true");
+    expect(banner()).toContain("Hilo de Asignación por zona");
+  });
+
+  it("open straight from the tab when something is selected", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Relaciones");
+    expect(fetchConnections).toHaveBeenCalledWith("entity:a");
+  });
+
+  it("do not restart the trail when the tab is clicked again (audit B11)", async () => {
+    const other = entity("b", "Reunión con operaciones", "2026-11-10T15:00:00+00:00");
+    fetchConnections.mockImplementation(async id => ({
+      entity: id === "entity:b" ? other : entity("a", "Asignación por zona", "2026-11-10T16:15:00+00:00"),
+      connections: id === "entity:a"
+        ? [{ relation: "came_from", direction: "outgoing", confirmation: "confirmed", ref: other.id, other, commit: null }]
+        : [],
+      truncated: false,
+    }));
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Ver relaciones");
+    fireEvent.click(screen.getByRole("button", { name: /Reunión con operaciones/ }));
+    await flush();
+    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Reunión con operaciones");
+
+    await click("Relaciones");
+    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Reunión con operaciones");
+    await click("← Atrás");
+    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+  });
+
+  it("take the user to the item in the timeline, selected and in view (audit M10)", async () => {
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Ver relaciones");
+    scroll.mockClear();
+    await click("Ver su hilo en la línea de tiempo");
+    expect(screen.getByRole("button", { name: "Línea de tiempo" }).getAttribute("aria-pressed")).toBe("true");
+    expect(banner()).toContain("Hilo de Asignación por zona");
+    expect(scroll).toHaveBeenCalled();
+    expect(document.querySelector(".hw-item.selected")?.getAttribute("data-item-id")).toBe("entity:a");
+    scroll.mockRestore();
+  });
+});
+
+describe("search and filters", () => {
+  it("searches after the typing settles, once, not on every key", async () => {
+    mount();
+    await flush();
+    const box = screen.getByRole("searchbox");
+    for (const text of ["z", "zo", "zon", "zona"]) {
+      fireEvent.change(box, { target: { value: text } });
+      await advance(100);
+    }
+    expect(fetchTimeline).toHaveBeenCalledTimes(1);
+    await advance(300);
+    expect(fetchTimeline).toHaveBeenCalledTimes(2);
+    expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: null, q: "zona" });
+  });
+
+  it("filter by person, with the people the server knows", async () => {
+    fetchPeople.mockResolvedValue([{ id: "entity:ana", name: "Ana", is_self: true }]);
+    mount();
+    await flush();
+    await click("Ana (yo)");
+    expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: "entity:ana", q: "" });
+  });
+
+  it("reload the people when they change", async () => {
+    mount();
+    await flush();
+    expect(fetchPeople).toHaveBeenCalledTimes(1);
+    fetchPeople.mockResolvedValue([{ id: "entity:luis", name: "Luis", is_self: false }]);
+    emitChange("people");
+    await flush();
+    screen.getByRole("button", { name: "Luis" });
+  });
+});
+
+describe("changing project", () => {
+  it("starts clean: no selection, no thread, back on the timeline, with the new project's history", async () => {
+    const view = mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Ver relaciones");
+    expect(document.querySelector(".hw-center-title")).not.toBeNull();
+
+    project.id = "p2";
+    fetchTimeline.mockResolvedValue(page([entityItem("z", "Otra cosa", "2026-11-20T10:00:00+00:00")]));
+    view.rerender(<HistoryWidget id="w1" config={{}} />);
+    await flush();
+    expect(document.querySelector(".hw-thread")).toBeNull();
+    expect(document.querySelector(".hw-center-title")).toBeNull();
+    expect(screen.getByRole("button", { name: "Línea de tiempo" }).getAttribute("aria-pressed")).toBe("true");
+    screen.getByText("Otra cosa");
+    expect(screen.queryByText("Asignación por zona")).toBeNull();
+  });
+});
+
+describe("live", () => {
+  it("shows what Claude saved, marked new, without anyone asking", async () => {
+    mount();
+    await flush();
+    fetchTimeline.mockResolvedValue(page([entityItem("n", "Ponderar la carga", "2026-11-27T10:00:00+00:00"), A, B, C]));
+    emitChange("memory");
+    await advance(1_000);
+    screen.getByText("Ponderar la carga");
+    expect(document.querySelector(".hw-item.fresh")?.getAttribute("data-item-id")).toBe("entity:n");
+    await act(async () => { await vi.advanceTimersByTimeAsync(6_100); });
+    expect(document.querySelectorAll(".hw-item.fresh")).toHaveLength(0);
+  });
+});

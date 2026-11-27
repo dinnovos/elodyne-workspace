@@ -1,0 +1,103 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  commitShaPart, dayLabel, entityDate, itemDay, kindColor, kindLabel, localDay, localTime, own,
+  refNamesCommit, relativeDayLabel, shortSha, statusLabel,
+} from "./format";
+import { commitItem, entity, entityItem } from "./fixtures";
+
+// The suite runs in America/Bogota (UTC-5, no daylight saving): see vitest.config.ts.
+
+describe("tables indexed by what the server sends", () => {
+  it("only answer for their own entries, never for what every object inherits", () => {
+    const table = { a: 1 };
+    expect(own(table, "a")).toBe(1);
+    expect(own(table, "constructor")).toBeUndefined();
+    expect(own(table, "toString")).toBeUndefined();
+    expect(own(table, "__proto__")).toBeUndefined();
+    expect(own(table, null)).toBeUndefined();
+  });
+
+  it("do not break the labels when a kind or status is odd", () => {
+    expect(kindLabel("decision")).toBe("Decisión");
+    expect(kindLabel("source", "meeting")).toBe("Reunión");
+    expect(kindLabel("constructor")).toBe("constructor");
+    expect(kindLabel("source", "toString")).toBe("Fuente");
+    expect(kindColor("constructor")).toBe("#a3a3a3");
+    expect(kindColor(null)).toBe("#a3a3a3");
+    expect(statusLabel(entity("x", "t", null, { status: "constructor" }))).toBe("constructor");
+  });
+});
+
+describe("days and times", () => {
+  it("show the viewer's day for a real instant", () => {
+    // 03:00 UTC is 22:00 of the day before in Bogota.
+    expect(localDay("2026-11-26T03:00:00+00:00")).toBe("2026-11-25");
+    expect(localTime("2026-11-26T03:00:00+00:00")).toBe("22:00");
+  });
+
+  it("keep a bare day on its own day and invent no hour", () => {
+    expect(localDay("2026-09-02T12:00:00+00:00", true)).toBe("2026-09-02");
+    expect(localTime("2026-09-02T12:00:00+00:00", true)).toBe("—");
+  });
+
+  it("do not turn a missing date into NaN", () => {
+    expect(localDay("")).toBe("");
+    expect(localTime("")).toBe("—");
+    expect(dayLabel("")).toBe("sin fecha");
+    expect(entityDate(entity("x", "t", null))).toBe("sin fecha");
+  });
+
+  it("label a day with its weekday", () => {
+    expect(dayLabel("2026-11-10")).toMatch(/^mar 10 nov/);
+  });
+
+  it("describe an entity with its time, or only its day when that is all that is known", () => {
+    expect(entityDate(entity("x", "t", "2026-11-10T16:15:00+00:00"))).toMatch(/^mar 10 nov · 11:15$/);
+    expect(entityDate(entity("x", "t", "2026-11-10T12:00:00+00:00", { occurred_day_only: true }))).toMatch(/^mar 10 nov$/);
+  });
+
+  it("group an item under the right day", () => {
+    expect(itemDay(entityItem("a", "a", "2026-09-02T12:00:00+00:00", { occurred_day_only: true }))).toBe("2026-09-02");
+    expect(itemDay(commitItem("2026-11-25", "ana", ["a".repeat(40)], "2026-11-26T03:00:00+00:00"))).toBe("2026-11-25");
+  });
+
+  describe("today and yesterday", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("are named, older days are not", () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-11-27T18:00:00Z"));
+      expect(relativeDayLabel("2026-11-27")).toBe("Hoy");
+      expect(relativeDayLabel("2026-11-26")).toBe("Ayer");
+      expect(relativeDayLabel("2026-11-25")).toMatch(/^mié 25 nov/);
+    });
+  });
+});
+
+describe("commit references", () => {
+  it("give the sha in both formats", () => {
+    expect(commitShaPart("commit:abc1234def")).toBe("abc1234def");
+    expect(commitShaPart("commit:albi:3F2A9C1D")).toBe("3f2a9c1d");
+    expect(commitShaPart("entity:abc1234")).toBeNull();
+  });
+
+  it("name a commit by a prefix of at least 7 digits, whatever the case", () => {
+    const sha = "abc1234def5678abc1234def5678abc1234def56";
+    expect(refNamesCommit("commit:abc1234", sha)).toBe(true);
+    expect(refNamesCommit("commit:ABC1234DEF", sha)).toBe(true);
+    expect(refNamesCommit("commit:albi:abc1234def", sha)).toBe(true);
+    expect(refNamesCommit("commit:abc123", sha)).toBe(false);
+    expect(refNamesCommit("commit:abc1235", sha)).toBe(false);
+    expect(refNamesCommit("entity:abc1234", sha)).toBe(false);
+    expect(shortSha(sha)).toBe("abc1234");
+  });
+});
+
+describe("status", () => {
+  it("shows a decision as active, hides the default of the others and prefers the task's own state", () => {
+    expect(statusLabel(entity("a", "d", null))).toBe("activa");
+    expect(statusLabel(entity("a", "t", null, { kind: "task" }))).toBeNull();
+    expect(statusLabel(entity("a", "t", null, { kind: "task", fields: { state: "todo" } }))).toBe("todo");
+    expect(statusLabel(entity("a", "d", null, { status: "superseded" }))).toBe("reemplazada");
+  });
+});
