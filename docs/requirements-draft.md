@@ -225,23 +225,36 @@ Source of subtype conversation), `project_delete` (app only), `project_setup` (C
 folder), `canvas_open_project`,
 `terminal_exec` and the canvas layout tools.
 
-## 5. Views — open
-
-What the user sees and how they consult it. Not decided. Working assumption, to confirm:
+## 5. Views — History agreed (2026-11-27), the rest open
 
 1. Ask the agent ("why was X changed?"); no screen needed.
-2. Search and open a card that shows everything connected to it. Every card (person,
-   component, task, decision…) has a **Commits** tab with filters (date, author, component,
-   repo).
-3. The review inbox "Por revisar", needed by save policy C.
+2. **History widget** — agreed after a sketch the owner approved. One widget, two modes:
+   - **Timeline** (opens first): everything that happened — decisions, meetings and other
+     sources, ideas, tasks, errors, commits — **newest first, ordered by when it happened,
+     never by when it was saved**. A fact whose date is unknown waits in a folded
+     "Sin fecha" band until someone dates it ("Poner fecha"; a day, optionally a time).
+     Commits are grouped by person and day (the component is shown when the files say
+     it). Above the feed, an activity strip: commits per week and milestones. Filters by
+     type and person, and text search. Selecting anything lights up its **thread** (what is
+     connected to it, up to three hops, not walking through people or components).
+   - **Relations**: one thing in the middle with its reason, where it came from on the
+     left, what it led to or touches on the right, what it replaces or what replaced it
+     underneath. Clicking anything connected makes it the centre; "Atrás" retraces.
+   - **Live**: while open, what Claude saves appears by itself (marked new for a few
+     seconds) and new commits are read every few minutes.
+   - New project desktops open with the Terminal and the History side by side.
+   - Entities record whether only the day is known (`occurred_day_only`), so the views never
+     invent an hour or move the day to another time zone.
+3. The review inbox "Por revisar", needed by save policy C — next.
+4. Later, if the real test asks for it: actions on the timeline, a whole-project graph.
 
 ### 5.1 App shell, onboarding and projects — agreed (one point open)
 
 - The canvas stays; its widgets are Notes, Terminal and Settings (plus the small new ones
   from the list above).
 - **Onboarding asks only for the person's name.** No life areas, no first-project step.
-- **Creating a project automatically creates its desktop.** Default contents: **only a
-  Terminal** opened in the project folder.
+- **Creating a project automatically creates its desktop.** Default contents: a Terminal
+  opened in the project folder and the project's History beside it.
 - Today the onboarding's last step asks consent to connect Claude Code (it writes to the
   user's `~/.claude.json`). That consent must not disappear. For now: it moves to Settings
   and is offered the first time a project is created (the owner accepted this "for now").
@@ -324,7 +337,8 @@ it, show the owner what it does.
 - Albi's submodule: is its folder inside the project on the owner's disk with its own `.git`?
   (Decides whether its history can be read.)
 - How the first import of `decisions.md` should be split into entities.
-- Whether the graph visualisation comes back later (depends on section 5).
+- Whether a whole-project graph comes back later; the History's Relations mode shows one
+  thing and its neighbours instead.
 - **Pending removal: the legacy MCP handshake.** `POST /mcp` still answers `initialize`
   (2025-03-26 to 2025-11-25) because Claude Code runs the 2026-07-28 runtime only in some
   sessions (it can also be forced back with `MCP_PROTOCOL_NEGOTIATION=legacy` or

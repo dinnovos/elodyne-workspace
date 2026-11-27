@@ -36,7 +36,8 @@ D:\proyectos\dinnovos\elodyne\          ← THIS repo
 ├── elodyne-core/                       ← Axum HTTP binary (port 3335)
 │   └── src/routes/
 │       ├── canvas.rs                   ← Canvas WebSocket (app sync, refresh events)
-│       ├── entities.rs                 ← Memory REST (the app saves by hand)
+│       ├── entities.rs                 ← Memory REST (the app saves by hand, dates a fact)
+│       ├── history.rs                  ← History widget: timeline, thread, connections
 │       ├── mcp.rs                      ← The twelve MCP tools
 │       └── mcp_http.rs                 ← MCP endpoint (POST /mcp)
 ├── src/                                ← React + Vite frontend

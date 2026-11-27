@@ -203,7 +203,8 @@ Base URL `http://localhost:3335`. Everything is local-only (loopback host check)
 |------|--------|
 | **Memory** | `POST /api/v1/entities` — save an entity (the app's terminal uses it to keep an idea) |
 | **Health** | `GET /api/v1/health` · `GET /api/v1/system/info` |
-| **Projects** | `/api/v1/projects` (+ `/resolve`, `/{id}`, `/{id}/setup`, `/{id}/roots`, `/{id}/roots/{root_id}`) |
+| **Projects** | `/api/v1/projects` (+ `/resolve`, `/{id}`, `/{id}/roots`, `/{id}/roots/{root_id}`) |
+| **History** | `GET /api/v1/projects/{id}/timeline` (by when things happened, commits grouped by person and day) · `/timeline/summary` (commits per week, milestones, undated) · `GET /api/v1/thread` · `GET /api/v1/entities/{id}/connections` · `PATCH /api/v1/entities/{id}` (date or status) |
 | **Activity (git)** | `/api/v1/projects/{id}/activity` · `/activity/refresh` · `/branches` |
 | **Review inbox** | `/api/v1/projects/{id}/reviews` · `POST /api/v1/reviews/{id}/resolve` |
 | **People** | `/api/v1/people` · `/api/v1/people/{id}` |
@@ -428,6 +429,7 @@ elodyne-core/
   src/
     routes/
       entities.rs         — Project memory REST API (used by the app)
+      history.rs          — The History widget: timeline, thread, connections
       projects.rs         — Projects and their folders
       activity.rs         — Git import and activity API
       reviews.rs          — Review inbox
@@ -448,7 +450,7 @@ src/                      — React + Vite frontend
     renderer/             — Backgrounds, world renderer
   components/             — Desktop tabs, new-project dialog, onboarding, dock, toast
   hooks/                  — Theme, opacity, SFX, click-outside, toast
-  widgets/                — terminal, note, settings
+  widgets/                — terminal, history, note, settings
 
 src-tauri/                — Tauri shell (sidecar launch, tray icon, updater)
 docs/                     — Requirements draft and design notes
