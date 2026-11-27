@@ -92,7 +92,7 @@ export function ClaudeStatusBadge() {
             </div>
             <div className={`claude-popover-check${status.skill_installed ? " ok" : ""}`}>
               <span>{status.skill_installed ? "✓" : "○"}</span>
-              Skill <code>/elodyne</code> instalado
+              Skills de Elodyne instaladas
             </div>
           </div>
 

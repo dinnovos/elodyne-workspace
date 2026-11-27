@@ -181,7 +181,8 @@ now ship skills (Skills extension, beta since 2026-11-24, requires spec 2026-07-
 2. **Tools — actions on data**, short descriptions, compact answers with names rather than raw
    ids, errors that say how to fix the call. Read-only tools are marked `readOnlyHint` (Claude
    runs them in parallel); `entity_save` and `entity_find` carry `anthropic/alwaysLoad`.
-3. **Skills — the workflows**: register a source (meeting, email, document → decisions, tasks,
+3. **Skills — the workflows** (`register-source`, `answer-why`, `save-decision`,
+   `review-inbox`): register a source (meeting, email, document → decisions, tasks,
    errors, people, with save policy C), answer "why did X change?", save a decision, work
    through the review inbox. Written once and delivered two ways: over MCP where the account
    allows it (Pro/Max/Ultra, or Team/Enterprise when the organisation enables it; not in

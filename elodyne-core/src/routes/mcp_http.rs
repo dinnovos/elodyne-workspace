@@ -48,6 +48,9 @@ const INVALID_PARAMS: i64 = -32602;
 const HEADER_MISMATCH: i64 = -32020;
 const UNSUPPORTED_VERSION: i64 = -32022;
 
+/// The MCP extension through which the server ships its skills.
+const SKILLS_EXTENSION: &str = "io.modelcontextprotocol/skills";
+
 /// Methods whose target (tool name or URI) must also travel in the `Mcp-Name` header.
 const NAMED_METHODS: [&str; 3] = ["tools/call", "resources/read", "prompts/get"];
 
@@ -241,6 +244,25 @@ async fn dispatch(state: &AppState, request: Request) -> Reply {
             log_client(era, &params);
             Reply::ok(id, complete(discover_result()))
         }
+        (Era::Modern, "skills/list") => Reply::ok(id, complete(cached(json!({
+            "skills": crate::skills::SKILLS.iter().map(crate::skills::Skill::entry).collect::<Vec<_>>(),
+        })))),
+        (Era::Modern, "skills/get") => match skill_param(&params) {
+            Some(skill) => Reply::ok(id, complete(cached(json!({ "skill": skill.entry() })))),
+            None => no_skill(id, &params),
+        },
+        (Era::Modern, "resources/list") => Reply::ok(id, complete(cached(json!({
+            "resources": crate::skills::SKILLS.iter().map(|s| {
+                let fm = s.frontmatter();
+                json!({ "uri": s.uri(), "name": s.name, "description": fm.get("description"), "mimeType": "text/markdown" })
+            }).collect::<Vec<_>>(),
+        })))),
+        (Era::Modern, "resources/read") => match skill_param(&params) {
+            Some(skill) => Reply::ok(id, complete(cached(json!({
+                "contents": [{ "uri": skill.uri(), "mimeType": "text/markdown", "text": skill.source }],
+            })))),
+            None => no_skill(id, &params),
+        },
         (_, "tools/list") => Reply::ok(id, tools_list(era)),
         (_, "tools/call") => tools_call(state, id, &params, era).await,
         _ => {
@@ -264,6 +286,23 @@ fn log_client(era: Era, params: &Value) {
         Era::Legacy => params.get("protocolVersion").and_then(Value::as_str).unwrap_or("?"),
     };
     tracing::info!(client = %name, client_version = %version, protocol = %protocol, "MCP client connected");
+}
+
+/// The skill a `skills/get` or `resources/read` names (each skill is one file, its SKILL.md).
+fn skill_param(params: &Value) -> Option<&'static crate::skills::Skill> {
+    params.get("uri").and_then(Value::as_str).and_then(crate::skills::by_uri)
+}
+
+fn no_skill(id: Value, params: &Value) -> Reply {
+    let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+    Reply::error(StatusCode::OK, id, INVALID_PARAMS, format!("No skill is served at {uri}"), None)
+}
+
+/// Adds the cache hints every 2026-07-28 list or read result carries.
+fn cached(mut result: Value) -> Value {
+    result["ttlMs"] = json!(LIST_TTL_MS);
+    result["cacheScope"] = json!("public");
+    result
 }
 
 fn server_info() -> Value {
@@ -295,7 +334,11 @@ fn discover_result() -> Value {
     versions.extend(LEGACY_VERSIONS);
     json!({
         "supportedVersions": versions,
-        "capabilities": { "tools": {} },
+        "capabilities": {
+            "tools": {},
+            "resources": {},
+            "extensions": { SKILLS_EXTENSION: {} },
+        },
         "instructions": elodyne_instructions(),
         "ttlMs": LIST_TTL_MS,
         "cacheScope": "public",
@@ -373,7 +416,9 @@ inbox. Never guess something into the memory.
 - Keep the user's words for decisions and agreements; put the reason in fields.rationale and \
 the date in occurred_at.
 - Never edit the project's own files to record any of this.
-- After saving, tell the user in one line per item what you saved.";
+- After saving, tell the user in one line per item what you saved.
+
+Step-by-step workflows are skills — load the one that fits: register-source (a meeting, email or document into the memory), answer-why, save-decision, review-inbox. They are elodyne:<name> when served by this server, elodyne-<name> when installed locally.";
 
 /// The instructions an agent receives when it connects.
 fn elodyne_instructions() -> String {
@@ -523,6 +568,7 @@ mod protocol_tests {
         assert_eq!(result["resultType"], "complete");
         assert_eq!(result["supportedVersions"][0], MODERN_VERSION);
         assert_eq!(result["capabilities"]["tools"], json!({}));
+        assert_eq!(result["capabilities"]["extensions"][SKILLS_EXTENSION], json!({}));
         assert_eq!(result["_meta"][META_SERVER_INFO]["name"], "elodyne");
         assert!(result["instructions"].as_str().unwrap().contains("Elodyne"));
         let tools = tools_list(Era::Modern);

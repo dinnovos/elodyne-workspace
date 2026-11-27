@@ -224,9 +224,10 @@ struct EmptyArgs {}
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LinkArg {
-    /// Relation name from catalog_list, e.g. decided_by, affects, came_from, assigned_to.
+    /// Relation name from catalog_list, e.g. decided_by, affects, came_from, assigned_to — or its
+    /// inverse (had_participant, origin_of...), which reverses the direction.
     relation: String,
-    /// The other end: entity:<id>, or a commit ref from commit_list.
+    /// The other end: entity:<id>, a commit ref from commit_list, or "me" for the user.
     to:       String,
     /// Why they are connected.
     note:     Option<String>,
@@ -346,7 +347,7 @@ struct EntityDeleteArgs {
 struct EntityLinkArgs {
     /// Where the relation starts: entity:<id>.
     from:     String,
-    /// Relation name from catalog_list.
+    /// Relation name from catalog_list, or its inverse (which reverses the direction).
     relation: String,
     /// The other end: entity:<id> or a commit ref from commit_list.
     to:       String,
@@ -543,6 +544,29 @@ fn looks_like_uuid(s: &str) -> bool {
     s.len() == 36 && s.chars().enumerate().all(|(i, c)| {
         if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() }
     })
+}
+
+/// What a link points at: "me" is the user's own person, a bare uuid an entity, anything else
+/// (entity:<id>, commit:<sha>) is used as given.
+async fn link_target(state: &AppState, raw: &str) -> Result<String, String> {
+    if ["me", "self"].iter().any(|m| raw.trim().eq_ignore_ascii_case(m)) {
+        return crate::routes::people::self_person_id(state).await.map_err(err);
+    }
+    Ok(normalize_ref(raw))
+}
+
+/// A relation as the catalog stores it. Its inverse name is accepted too ("had_participant"
+/// from a meeting is "took_part_in" from the person), and then the two ends swap.
+async fn canonical_relation(state: &AppState, name: &str, from: String, to: String) -> Result<(String, String, String), String> {
+    let name = name.trim();
+    let types = state.entities.catalog().relation_types().await.map_err(err)?;
+    if types.iter().any(|r| r.name == name) {
+        return Ok((name.to_string(), from, to));
+    }
+    match types.iter().find(|r| r.inverse == name) {
+        Some(r) => Ok((r.name.clone(), to, from)),
+        None => Ok((name.to_string(), from, to)),
+    }
 }
 
 /// `entity:<uuid>` for a bare uuid; anything else unchanged.
@@ -861,12 +885,13 @@ async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, Stri
     )];
 
     for link in a.links.unwrap_or_default() {
-        let to = normalize_ref(&link.to);
+        let to = link_target(state, &link.to).await?;
+        let (relation, from_ref, to_ref) = canonical_relation(state, &link.relation, entity.id.clone(), to.clone()).await?;
         let result = state.entities.add_relation(NewRelation {
             user_id: uid.clone(),
-            from: entity.id.clone(),
-            to: to.clone(),
-            relation: link.relation.trim().to_string(),
+            from: from_ref,
+            to: to_ref,
+            relation,
             asserted_by: "agent".to_string(),
             asserted_by_name: Some(AGENT_NAME.to_string()),
             confirmation: if a.doubt.is_some() { Confirmation::Suggested } else { Confirmation::Confirmed },
@@ -1229,9 +1254,9 @@ async fn entity_delete(state: &AppState, a: EntityDeleteArgs) -> Result<String, 
 
 async fn entity_link(state: &AppState, a: EntityLinkArgs) -> Result<String, String> {
     let uid = &state.user_id;
-    let from = normalize_ref(&a.from);
-    let to = normalize_ref(&a.to);
-    let relation = a.relation.trim().to_string();
+    let from = link_target(state, &a.from).await?;
+    let to = link_target(state, &a.to).await?;
+    let (relation, from, to) = canonical_relation(state, &a.relation, from, to).await?;
     let names = titles_of(state, &[from.clone(), to.clone()]).await;
     let name = |r: &String| names.get(r).cloned().unwrap_or_else(|| r.clone());
 

@@ -181,6 +181,18 @@ Claude when to use them. Design: `docs/requirements-draft.md` §4.5.
 `entity_save` and `entity_find` are always loaded; the read-only tools are marked so Claude
 Code can run them in parallel.
 
+### Skills
+
+Four step-by-step workflows over those tools, in `elodyne-core/skills/<name>/SKILL.md`:
+`register-source` (a meeting, email or document into the memory), `answer-why`,
+`save-decision` and `review-inbox`. The same text reaches Claude two ways:
+
+- **Over MCP** (Skills extension, MCP 2026-07-28) as `elodyne:<name>` — Claude Code shows them
+  when the account enables MCP skills (Pro, Max or Ultra; Team and Enterprise when the
+  organisation turns them on; not in `claude -p`).
+- **Locally** in `~/.claude/skills/elodyne-<name>/`, installed by **Connect** in the app and
+  kept in step with each Elodyne version. They work in every account and session.
+
 ---
 
 ## REST API

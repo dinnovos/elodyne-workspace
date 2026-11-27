@@ -228,7 +228,10 @@ Design: `docs/requirements-draft.md` §4.5. Three layers, each with one job:
   answers as compact text (one line per item, names next to ids), errors that say how to fix
   the call. Entity and relation *types* are data (the catalog), so a new type never needs a
   new tool.
-- **Skills** — the step-by-step workflows (register a meeting, answer "why did X change?").
+- **Skills** (`elodyne-core/skills/<name>/SKILL.md`, compiled in by `skills.rs`) — the
+  step-by-step workflows. Served over MCP (Skills extension) and installed locally as
+  `~/.claude/skills/elodyne-<name>`; same text both ways. Tests check their frontmatter and
+  that every tool they name exists.
 
 Adding or changing a tool:
 1. One args struct deriving `Deserialize` + `JsonSchema` with `#[serde(deny_unknown_fields)]`

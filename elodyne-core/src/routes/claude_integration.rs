@@ -17,10 +17,6 @@ fn claude_json_path() -> Option<String> {
     home_dir().map(|h| format!("{h}/.claude.json"))
 }
 
-fn skill_path() -> Option<String> {
-    home_dir().map(|h| format!("{h}/.claude/commands/elodyne.md"))
-}
-
 // ---------------------------------------------------------------------------
 // Status checks
 // ---------------------------------------------------------------------------
@@ -41,10 +37,16 @@ pub fn check_mcp_registered(port: u16) -> bool {
         && entry.get("url").and_then(Value::as_str) == Some(mcp_url(port).as_str())
 }
 
+/// True when the local copies of Elodyne's skills are installed with the current text.
 pub fn check_skill_installed() -> bool {
-    skill_path()
-        .map(|p| std::path::Path::new(&p).exists())
-        .unwrap_or(false)
+    home_dir().is_some_and(|h| crate::skills::local_installed(std::path::Path::new(&h)))
+}
+
+/// Brings local skill copies the user installed earlier up to date with this version.
+pub fn refresh_local_skills() {
+    if let Some(home) = home_dir() {
+        crate::skills::refresh_local(std::path::Path::new(&home));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -89,93 +91,20 @@ pub fn register_global_mcp(port: u16) -> bool {
     }
 }
 
-/// Write `~/.claude/commands/elodyne.md`. Returns true on success.
-pub fn write_global_skill(port: u16) -> bool {
+/// Install Elodyne's skills as local Claude Code skills (`~/.claude/skills/elodyne-*`), which
+/// work in every account and session; the same skills are also served over MCP.
+pub fn write_global_skill() -> bool {
     let Some(home) = home_dir() else { return false };
-    let dir      = format!("{home}/.claude/commands");
-    let path_str = format!("{dir}/elodyne.md");
-
-    if std::fs::create_dir_all(&dir).is_err() {
-        tracing::warn!("write_global_skill: create_dir_all failed");
-        return false;
+    match crate::skills::install_local(std::path::Path::new(&home)) {
+        Ok(()) => {
+            tracing::info!("Elodyne skills installed in ~/.claude/skills");
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "could not install the Elodyne skills");
+            false
+        }
     }
-
-    let content = build_elodyne_skill(port);
-    if std::fs::write(&path_str, content).is_ok() {
-        tracing::info!("elodyne skill written (~/.claude/commands/elodyne.md)");
-        true
-    } else {
-        tracing::warn!("write_global_skill: write failed");
-        false
-    }
-}
-
-fn build_elodyne_skill(port: u16) -> String {
-    let url = format!("http://localhost:{port}");
-    format!(r##"# Elodyne Workspace
-
-You are connected to **Elodyne** — an AI workspace with persistent memory and a knowledge graph.
-
-MCP server: `{url}/mcp` (already registered — tools are available).
-
----
-
-## Session startup
-
-1. Call `project_list` to see available projects.
-2. Call `learning_list` (optionally with `project_path`) to load prior session learnings.
-
-## Knowledge graph
-
-| Goal | Tool |
-|------|------|
-| Find existing info | `knowledge_search query="..."` — always call before saving |
-| Save a decision | `knowledge_save title="..." content="..." node_type="decision"` |
-| Link nodes | `knowledge_link from_id="..." to_id="..."` |
-
-## Learnings (cross-session memory)
-
-| Goal | Tool |
-|------|------|
-| Save a convention | `learning_save content="..." category="convention" project_path="..."` |
-| Save an error fix | `learning_save content="..." category="error"` |
-| Load prior context | `learning_list project_path="..."` |
-
-## Visual feedback (operations > 2s)
-
-```
-canvas_send_event
-  event_type: "agent.thinking"
-  payload: {{ "agent_name": "Claude", "thinking": true, "project_id": "..." }}
-```
-
-Send `thinking: false` when done.
-
-## End of session
-
-Always call `session_save` before finishing or before `/compact`:
-
-```
-session_save
-  summary: "Tasks completed + decisions made + what's pending"
-  agent_name: "Claude"
-  project_id: "..."
-```
-
----
-
-## Tool quick reference
-
-**Projects**: `project_list` · `project_create` · `project_resolve` · `project_get_claude_md`
-
-**Knowledge**: `knowledge_search` · `knowledge_read` · `knowledge_save` · `knowledge_update` · `knowledge_link` · `knowledge_unlink` · `knowledge_list` · `knowledge_edges`
-
-**Learnings**: `learning_save` · `learning_list` · `learning_search` · `learning_update` · `learning_delete`
-
-**Sessions**: `session_save` · `session_list` · `session_get`
-
-**Canvas**: `canvas_get_state` · `canvas_set_layout` · `canvas_send_event`
-"##)
 }
 
 // ---------------------------------------------------------------------------
@@ -195,7 +124,7 @@ pub async fn get_status(State(state): State<AppState>) -> Json<Value> {
 
 pub async fn connect(State(state): State<AppState>) -> Json<Value> {
     let mcp_ok   = register_global_mcp(state.port);
-    let skill_ok = write_global_skill(state.port);
+    let skill_ok = write_global_skill();
     Json(json!({
         "mcp_registered":  mcp_ok,
         "skill_installed": skill_ok,

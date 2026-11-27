@@ -29,6 +29,7 @@ mod agent_config;
 mod git_reader;
 mod local_only;
 mod routes;
+mod skills;
 mod state;
 
 use routes::{activity, admin, reviews, canvas, claude_integration, entities, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
@@ -96,6 +97,9 @@ async fn main() -> anyhow::Result<()> {
         settings_write_lock: Arc::new(tokio::sync::Mutex::new(())),
         port,
     };
+
+    // Local skill copies installed by an earlier version follow this version's text.
+    routes::claude_integration::refresh_local_skills();
 
     // Verifying the embedding provider may wait on Ollama; never delay serving for it.
     {
