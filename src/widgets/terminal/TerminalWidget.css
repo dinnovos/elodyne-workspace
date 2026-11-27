@@ -88,6 +88,21 @@
   flex: 1;
 }
 
+/* The running program's title (Claude Code names its session); takes the free space. */
+.tw-status-label + .tw-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.tw-status-label:has(+ .tw-title) {
+  flex: 0 0 auto;
+}
+
 .tw-reconnect-btn {
   font-size: 11px;
   padding: 2px 8px;

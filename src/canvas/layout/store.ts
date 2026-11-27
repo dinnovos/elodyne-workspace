@@ -7,6 +7,7 @@ import { PAN_ENABLED } from "../engine/viewport";
 import { registry } from "../registry/registry";
 import type { SnapZone } from "../engine/snap";
 import { computeSnapRect } from "../engine/snap";
+import { endTerminalSessions } from "../../widgets/terminal/sessions";
 
 export interface SnapAssistState {
   /** The empty half-zone where the user will pick a widget to fill. */
@@ -50,14 +51,13 @@ export interface DesktopStore {
   widgets: WidgetRecord[];
   viewport: ViewportState;
   maxZ: number;
-  widgetStates: Record<string, Record<string, unknown>>;
 
   // Canvas management
   addCanvas: (label?: string) => string;
   removeCanvas: (id: string) => void;
   /** Closes a tab: project desktops are hidden (layout kept), free desktops removed. */
   closeCanvas: (id: string) => void;
-  /** Shows the project's desktop, creating it (with scoped Kanban + Knowledge) on first use. */
+  /** Shows the project's desktop, creating it (with a terminal in the project folder) on first use. */
   openProjectDesktop: (projectId: string, projectName: string) => string;
   /**
    * Reconciles project desktops with the current project list: desktops of deleted
@@ -87,7 +87,6 @@ export interface DesktopStore {
   updateViewport: (viewport: ViewportState) => void;
 
   // Widget state reporting
-  setWidgetState: (id: string, state: Record<string, unknown>) => void;
   updateConfig: (id: string, partial: Record<string, unknown>) => void;
   batchArrange: (updates: Array<{ id: string; pos: Vec2; size: Vec2 }>) => void;
   focusOne: (id: string) => void;
@@ -97,7 +96,6 @@ export interface DesktopStore {
   // Persistence
   loadLayout: (layout: DesktopLayout) => void;
   snapshot: () => DesktopLayout;
-  canvasSnapshot: () => DesktopLayout & { widget_states: Record<string, Record<string, unknown>> };
 
   // Ephemeral snap state — not persisted, cleared when drag ends
   snapZone: SnapZone;
@@ -132,32 +130,34 @@ function syncActive(
 const PROJECT_DESKTOP_TOP = 48;
 const PROJECT_DESKTOP_BOTTOM = 110;
 const PROJECT_DESKTOP_GAP = 16;
-/** Share of the width given to the Kanban; the Knowledge graph gets the rest. */
-const PROJECT_DESKTOP_KANBAN_SHARE = 0.6;
 
 /**
- * A new project desktop: the project's Kanban next to its knowledge graph. Both widgets
- * read the project from the desktop, so they need no config of their own.
+ * A new project desktop: a terminal in the project's folder and, beside it, the project's
+ * History. Both read the project from the desktop, so they need no config of their own.
  */
 function makeProjectCanvas(id: string, projectId: string, projectName: string): CanvasTab {
   const width = typeof window !== "undefined" ? window.innerWidth : 1440;
   const height = typeof window !== "undefined" ? window.innerHeight : 900;
   const usableH = Math.max(320, height - PROJECT_DESKTOP_TOP - PROJECT_DESKTOP_BOTTOM);
-  const kanbanW = Math.round((width - PROJECT_DESKTOP_GAP * 3) * PROJECT_DESKTOP_KANBAN_SHARE);
-  const graphW = width - PROJECT_DESKTOP_GAP * 3 - kanbanW;
-  const widget = (type: string, x: number, w: number, z: number): WidgetRecord => ({
-    id: uid(), type,
-    pos: [x, PROJECT_DESKTOP_TOP], size: [w, usableH],
-    zIndex: z, minimized: false, maximized: false, savedRect: null, config: {},
-  });
+  const usableW = width - PROJECT_DESKTOP_GAP * 3;
+  const terminalW = Math.round(usableW * 0.56);
+  const terminal: WidgetRecord = {
+    id: uid(), type: "terminal",
+    pos: [PROJECT_DESKTOP_GAP, PROJECT_DESKTOP_TOP],
+    size: [terminalW, usableH],
+    zIndex: 11, minimized: false, maximized: false, savedRect: null, config: {},
+  };
+  const history: WidgetRecord = {
+    id: uid(), type: "history",
+    pos: [PROJECT_DESKTOP_GAP * 2 + terminalW, PROJECT_DESKTOP_TOP],
+    size: [usableW - terminalW, usableH],
+    zIndex: 12, minimized: false, maximized: false, savedRect: null, config: {},
+  };
   return {
     id,
     label: projectName,
     projectId,
-    widgets: [
-      widget("kanban", PROJECT_DESKTOP_GAP, kanbanW, 11),
-      widget("knowledge", PROJECT_DESKTOP_GAP * 2 + kanbanW, graphW, 12),
-    ],
+    widgets: [terminal, history],
     viewport: { x: 0, y: 0, zoom: 1 },
     maxZ: 12,
   };
@@ -183,7 +183,6 @@ function activateAfterLeaving(
     widgets: next.widgets,
     viewport: PAN_ENABLED ? next.viewport : { x: 0, y: 0, zoom: 1 },
     maxZ: next.maxZ,
-    widgetStates: {},
   });
 }
 
@@ -193,7 +192,6 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   widgets: [],
   viewport: { x: 0, y: 0, zoom: 1 },
   maxZ: 10,
-  widgetStates: {},
   snapZone: null,
   setSnapZone(zone) { set({ snapZone: zone }); },
   snapAssist: null,
@@ -211,7 +209,6 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       widgets: [],
       viewport: { x: 0, y: 0, zoom: 1 },
       maxZ: 10,
-      widgetStates: {},
     });
     debouncedSave(get());
     return id;
@@ -222,6 +219,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     const synced = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
     const remaining = synced.filter(c => c.id !== id);
     if (!remaining.some(c => !c.hidden)) return; // always keep one visible desktop
+    endTerminalSessions(synced.find(c => c.id === id)?.widgets ?? []);
 
     if (id !== activeCanvasId) {
       set({ canvases: remaining });
@@ -269,7 +267,6 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       widgets: desktop.widgets,
       viewport: PAN_ENABLED ? desktop.viewport : { x: 0, y: 0, zoom: 1 },
       maxZ: desktop.maxZ,
-      widgetStates: existing && existing.id === activeCanvasId ? get().widgetStates : {},
     });
     debouncedSave(get());
     return desktop.id;
@@ -283,7 +280,10 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     const kept = synced
       .filter(c => {
         const orphan = !!c.projectId && !names.has(c.projectId);
-        if (orphan) changed = true;
+        if (orphan) {
+          changed = true;
+          endTerminalSessions(c.widgets);
+        }
         return !orphan;
       })
       .map(c => {
@@ -321,7 +321,6 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       widgets: target.widgets,
       viewport: PAN_ENABLED ? target.viewport : { x: 0, y: 0, zoom: 1 },
       maxZ: target.maxZ,
-      widgetStates: {},
     });
   },
 
@@ -380,12 +379,11 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   },
 
   removeWidget(id) {
+    endTerminalSessions(get().widgets.filter(w => w.id === id));
     set(s => {
-      const { [id]: _, ...rest } = s.widgetStates;
       const newWidgets = s.widgets.filter(w => w.id !== id);
       return {
         widgets: newWidgets,
-        widgetStates: rest,
         canvases: syncActive(s, newWidgets, s.viewport, s.maxZ),
       };
     });
@@ -480,10 +478,6 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
       canvases: syncActive(s, s.widgets, viewport, s.maxZ),
     }));
     debouncedSave(get());
-  },
-
-  setWidgetState(id, state) {
-    set(s => ({ widgetStates: { ...s.widgetStates, [id]: state } }));
   },
 
   updateConfig(id, partial) {
@@ -606,22 +600,6 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
     const updatedCanvases = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
     return { version: LAYOUT_VERSION, canvases: updatedCanvases, activeCanvasId };
-  },
-
-  canvasSnapshot() {
-    const { canvases, activeCanvasId, widgets, viewport, maxZ, widgetStates } = get();
-    const updatedCanvases = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
-    return {
-      version: LAYOUT_VERSION,
-      // Legacy fields for server backward compat
-      viewport,
-      widgets,
-      screen_size: { width: window.innerWidth, height: window.innerHeight },
-      // Multi-canvas fields
-      canvases: updatedCanvases,
-      activeCanvasId,
-      widget_states: widgetStates,
-    };
   },
 }));
 

@@ -2,7 +2,7 @@
 //
 //   GET   /api/v1/user        get current user (404 if not set up yet)
 //   POST  /api/v1/user        create user (first-time setup)
-//   PATCH /api/v1/user        update user (name, root_node_id, onboarding_completed)
+//   PATCH /api/v1/user        update user (name, onboarding_completed)
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -23,7 +23,6 @@ pub struct CreateBody {
 #[derive(Debug, Deserialize)]
 pub struct UpdateBody {
     pub name:                 Option<String>,
-    pub root_node_id:         Option<String>,
     pub onboarding_completed: Option<bool>,
 }
 
@@ -71,7 +70,6 @@ pub async fn update_user(
 ) -> impl IntoResponse {
     let patch = elodyne_memory::PatchUser {
         name:                 body.name,
-        root_node_id:         body.root_node_id,
         onboarding_completed: body.onboarding_completed,
     };
 

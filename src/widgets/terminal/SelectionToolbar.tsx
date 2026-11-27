@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiPost } from "../../lib/api/client";
-import { useDesktopStore } from "../../canvas/layout/store";
+import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
 import type { SelectionAnchor } from "./useTerminal";
 
 interface Props {
@@ -10,7 +10,7 @@ interface Props {
   onDismiss: () => void;
 }
 
-type Action = "knowledge" | "task" | null;
+type Action = "idea" | null;
 
 interface QuickFormProps {
   label: string;
@@ -119,6 +119,7 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
   const rootRef                 = useRef<HTMLDivElement>(null);
   const toastTimerRef           = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addWidget               = useDesktopStore(s => s.addWidget);
+  const projectId               = useDesktopProjectId();
 
   // M3 — cancel toast timer on unmount
   useEffect(() => {
@@ -154,25 +155,16 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
     onDismiss();
   };
 
-  // ── Knowledge action ───────────────────────────────────────────────────────
-  const saveKnowledge = async (title: string) => {
+  // ── Save as an idea in the project memory ───────────────────────────────────────────────────────
+  const saveIdea = async (title: string) => {
     try {
-      await apiPost("/api/v1/knowledge/nodes", { title, content: text });
-      showToast("Guardado en Knowledge ✓");
+      await apiPost("/api/v1/entities", {
+        kind: "idea", title, content: text, ...(projectId ? { project_id: projectId } : {}),
+      });
+      showToast("Guardado como idea ✓");
     } catch (e) {
-      console.error("knowledge save failed", e);
+      console.error("saving the idea failed", e);
       showToast("Error al guardar");
-    }
-  };
-
-  // ── Kanban action ──────────────────────────────────────────────────────────
-  const saveTask = async (title: string) => {
-    try {
-      await apiPost("/api/v1/tasks", { title, description: text });
-      showToast("Tarea creada en Kanban ✓");
-    } catch (e) {
-      console.error("task create failed", e);
-      showToast("Error al crear tarea: " + (e instanceof Error ? e.message : String(e)));
     }
   };
 
@@ -188,18 +180,11 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
     <div ref={rootRef} className="sel-toolbar-root" style={style}>
       {toast ? (
         <div className="sel-toolbar-toast">{toast}</div>
-      ) : action === "knowledge" ? (
+      ) : action === "idea" ? (
         <QuickForm
-          label="Título para Knowledge"
+          label="Título de la idea"
           defaultTitle={defaultTitle.slice(0, 60)}
-          onConfirm={saveKnowledge}
-          onCancel={() => setAction(null)}
-        />
-      ) : action === "task" ? (
-        <QuickForm
-          label="Título de la tarea"
-          defaultTitle={defaultTitle.slice(0, 60)}
-          onConfirm={saveTask}
+          onConfirm={saveIdea}
           onCancel={() => setAction(null)}
         />
       ) : (
@@ -207,11 +192,8 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
           <button className="sel-toolbar-btn" onClick={handleNote} title="Crear nota en el canvas">
             <span>📌</span> Nota
           </button>
-          <button className="sel-toolbar-btn" onClick={() => setAction("knowledge")} title="Guardar en Knowledge">
-            <span>🧠</span> Knowledge
-          </button>
-          <button className="sel-toolbar-btn" onClick={() => setAction("task")} title="Crear tarea en Kanban">
-            <span>✅</span> Tarea
+          <button className="sel-toolbar-btn" onClick={() => setAction("idea")} title="Guardar como idea en Elodyne">
+            <span>💡</span> Guardar idea
           </button>
         </div>
       )}

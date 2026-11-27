@@ -2,10 +2,8 @@
 #
 # Clears:
 #   1. SurrealDB data         (~/.elodyne/core-db/)
-#   2. User settings          (~/.elodyne/elodyne-settings.json)
-#   3. Legacy SQLite/LanceDB files
-#   4. Tauri AppData          (%APPDATA%\com.dinnovos.elodyne\)      - desktop-layout.json
-#   5. Tauri LocalAppData     (%LOCALAPPDATA%\com.dinnovos.elodyne\) - WebView2/localStorage
+#   2. Tauri AppData          (%APPDATA%\com.dinnovos.elodyne-workspace\)      - desktop-layout.json
+#   3. Tauri LocalAppData     (%LOCALAPPDATA%\com.dinnovos.elodyne-workspace\) - WebView2/localStorage
 #
 # Usage:
 #   .\scripts\reset.ps1
@@ -20,17 +18,11 @@ $ErrorActionPreference = "Stop"
 # -- Paths --------------------------------------------------------------------
 
 $elodyneHome   = "$env:USERPROFILE\.elodyne"
-$tauriAppData  = "$env:APPDATA\com.dinnovos.elodyne"
-$tauriLocal    = "$env:LOCALAPPDATA\com.dinnovos.elodyne"
+$tauriAppData  = "$env:APPDATA\com.dinnovos.elodyne-workspace"
+$tauriLocal    = "$env:LOCALAPPDATA\com.dinnovos.elodyne-workspace"
 
 $targets = @(
     [PSCustomObject]@{ Path = "$elodyneHome\core-db";            Label = "SurrealDB data" },
-    [PSCustomObject]@{ Path = "$elodyneHome\elodyne-settings.json"; Label = "User settings" },
-    [PSCustomObject]@{ Path = "$elodyneHome\lancedb";            Label = "LanceDB legacy" },
-    [PSCustomObject]@{ Path = "$elodyneHome\elodyne.db";         Label = "SQLite legacy (elodyne.db)" },
-    [PSCustomObject]@{ Path = "$elodyneHome\elodyne.db-shm";     Label = "SQLite WAL shm" },
-    [PSCustomObject]@{ Path = "$elodyneHome\elodyne.db-wal";     Label = "SQLite WAL" },
-    [PSCustomObject]@{ Path = "$elodyneHome\decay.db";           Label = "SQLite legacy (decay.db)" },
     [PSCustomObject]@{ Path = "$elodyneHome\mcp-config.json";   Label = "MCP config (regenerated on startup)" },
     [PSCustomObject]@{ Path = $tauriAppData;                     Label = "Tauri AppData (layout)" },
     [PSCustomObject]@{ Path = $tauriLocal;                       Label = "Tauri LocalAppData (localStorage/WebView2)" }

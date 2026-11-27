@@ -10,7 +10,7 @@ use surrealdb::sql::Datetime as SurrealDatetime;
 
 use crate::embedding::{DEFAULT_OLLAMA_BASE_URL, EmbeddingConfig, EmbeddingProviderKind};
 use crate::surreal_db::SurrealDb;
-use crate::traits::MemoryError;
+use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
 // Public types

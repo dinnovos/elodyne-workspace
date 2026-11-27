@@ -43,7 +43,7 @@ npm run tauri dev
 ## Project layout
 
 ```
-crates/elodyne-memory/   — SurrealDB store, knowledge graph types
+crates/elodyne-memory/   — SurrealDB stores: entities, catalog, people, commits
 elodyne-core/            — Axum HTTP server (MCP, Canvas WS, REST API)
 src/                     — React + Vite frontend (widgets, canvas engine)
 src-tauri/               — Tauri shell (sidecar launch, tray, SQLite tasks)
@@ -91,7 +91,7 @@ Follow [Conventional Commits](https://www.conventionalcommits.org/):
 
 ```
 feat(canvas): add snap-to-grid for widget positioning
-fix(mcp): handle empty knowledge search results
+fix(mcp): handle an empty entity_find result
 docs(readme): add architecture diagram
 chore(deps): upgrade surrealdb to 2.1
 ```
@@ -102,19 +102,22 @@ Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`, `ci`
 
 1. Create the component in `src/widgets/<type>/`
 2. Register it in `src/widgets/index.ts`
-3. Update the `canvas_set_layout` MCP tool description in `elodyne-core/src/routes/mcp.rs`
 
 ## Adding a new MCP tool
 
-1. Add a schema struct in `mcp.rs` (with `#[allow(dead_code)]`)
-2. Add a `ToolDef` entry in `TOOL_DEFS`
-3. Add a dispatch arm in `dispatch()`
-4. Write a clear description so agents know when to use it
+Prefer extending one of the twelve tools; the design is in `docs/requirements-draft.md` §4.5.
+
+1. One args struct deriving `Deserialize` + `JsonSchema` with `#[serde(deny_unknown_fields)]`:
+   it is both the schema and the parser, and its doc comments describe the parameters
+2. A `ToolDef` entry in `TOOL_DEFS` (title, read/write/destructive, `always_load` only for the
+   most used) and a dispatch arm in `dispatch()`
+3. A short description that says when to use it; workflows go in a skill
+   (`elodyne-core/skills/<name>/SKILL.md`), not in the description
 
 ## Connecting an agent via MCP
 
 ```bash
-claude mcp add elodyne --transport sse http://localhost:3335/api/v1/mcp/sse
+claude mcp add --scope user --transport http elodyne http://localhost:3335/mcp
 ```
 
 ## License

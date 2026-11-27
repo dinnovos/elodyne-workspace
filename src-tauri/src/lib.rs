@@ -39,6 +39,25 @@ fn load_layout(app: tauri::AppHandle) -> Result<Option<String>, String> {
     }
 }
 
+/// Opens an http(s) link in the user's default browser (the webview cannot). The URL goes
+/// straight to the system's opener as one argument, never through a shell.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let valid = (url.starts_with("https://") || url.starts_with("http://"))
+        && url.len() <= 2048
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"');
+    if !valid {
+        return Err("only http(s) links can be opened".to_string());
+    }
+    #[cfg(windows)]
+    let result = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn();
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(&url).spawn();
+    result.map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -49,6 +68,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_layout,
             load_layout,
+            open_url,
         ])
         .setup(|app| {
             // In release builds, launch the bundled elodyne-core sidecar.

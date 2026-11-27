@@ -1,0 +1,91 @@
+.npd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 9000);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.npd-panel {
+  background: var(--bg-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--widget-shadow-lift);
+  padding: 22px 24px 18px;
+  width: min(460px, calc(100% - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.npd-title {
+  margin: 0 0 6px;
+  font-size: var(--text-md, 15px);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.npd-label {
+  font-size: var(--text-xs, 12px);
+  color: var(--text-secondary);
+  margin-top: 6px;
+}
+
+.npd-row { display: flex; gap: 8px; }
+
+.npd-input {
+  flex: 1;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-default);
+  background: var(--bg-base, transparent);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-family: var(--font-ui);
+}
+.npd-input:focus { outline: none; border-color: var(--accent); }
+
+.npd-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 10px;
+  font-size: var(--text-xs, 12px);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.npd-check input { margin-top: 3px; }
+.npd-check code { font-size: 11px; }
+
+.npd-error {
+  margin: 6px 0 0;
+  font-size: var(--text-xs, 12px);
+  color: var(--danger, #ff5f57);
+}
+
+.npd-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.npd-btn {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--radius-full);
+  border: 1px solid transparent;
+  font-size: var(--text-sm);
+  font-family: var(--font-ui);
+  cursor: pointer;
+}
+.npd-btn:disabled { opacity: 0.5; cursor: default; }
+.npd-btn--ghost { background: transparent; border-color: var(--border-default); color: var(--text-secondary); }
+.npd-btn--ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.npd-btn--primary { background: var(--accent); color: var(--color-white); }
+.npd-btn--primary:hover:not(:disabled) { background: var(--accent-bright); }

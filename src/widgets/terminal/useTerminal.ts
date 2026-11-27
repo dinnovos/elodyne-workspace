@@ -4,8 +4,10 @@ import { Terminal } from "@xterm/xterm";
 import type { ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 import { SERVER_URL } from "../../config";
+import { openExternal } from "../../lib/openExternal";
 import { getTheme, subscribeTheme } from "../../hooks/themeStore";
 import type { Theme } from "../../hooks/themeStore";
 
@@ -25,7 +27,8 @@ export interface DragState {
 
 export interface UseTerminalResult {
   status: TerminalStatus;
-  exitCode: number | null;
+  /** Title the running program gives the terminal (Claude Code names its session). */
+  title: string;
   selectedText: string;
   selectionAnchor: SelectionAnchor | null;
   dragState: DragState;
@@ -35,6 +38,26 @@ export interface UseTerminalResult {
 
 const DRAG_THRESHOLD    = 8;
 const MIN_SELECTION_LEN = 3;
+/** Characters per input frame: at most 3 bytes each in UTF-8, under the server's 64 KB limit. */
+const INPUT_CHUNK_CHARS = 16_000;
+
+/** Splits large input (a big paste) into frames, never between the two halves of an emoji. */
+function inputChunks(data: string): string[] {
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < data.length) {
+    let end = Math.min(start + INPUT_CHUNK_CHARS, data.length);
+    const last = data.charCodeAt(end - 1);
+    if (end < data.length && last >= 0xd800 && last <= 0xdbff) end -= 1; // high surrogate
+    chunks.push(data.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
+
+function copyToClipboard(text: string): void {
+  navigator.clipboard.writeText(text).catch((e: unknown) => console.error("copy failed", e));
+}
 
 // ── Theme system ──────────────────────────────────────────────────────────────
 // Background, foreground, cursor and selection are read from the live CSS
@@ -144,22 +167,32 @@ function buildXtermTheme(theme: Theme): ITheme {
 
 const DRAG_IDLE: DragState = { active: false, x: 0, y: 0, text: "" };
 
+/**
+ * `sessionKey`: the widget's id. The shell lives on the server under that key, so hiding the
+ * widget (another desktop, a reload) only detaches; showing it again replays the recent output
+ * and continues the same shell. Closing the widget ends it (see `endTerminalSessions`).
+ * `projectId`: the shell starts in that project's folder (the server resolves the id; the
+ * client never sends a path). `null` keeps the default shell location.
+ */
 export function useTerminal(
   containerRef: RefObject<HTMLDivElement | null>,
   onDrop: (text: string, x: number, y: number) => void,
+  sessionKey: string,
+  projectId: string | null = null,
 ): UseTerminalResult {
   const [status, setStatus]             = useState<TerminalStatus>("connecting");
-  const [exitCode, setExitCode]         = useState<number | null>(null);
+  const [title, setTitle]               = useState("");
   const [selectedText, setSelectedText] = useState("");
   const [selectionAnchor, setAnchor]    = useState<SelectionAnchor | null>(null);
   const [dragState, setDragState]       = useState<DragState>(DRAG_IDLE);
-  const [sessionKey, setSessionKey]     = useState(0);
+  const [connection, setConnection]     = useState(0);
 
   const termRef          = useRef<Terminal | null>(null);
   const onDropRef        = useRef(onDrop);
-  const wsRef            = useRef<WebSocket | null>(null);
-  const pendingCmdRef    = useRef<string | null>(null);
   onDropRef.current = onDrop;
+  // Read when a session opens, so a project change never tears down a running shell.
+  const projectIdRef     = useRef(projectId);
+  projectIdRef.current = projectId;
 
   const clearSelection = () => {
     termRef.current?.clearSelection();
@@ -167,7 +200,7 @@ export function useTerminal(
     setAnchor(null);
   };
 
-  const reconnect = () => setSessionKey(k => k + 1);
+  const reconnect = () => setConnection(k => k + 1);
 
   // Subscribe to theme changes and update xterm colours without reconnecting.
   useEffect(() => {
@@ -178,46 +211,11 @@ export function useTerminal(
     });
   }, []);
 
-  // Allow other widgets to inject commands into this terminal.
-  // Accepts { commands: string[] } — each string is sent as a separate line
-  // with a 200 ms gap so the shell can process each before the next arrives.
-  // If the WebSocket is not yet open the commands are buffered and flushed on connect.
-  useEffect(() => {
-    function sendCommands(ws: WebSocket, commands: string[]): void {
-      commands.forEach((cmd, i) => {
-        setTimeout(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            // Terminals expect \r (carriage return) to execute a command, not \n.
-            ws.send(JSON.stringify({ type: "input", data: cmd + "\r" }));
-          }
-        }, i * 300);
-      });
-    }
-
-    function handleExec(e: Event) {
-      const { commands } = (e as CustomEvent<{ commands: string[] }>).detail;
-      if (!Array.isArray(commands) || commands.length === 0) return;
-      const ws = wsRef.current;
-      if (ws?.readyState === WebSocket.OPEN) {
-        sendCommands(ws, commands);
-      } else {
-        // Buffer commands; append to existing pending to avoid overwriting on rapid calls.
-        const incoming = commands.join("\x1f");
-        pendingCmdRef.current = pendingCmdRef.current
-          ? `${pendingCmdRef.current}\x1f${incoming}`
-          : incoming;
-      }
-    }
-    window.addEventListener("elodyne:terminal-exec", handleExec);
-    return () => window.removeEventListener("elodyne:terminal-exec", handleExec);
-  }, []);
-
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     setStatus("connecting");
-    setExitCode(null);
     setSelectedText("");
     setAnchor(null);
     setDragState(DRAG_IDLE);
@@ -227,21 +225,64 @@ export function useTerminal(
       fontSize:    13,
       fontFamily:  '"Cascadia Code", "Fira Code", Consolas, monospace',
       theme:       buildXtermTheme(getTheme()),
-      scrollback:  5000,
+      scrollback:  10000,
+      // Needed by the Unicode 11 widths below.
+      allowProposedApi: true,
     });
 
-    const fitAddon      = new FitAddon();
-    const webLinksAddon = new WebLinksAddon();
+    const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.loadAddon(webLinksAddon);
+    // Links open in the user's browser, not inside the app.
+    term.loadAddon(new WebLinksAddon((_event, uri) => openExternal(uri)));
+    // Modern character widths, so emoji and symbols in Claude Code's output stay aligned.
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = "11";
     term.open(container);
     termRef.current = term;
 
     // ── WebSocket ──────────────────────────────────────────────────────────────
-    const wsUrl = SERVER_URL.replace(/^http/, "ws") + "/api/v1/terminal/ws";
+    const params = new URLSearchParams({ session: sessionKey });
+    if (projectIdRef.current) params.set("project_id", projectIdRef.current);
+    const wsUrl = SERVER_URL.replace(/^http/, "ws") + "/api/v1/terminal/ws?" + params.toString();
     const ws    = new WebSocket(wsUrl);
     ws.binaryType = "arraybuffer";
-    wsRef.current = ws;
+
+    const sendInput = (data: string) => {
+      for (const chunk of inputChunks(data)) {
+        ws.send(JSON.stringify({ type: "input", data: chunk }));
+      }
+    };
+
+    // Keys a browser terminal would otherwise get wrong for Claude Code:
+    // - Shift+Enter inserts a new line (Ctrl+J) instead of sending the message;
+    // - Ctrl+C copies when text is selected (else it interrupts, as usual); Ctrl+Shift+C copies;
+    // - Ctrl+V / Ctrl+Shift+V paste through the browser's paste event (bracketed paste)
+    //   instead of sending a raw Ctrl+V byte;
+    // - Shift+PageUp / Shift+PageDown scroll the terminal.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== "keydown") return true;
+      const plainCtrl = e.ctrlKey && !e.altKey && !e.metaKey;
+      if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (ws.readyState === WebSocket.OPEN) sendInput("\n");
+        return false;
+      }
+      if (plainCtrl && (e.key === "c" || e.key === "C") && (e.shiftKey || term.hasSelection())) {
+        if (term.hasSelection()) {
+          copyToClipboard(term.getSelection());
+          term.clearSelection();
+        }
+        return false;
+      }
+      if (plainCtrl && (e.key === "v" || e.key === "V")) return false;
+      // Shift+PageUp / Shift+PageDown scroll the terminal itself, as in most terminals.
+      if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === "PageUp" || e.key === "PageDown")) {
+        term.scrollPages(e.key === "PageUp" ? -1 : 1);
+        return false;
+      }
+      return true;
+    });
+
+    const titleDispose = term.onTitleChange(setTitle);
 
     let lastSentCols    = 0;
     let lastSentRows    = 0;
@@ -271,20 +312,7 @@ export function useTerminal(
         clearTimeout(resizeTimer);
         resizeTimer = null;
       }
-      requestAnimationFrame(() => {
-        sendResize();
-        if (pendingCmdRef.current !== null) {
-          const pending = pendingCmdRef.current;
-          pendingCmdRef.current = null;
-          pending.split("\x1f").forEach((cmd, i) => {
-            setTimeout(() => {
-              if (ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: "input", data: cmd + "\r" }));
-              }
-            }, i * 300);
-          });
-        }
-      });
+      requestAnimationFrame(sendResize);
     };
 
     ws.onmessage = (event) => {
@@ -295,7 +323,6 @@ export function useTerminal(
           const msg = JSON.parse(event.data as string) as Record<string, unknown>;
           if (msg.type === "exit") {
             const code = (msg.code as number) ?? 0;
-            setExitCode(code);
             setStatus("exited");
             term.writeln(`\r\n\x1b[90m[Proceso finalizado (código ${code}). Presiona cualquier tecla para reconectar.]\x1b[0m`);
           }
@@ -319,9 +346,9 @@ export function useTerminal(
 
     const dataDispose = term.onData((data) => {
       if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "input", data }));
+        sendInput(data);
       } else {
-        setSessionKey(k => k + 1);
+        setConnection(k => k + 1);
       }
     });
 
@@ -427,14 +454,15 @@ export function useTerminal(
       window.removeEventListener("blur",         onWindowBlur);
       dataDispose.dispose();
       selDispose.dispose();
+      titleDispose.dispose();
       detachWs();
+      // Detaches only: the shell keeps running on the server.
       ws.close();
       term.dispose();
       termRef.current = null;
-      wsRef.current   = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [containerRef, sessionKey]);
+  }, [containerRef, sessionKey, connection]);
 
-  return { status, exitCode, selectedText, selectionAnchor, dragState, clearSelection, reconnect };
+  return { status, title, selectedText, selectionAnchor, dragState, clearSelection, reconnect };
 }

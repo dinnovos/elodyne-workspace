@@ -6,9 +6,9 @@
 //   GET  /api/v1/projects/{id}/branches          current branch heads, most recent first
 //
 // The import reads the project's primary folder (read-only, see `git_reader`), links each
-// commit to its author (a person, matched by email) and to the modules whose path globs it
+// commit to its author (a person, matched by email) and to the components whose anchors it
 // touches, and stores it as an activity event. Nobody has to do anything for their work to
-// show up. Design: docs/design/phase-2-living-project-map.md §5.
+// show up. Direction: docs/requirements-draft.md.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -74,12 +74,6 @@ pub(crate) async fn import_project(state: &AppState, project_id: &str, fetch: bo
         if people_before != people_after {
             broadcast_data_changed(&state.canvas_channel, "people");
         }
-        // New authors may be someone already known under another name: ask, never merge.
-        match crate::routes::reviews::raise_person_merge_suggestions(state, project_id).await {
-            Ok(n) if n > 0 => { broadcast_data_changed(&state.canvas_channel, "reviews"); }
-            Ok(_) => {}
-            Err(e) => tracing::warn!(error = %e, "could not check for duplicate people"),
-        }
     }
     result
 }
@@ -122,8 +116,6 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
     let since_arg = since.to_rfc3339();
 
     let commits = git_reader::read_commits(&root, Some(&since_arg), MAX_COMMITS_PER_IMPORT).await?;
-    let matcher = state.modules.matcher(uid, project_id, &primary.id).await.map_err(|e| e.to_string())?;
-    let goal_terms = state.goals.term_matcher(uid, project_id).await.map_err(|e| e.to_string())?;
 
     let mut people: HashMap<String, String> = HashMap::new();
     let mut person_for = async |name: &str, email: &str| -> Result<String, String> {
@@ -138,20 +130,19 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
 
     let mut events = Vec::with_capacity(commits.len());
     for c in &commits {
-        let person_id = person_for(&c.author_name, &c.author_email).await?;
+        // Every author becomes a person (or is recognised as one); who wrote the commit is
+        // computed from the email when it is read, never stored.
+        person_for(&c.author_name, &c.author_email).await?;
         events.push(NewActivityEvent {
             sha:          c.sha.clone(),
             kind:         if c.parents > 1 { ACTIVITY_KIND_MERGE } else { ACTIVITY_KIND_COMMIT }.to_string(),
             author_name:  c.author_name.clone(),
             author_email: c.author_email.to_lowercase(),
-            person_id:    Some(person_id),
             occurred_at:  c.authored_at.clone(),
             title:        truncate_chars(&c.subject, MAX_BODY_CHARS),
             body:         truncate_chars(&c.body, MAX_BODY_CHARS),
             files:        c.files.iter().take(MAX_FILES_PER_EVENT).cloned().collect(),
             files_total:  c.files.len(),
-            module_ids:   matcher.modules_for(&c.files),
-            goal_ids:     goal_terms.goals_for(&c.subject, &c.body),
         });
     }
     state.activity.upsert_events(uid, project_id, &events).await.map_err(|e| e.to_string())?;
@@ -162,11 +153,11 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
     for r in refs.into_iter().filter(|r| {
         DateTime::parse_from_rfc3339(&r.committed_at).is_ok_and(|d| d.with_timezone(&Utc) >= since)
     }) {
-        let person_id = person_for(&r.author_name, &r.author_email).await?;
+        person_for(&r.author_name, &r.author_email).await?;
         branches.push(GitBranch {
             name: r.name, remote: r.remote, sha: r.sha, last_commit_at: r.committed_at,
             author_name: r.author_name, author_email: r.author_email.to_lowercase(),
-            person_id: Some(person_id), title: truncate_chars(&r.subject, MAX_BODY_CHARS),
+            person_id: None, title: truncate_chars(&r.subject, MAX_BODY_CHARS),
         });
     }
     state.activity.replace_branches(uid, project_id, &branches).await.map_err(|e| e.to_string())?;
@@ -296,11 +287,8 @@ pub struct ActivityQuery {
     pub since:     Option<String>,
     pub until:     Option<String>,
     pub person_id: Option<String>,
-    pub module_id: Option<String>,
-    pub goal_id:   Option<String>,
-    /// `true` → only commits linked to no goal yet.
-    #[serde(default)]
-    pub unlinked:  bool,
+    /// A component (id or name): only commits touching its anchors.
+    pub component_id: Option<String>,
     pub limit:     Option<usize>,
 }
 
@@ -323,20 +311,70 @@ async fn ensure_project(state: &AppState, id: &str) -> Option<Response> {
     }
 }
 
+/// The emails of a person, to filter commits by who wrote them.
+pub(crate) async fn person_emails(state: &AppState, person_id: &str) -> Result<Vec<String>, String> {
+    let person = state.people.get(&state.user_id, person_id).await.map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("person '{person_id}' not found"))?;
+    Ok(person.emails)
+}
+
+/// Fills in who wrote each commit and who owns each branch, from the people's emails.
+pub(crate) async fn attach_people(
+    state:    &AppState,
+    events:   &mut [elodyne_memory::ActivityEvent],
+    branches: &mut [GitBranch],
+) {
+    let Ok(by_email) = state.people.by_email(&state.user_id).await else { return };
+    for e in events.iter_mut() {
+        e.person_id = by_email.get(&e.author_email.to_lowercase()).map(|p| p.id.clone());
+    }
+    for b in branches.iter_mut() {
+        b.person_id = by_email.get(&b.author_email.to_lowercase()).map(|p| p.id.clone());
+    }
+}
+
+/// The anchors of a component (id or name) as a filter on its project's commits, which come
+/// from the project's primary folder.
+pub(crate) async fn component_files(state: &AppState, project_id: &str, component: &str) -> Result<elodyne_memory::GlobSet, String> {
+    let project = state.projects.get(project_id).await.map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("project '{project_id}' not found"))?;
+    let ids = state.components.resolve_refs(&state.user_id, project_id, &[component.to_string()]).await
+        .map_err(|e| e.to_string())?;
+    let Some(primary) = project.roots.iter().find(|r| r.role == RootRole::Primary) else {
+        return Ok(elodyne_memory::GlobSet::empty());
+    };
+    let matcher = state.components.matcher(&state.user_id, project_id, &primary.id).await.map_err(|e| e.to_string())?;
+    Ok(ids.first().and_then(|id| matcher.set_for(id)).unwrap_or_else(elodyne_memory::GlobSet::empty))
+}
+
 /// GET /api/v1/projects/{id}/activity
 pub async fn list(State(state): State<AppState>, Path(id): Path<String>, Query(q): Query<ActivityQuery>) -> impl IntoResponse {
     if let Some(resp) = ensure_project(&state, &id).await {
         return resp;
     }
     let refresh = refresh_if_stale(&state, &id).await;
-    let filter = ActivityFilter {
-        since: q.since, until: q.until, person_id: q.person_id, module_id: q.module_id,
-        goal_id: q.goal_id, unlinked: q.unlinked, limit: q.limit,
+    let author_emails = match q.person_id.as_deref() {
+        Some(pid) => match person_emails(&state, pid).await {
+            Ok(emails) => Some(emails),
+            Err(e) => return error(StatusCode::NOT_FOUND, &e),
+        },
+        None => None,
     };
-    let events = match state.activity.list(&state.user_id, &id, filter).await {
+    let files_matching = match q.component_id.as_deref() {
+        Some(c) => match component_files(&state, &id, c).await {
+            Ok(set) => Some(set),
+            Err(e) => return error(StatusCode::NOT_FOUND, &e),
+        },
+        None => None,
+    };
+    let filter = ActivityFilter {
+        since: q.since, until: q.until, author_emails, files_matching, limit: q.limit,
+    };
+    let mut events = match state.activity.list(&state.user_id, &id, filter).await {
         Ok(v) => v,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, &e),
     };
+    attach_people(&state, &mut events, &mut []).await;
     let import = state.activity.import_state(&id).await.unwrap_or_default();
     Json(serde_json::json!({
         "events": events, "import": import, "import_error": refresh.error, "importing": refresh.importing,
@@ -362,9 +400,12 @@ pub async fn branches(State(state): State<AppState>, Path(id): Path<String>) -> 
     }
     let refresh = refresh_if_stale(&state, &id).await;
     match state.activity.list_branches(&state.user_id, &id).await {
-        Ok(b) => Json(serde_json::json!({
+        Ok(mut b) => {
+            attach_people(&state, &mut [], &mut b).await;
+            Json(serde_json::json!({
             "branches": b, "import_error": refresh.error, "importing": refresh.importing,
-        })).into_response(),
+            })).into_response()
+        }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
 }

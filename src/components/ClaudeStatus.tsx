@@ -5,6 +5,7 @@ import "./ClaudeStatus.css";
 interface ClaudeStatusData {
   mcp_registered:  boolean;
   skill_installed: boolean;
+  hook_installed:  boolean;
   connected:       boolean;
   mcp_url:         string;
 }
@@ -90,9 +91,13 @@ export function ClaudeStatusBadge() {
               <span>{status.mcp_registered ? "✓" : "○"}</span>
               MCP global registrado
             </div>
+            <div className={`claude-popover-check${status.hook_installed ? " ok" : ""}`}>
+              <span>{status.hook_installed ? "✓" : "○"}</span>
+              Resumen del proyecto al iniciar Claude
+            </div>
             <div className={`claude-popover-check${status.skill_installed ? " ok" : ""}`}>
               <span>{status.skill_installed ? "✓" : "○"}</span>
-              Skill <code>/elodyne</code> instalado
+              Skills de Elodyne instaladas
             </div>
           </div>
 
@@ -114,7 +119,7 @@ export function ClaudeStatusBadge() {
           {showManual && (
             <div className="claude-popover-manual">
               <p>Ejecuta en la terminal:</p>
-              <pre>{`claude mcp add --scope user --transport sse elodyne \\\n  ${status.mcp_url}`}</pre>
+              <pre>{`claude mcp add --scope user --transport http elodyne \\\n  ${status.mcp_url}`}</pre>
               <p>El skill <code>/elodyne</code> se instala automáticamente la próxima vez que Elodyne arranque tras conectar.</p>
             </div>
           )}

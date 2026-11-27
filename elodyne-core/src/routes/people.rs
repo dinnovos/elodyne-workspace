@@ -3,7 +3,6 @@
 //   GET   /api/v1/people                 every person (?project_id= → only participants)
 //   POST  /api/v1/people                 create a person
 //   PATCH /api/v1/people/{id}            update name / aliases / emails
-//   POST  /api/v1/people/{id}/merge      merge this person into {"into": "<person id>"}
 //
 // Nodes and tasks reference people through `author_id`; the REST/MCP write paths accept an
 // `author` reference (id, email, name/alias, or "self"/"me") resolved by `resolve_author_ref`.
@@ -27,18 +26,6 @@ pub(crate) async fn self_name(state: &AppState) -> String {
         .map(|u| u.name)
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_SELF_NAME.to_string())
-}
-
-/// Resolves an author reference to a person id (see `PersonStore::resolve_author`).
-pub(crate) async fn resolve_author_ref(state: &AppState, reference: &str) -> Result<String, MemoryError> {
-    let name = self_name(state).await;
-    state.people.resolve_author(&state.user_id, reference, &name).await
-}
-
-/// Looks up an existing person without creating one (for filters).
-pub(crate) async fn find_author_ref(state: &AppState, reference: &str) -> Result<Option<String>, MemoryError> {
-    let name = self_name(state).await;
-    Ok(state.people.find(&state.user_id, reference, &name).await?.map(|p| p.id))
 }
 
 /// The Elodyne user's own person id — the default author of what they create in the UI.
@@ -66,12 +53,6 @@ pub struct UpdatePersonBody {
     pub name:    Option<String>,
     pub aliases: Option<Vec<String>>,
     pub emails:  Option<Vec<String>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MergeBody {
-    pub into: String,
 }
 
 fn error_response(e: &MemoryError) -> Response {
@@ -121,24 +102,6 @@ pub async fn update(
     match state.people.upsert(&state.user_id, input).await {
         Ok(person) => {
             broadcast_data_changed(&state.canvas_channel, PEOPLE_RESOURCE);
-            (StatusCode::OK, Json(serde_json::json!(person))).into_response()
-        }
-        Err(e) => error_response(&e),
-    }
-}
-
-/// POST /api/v1/people/{id}/merge
-pub async fn merge(
-    State(state): State<AppState>,
-    Path(id):     Path<String>,
-    Json(body):   Json<MergeBody>,
-) -> impl IntoResponse {
-    match state.people.merge(&state.user_id, &id, &body.into).await {
-        Ok(person) => {
-            broadcast_data_changed(&state.canvas_channel, PEOPLE_RESOURCE);
-            // Authorship moved on nodes and tasks too.
-            broadcast_data_changed(&state.canvas_channel, "knowledge");
-            broadcast_data_changed(&state.canvas_channel, "kanban");
             (StatusCode::OK, Json(serde_json::json!(person))).into_response()
         }
         Err(e) => error_response(&e),

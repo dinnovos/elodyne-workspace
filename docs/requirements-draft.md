@@ -85,7 +85,7 @@ helpers appear when they matter. The project's code is never imported wholesale.
 | Error | something that failed | — |
 | Idea | something to analyse, not decided yet | — |
 | Open question | something unresolved | — |
-| Lesson | short technical note an agent keeps to avoid repeating mistakes; loaded at the start of each session | convention, error, pattern, gotcha |
+| Lesson | short technical note an agent keeps to avoid repeating mistakes; loaded at the start of each session | convention, error_fix, pattern, gotcha |
 
 Type-specific fields:
 
@@ -153,7 +153,7 @@ confirmed or suggested.
 | `entity_type` | catalog of types and subtypes | name, description (required), parent type, fields |
 | `relation_type` | catalog of relations | name, inverse name, description (required), allowed from/to types |
 | `entity` | every card | project, type, subtype, title, summary, status, confirmed/suggested, date of the fact, created by, origin reference, type-specific fields |
-| `relation` | every line | from, to (any record), type, asserted by, confirmed/suggested, date, note |
+| `entity_relation` | every line (named `entity_relation` in the database to avoid the SurrealQL keyword) | from, to (any record, as `entity:<id>` or `commit:<repo>:<sha>`), relation, asserted by, confirmed/suggested, date, note |
 | `component_anchor` | where a component lives in code | component, repo, path pattern, optional symbol |
 | `person_identity` | git emails and names that belong to a person (reversible, replaces irreversible merge) | person, kind, value |
 | `repo` | repositories of a project, including submodules | project, name, folder, parent repo |
@@ -166,23 +166,101 @@ Example of the question "why was X changed on this screen?": find the screen Com
 follow `affects` to the Decisions, `came from` to the Source (meeting), `decided by` to the
 Person, and list the commits whose files match the screen's anchors.
 
-## 5. Views — open
+### 4.5 How Claude reaches Elodyne — agreed (2026-11-26)
 
-What the user sees and how they consult it. Not decided. Working assumption, to confirm:
+Researched against the current Claude Code (2.1.332) and MCP (spec 2026-07-28) behaviour:
+Claude Code defers MCP tools (at session start the model sees only tool names and the server
+instructions, capped at 4,096 characters; descriptions load on demand), and an MCP server can
+now ship skills (Skills extension, beta since 2026-11-24, requires spec 2026-07-28).
+
+**Three layers, each with one job.**
+
+1. **Server instructions — the map** (under 4,000 characters). What Elodyne is for, when to
+   look in it ("before answering why / who / when about this project"), which skills exist, and
+   the minimum rules so Elodyne still works where skills are not available.
+2. **Tools — actions on data**, short descriptions, compact answers with names rather than raw
+   ids, errors that say how to fix the call. Read-only tools are marked `readOnlyHint` (Claude
+   runs them in parallel); `entity_save` and `entity_find` carry `anthropic/alwaysLoad`.
+3. **Skills — the workflows** (`register-source`, `answer-why`, `save-decision`,
+   `review-inbox`): register a source (meeting, email, document → decisions, tasks,
+   errors, people, with save policy C), answer "why did X change?", save a decision, work
+   through the review inbox. Written once and delivered two ways: over MCP where the account
+   allows it (Pro/Max/Ultra, or Team/Enterprise when the organisation enables it; not in
+   `claude -p`), and as local skill files otherwise. The content is the same.
+
+**Transport.** One `POST /mcp` endpoint speaking 2026-07-28 (stateless, `server/discover`,
+per-request `_meta`), also answering the older `initialize` handshake because some Claude
+Code sessions still use the previous runtime. The legacy SSE transport is removed. Written by
+hand: the protocol is now simpler than the current SSE code, and the Rust SDK supports this
+revision only in beta. The SessionStart hook is a single `curl` command that forwards Claude
+Code's event to elodyne-core and prints its answer in the hook output format. It is installed
+once, globally, in the user's `~/.claude/settings.json` by Connect (no scripts, no agent call,
+nothing written into any repository): the server finds the project from the event's folder and
+answers nothing outside a project. A per-project hook could not be installed in repositories that
+version `.claude/settings.local.json` (albi does), so those sessions started without the
+briefing. An `http` hook was the plan,
+but Claude Code runs SessionStart hooks only as `command` or `mcp_tool`, and `mcp_tool` is
+skipped at launch.
+
+**The 12 tools.**
+
+| Tool | What it does | Kind |
+|---|---|---|
+| `entity_save` | Create or update any entity, optionally connecting it in the same call. Warns about a similar existing item instead of duplicating. Doubtful items land in the review inbox. Also moves a person's identity | write · always loaded |
+| `entity_find` | Search text; filter by type, subtype, status, person, component, date, unconfirmed | read · always loaded |
+| `entity_get` | One entity with its connections; `depth` follows the chain (decisions and reasons, sources, people, commits) to answer "why did X change?" | read |
+| `entity_delete` | Archive by default; a hard delete always asks the user | write · destructive |
+| `entity_link` | Connect or disconnect two things (entities or commits), or confirm a suggested connection | write |
+| `catalog_list` | Entity and relation types | read |
+| `catalog_add` | Add a type (name and description required) | write |
+| `review_list` | What waits in the review inbox | read |
+| `review_resolve` | Accept, reject or re-place an inbox item | write |
+| `commit_list` | Commits filtered by person, component, date | read |
+| `project_list` | Projects and their folders | read |
+| `project_save` | Create or update a project and its folders | write |
+
+Gone from the agent surface: `entity_trace` (now `entity_get` with `depth`),
+`relation_add`/`relation_remove` (now `entity_link`), `session_save` (an `entity_save` of a
+Source of subtype conversation), `project_delete` (app only), `project_setup` (Connect sets up Claude Code once for every
+folder), `canvas_open_project`,
+`terminal_exec` and the canvas layout tools.
+
+## 5. Views — History agreed (2026-11-27), the rest open
 
 1. Ask the agent ("why was X changed?"); no screen needed.
-2. Search and open a card that shows everything connected to it. Every card (person,
-   component, task, decision…) has a **Commits** tab with filters (date, author, component,
-   repo).
-3. The review inbox "Por revisar", needed by save policy C.
+2. **History widget** — agreed after a sketch the owner approved. One widget, two modes:
+   - **Timeline** (opens first): everything that happened — decisions, meetings and other
+     sources, ideas, tasks, errors, commits — **newest first, ordered by when it happened,
+     never by when it was saved**. A fact whose date is unknown waits in a folded
+     "Sin fecha" band until someone dates it ("Poner fecha"; a day, optionally a time).
+     Commits are grouped by person and day (the component is shown when the files say
+     it). Above the feed, an activity strip: commits per week and milestones. Filters by
+     type and person, and text search. Selecting anything lights up its **thread** (what is
+     connected to it, up to three hops, not walking through people or components).
+   - **Relations**: one thing in the middle with its reason, where it came from on the
+     left, what it led to or touches on the right, what it replaces or what replaced it
+     underneath. Clicking anything connected makes it the centre; "Atrás" retraces.
+   - **Live**: while open, what Claude saves appears by itself (marked new for a few
+     seconds) and new commits are read every few minutes.
+   - New project desktops open with the Terminal and the History side by side.
+   - Entities record whether only the day is known (`occurred_day_only`), so the views never
+     invent an hour. A bare day is stored at **12:00 UTC**, which is the same calendar day in every
+     time zone from UTC-12 to UTC+11 (midnight UTC is the evening before in the Americas and would
+     sort a fact under the wrong day); facts saved before the flag existed are fixed on start.
+   - Paging is by instant (`before`, exclusive); the entities and the commits are read as two
+     streams and a page ends where the older of the two ends, so neither skips anything. When more
+     facts than a page holds share one instant (a bulk import with a bare day), that instant is read
+     whole before moving on.
+3. The review inbox "Por revisar", needed by save policy C — next.
+4. Later, if the real test asks for it: actions on the timeline, a whole-project graph.
 
 ### 5.1 App shell, onboarding and projects — agreed (one point open)
 
 - The canvas stays; its widgets are Notes, Terminal and Settings (plus the small new ones
   from the list above).
 - **Onboarding asks only for the person's name.** No life areas, no first-project step.
-- **Creating a project automatically creates its desktop.** Default contents: **only a
-  Terminal** opened in the project folder.
+- **Creating a project automatically creates its desktop.** Default contents: a Terminal
+  opened in the project folder and the project's History beside it.
 - Today the onboarding's last step asks consent to connect Claude Code (it writes to the
   user's `~/.claude.json`). That consent must not disappear. For now: it moves to Settings
   and is offered the first time a project is created (the owner accepted this "for now").
@@ -199,11 +277,20 @@ Known so far:
 - No data migration: the current database (`~/.elodyne/core-db`) holds only test data and is
   discarded when the new model starts. Confirmed by the owner on 2026-11-22.
 
-## 7. Cleanup of the current version — open
+## 7. Cleanup of the current version — done on branch `limpieza` (not merged)
 
-The owner expects to remove roughly 60% of the current app. Nothing has been removed yet.
-Method: tag the current state, work on a separate branch, remove from the outside in with the
-tests passing at each step.
+The owner expected to remove roughly 60% of the app. The deletion phase is finished: the code
+went from about 54,900 lines to about 29,800 (−46%); the rest comes from rewriting the
+knowledge store and the MCP layer on the new model. The state before the cleanup is the tag
+`pre-limpieza`; the work is on branch `limpieza`, one commit per step, tests passing at each.
+
+Also removed beyond the list below: the legacy node types (only project, person, idea, task,
+decision and module remain), the MCP tool `person_merge`, the "Proyectos" hub, the unused npm
+packages (dnd-kit, lucide-react, the graph and Markdown libraries) and the unused Tauri
+dependencies (`rusqlite`, `uuid`, `serde`).
+
+Still pending from this section: the Dock/QuickBar tidy-up, learnings and work sessions folding
+into the model, and replacing the internal person merge with reversible identities.
 
 Decided by the owner on 2026-11-22: **keep the canvas and the Notes, Terminal and Settings
 widgets; every other widget goes.**
@@ -256,4 +343,10 @@ it, show the owner what it does.
 - Albi's submodule: is its folder inside the project on the owner's disk with its own `.git`?
   (Decides whether its history can be read.)
 - How the first import of `decisions.md` should be split into entities.
-- Whether the graph visualisation comes back later (depends on section 5).
+- Whether a whole-project graph comes back later; the History's Relations mode shows one
+  thing and its neighbours instead.
+- **Pending removal: the legacy MCP handshake.** `POST /mcp` still answers `initialize`
+  (2025-03-26 to 2025-11-25) because Claude Code runs the 2026-07-28 runtime only in some
+  sessions (it can also be forced back with `MCP_PROTOCOL_NEGOTIATION=legacy` or
+  `MCP_SDK_GENERATION=v1`). Remove the `Era::Legacy` path in `elodyne-core/src/routes/mcp_http.rs`
+  once Claude Code uses 2026-07-28 in every session; check its changelog when updating.
