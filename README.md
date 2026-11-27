@@ -437,7 +437,7 @@ elodyne-core/
       hooks.rs            — Claude Code session hooks
       mcp.rs              — MCP tool registry and dispatch
       mcp_http.rs         — MCP endpoint (POST /mcp) and agent instructions
-    agent_config.rs       — Installs hooks and the CLAUDE.md in a project
+    agent_config.rs       — The global SessionStart hook; cleans hooks older versions left in projects
     git_reader.rs         — Read-only git access
 
 src/                      — React + Vite frontend

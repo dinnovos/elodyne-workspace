@@ -11,8 +11,9 @@ decisions, people, modules and changes connect. Agents (Claude Code, through MCP
 read and write that memory; the user should not have to maintain it by hand.
 
 It does not replace the project's files or the team's way of working: it indexes them and
-points back to them. Elodyne never writes into a project's repository except the
-`.claude/settings.local.json` hooks file the user consented to.
+points back to them. Elodyne never writes into a project's repository: Claude Code is
+connected once for the whole machine (MCP, a SessionStart hook and skills in the user's own
+Claude Code config); it only removes the hooks older versions left in a project.
 
 **Product direction, agreed data model and the cleanup list:** `docs/requirements-draft.md`.
 Read it before proposing features: most of what existed before it was removed on purpose.

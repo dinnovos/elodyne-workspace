@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiGet, apiPost } from "../lib/api/client";
-import { setupProjectAgents } from "../lib/api/projectSetup";
 import { showToast } from "../hooks/toastStore";
 import { CAN_PICK_FOLDER, pickFolder } from "../lib/pickFolder";
 import type { Project } from "../lib/types/project";
@@ -84,10 +83,6 @@ export function NewProjectDialog({ onCreate, onCreated, onClose }: Props) {
       if (claudeConnected === false && connectClaude) {
         try { await apiPost("/api/v1/claude/connect", {}); }
         catch { showToast("No pude conectar Claude Code. Puedes intentarlo desde el estado de Claude."); }
-      }
-      if (cleanPath) {
-        try { await setupProjectAgents(project.id); }
-        catch { showToast("El proyecto se creó, pero no pude instalar la integración con Claude Code en su carpeta."); }
       }
       onCreated(project);
       onClose();

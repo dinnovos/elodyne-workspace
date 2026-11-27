@@ -1556,11 +1556,12 @@ async fn project_save(state: &AppState, a: ProjectSaveArgs) -> Result<String, St
         }
     }
 
-    // A project created here gets the same Claude Code setup as one created in the app.
-    if created && project.path.is_some() {
-        let setup = crate::agent_config::setup_agents(&project, &crate::agent_config::server_url(state.port)).await;
-        notes.extend(setup.skipped.iter().map(|s| format!("Setup skipped: {s}")));
-        notes.extend(setup.write_errors.iter().map(|e| format!("Setup error: {e}")));
+    // Hooks an older Elodyne installed in this folder would now run twice.
+    if created {
+        if let Some(path) = &project.path {
+            let cleaned = crate::agent_config::clean_project_folder(std::path::Path::new(path)).await;
+            notes.extend(cleaned.errors.iter().map(|e| format!("Note: {e}")));
+        }
     }
 
     let mut out = vec![format!("{} project:", if created { "Created" } else { "Updated" })];

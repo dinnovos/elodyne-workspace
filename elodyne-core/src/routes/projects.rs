@@ -6,7 +6,6 @@
 //   PATCH  /api/v1/projects/{id}                update
 //   DELETE /api/v1/projects/{id}                delete
 //   POST   /api/v1/projects/resolve             resolve {id,path,name} → id
-//   POST   /api/v1/projects/{id}/setup          install the Claude Code hook and CLAUDE.md in its folder
 //
 //   GET    /api/v1/projects/{id}/roots                 list the project's folders
 //   POST   /api/v1/projects/{id}/roots                 add a folder
@@ -215,6 +214,13 @@ pub async fn create(
 
     match state.projects.create(input).await {
         Ok(p) => {
+            // Hooks an older Elodyne installed in this folder would now run twice.
+            if let Some(path) = &p.path {
+                let cleaned = crate::agent_config::clean_project_folder(std::path::Path::new(path)).await;
+                for e in cleaned.errors {
+                    tracing::warn!(error = %e, "could not clean the project folder");
+                }
+            }
             broadcast_data_changed(&state.canvas_channel, "projects");
             (StatusCode::CREATED, Json(serde_json::json!(p))).into_response()
         }
@@ -376,23 +382,4 @@ pub async fn remove_root(
         ).into_response(),
         Err(e) => store_err(e).into_response(),
     }
-}
-
-/// POST /api/v1/projects/{id}/setup — installs Elodyne's Claude Code hook and context file in
-/// the project's folder. `skipped` explains files deliberately left alone (e.g. tracked by git).
-pub async fn setup(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
-    let project = match state.projects.get(&id).await {
-        Ok(Some(p)) => p,
-        Ok(None) => return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": format!("project '{id}' not found") }))).into_response(),
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e.to_string() }))).into_response(),
-    };
-    if project.path.is_none() {
-        return (StatusCode::UNPROCESSABLE_ENTITY, Json(serde_json::json!({ "error": "the project has no folder" }))).into_response();
-    }
-    let result = crate::agent_config::setup_agents(&project, &crate::agent_config::server_url(state.port)).await;
-    Json(serde_json::json!({
-        "written": result.written,
-        "skipped": result.skipped,
-        "errors":  result.write_errors,
-    })).into_response()
 }

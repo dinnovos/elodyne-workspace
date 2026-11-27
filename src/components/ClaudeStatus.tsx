@@ -5,6 +5,7 @@ import "./ClaudeStatus.css";
 interface ClaudeStatusData {
   mcp_registered:  boolean;
   skill_installed: boolean;
+  hook_installed:  boolean;
   connected:       boolean;
   mcp_url:         string;
 }
@@ -89,6 +90,10 @@ export function ClaudeStatusBadge() {
             <div className={`claude-popover-check${status.mcp_registered ? " ok" : ""}`}>
               <span>{status.mcp_registered ? "✓" : "○"}</span>
               MCP global registrado
+            </div>
+            <div className={`claude-popover-check${status.hook_installed ? " ok" : ""}`}>
+              <span>{status.hook_installed ? "✓" : "○"}</span>
+              Resumen del proyecto al iniciar Claude
             </div>
             <div className={`claude-popover-check${status.skill_installed ? " ok" : ""}`}>
               <span>{status.skill_installed ? "✓" : "○"}</span>

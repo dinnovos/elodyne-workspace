@@ -113,18 +113,11 @@ fn cap(text: String) -> String {
     out
 }
 
-/// The project of a folder: the project whose folder contains it (longest prefix), else a
-/// project named like the folder.
+/// The project of a folder: the one whose folder contains it (longest prefix). Never guessed
+/// from the folder's name — the hook runs in every folder, and a copy of a repository must not
+/// get the original's briefing.
 async fn resolve_project(state: &AppState, folder: Option<&str>) -> Option<String> {
-    let folder = folder?;
-    if let Ok(id) = state.projects.resolve(ProjectRef::Path(folder), &state.user_id).await {
-        return Some(id);
-    }
-    let name_hint = folder.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
-    if name_hint.is_empty() {
-        return None;
-    }
-    state.projects.resolve(ProjectRef::Name(&name_hint), &state.user_id).await.ok()
+    state.projects.resolve(ProjectRef::Path(folder?), &state.user_id).await.ok()
 }
 
 /// The newest conversation summaries saved for the project.

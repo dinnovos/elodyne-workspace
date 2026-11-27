@@ -193,8 +193,12 @@ per-request `_meta`), also answering the older `initialize` handshake because so
 Code sessions still use the previous runtime. The legacy SSE transport is removed. Written by
 hand: the protocol is now simpler than the current SSE code, and the Rust SDK supports this
 revision only in beta. The SessionStart hook is a single `curl` command that forwards Claude
-Code's event to elodyne-core and prints its answer in the hook output format; it is installed
-by the app when a project is created (no scripts, no agent call). An `http` hook was the plan,
+Code's event to elodyne-core and prints its answer in the hook output format. It is installed
+once, globally, in the user's `~/.claude/settings.json` by Connect (no scripts, no agent call,
+nothing written into any repository): the server finds the project from the event's folder and
+answers nothing outside a project. A per-project hook could not be installed in repositories that
+version `.claude/settings.local.json` (albi does), so those sessions started without the
+briefing. An `http` hook was the plan,
 but Claude Code runs SessionStart hooks only as `command` or `mcp_tool`, and `mcp_tool` is
 skipped at launch.
 
@@ -217,8 +221,8 @@ skipped at launch.
 
 Gone from the agent surface: `entity_trace` (now `entity_get` with `depth`),
 `relation_add`/`relation_remove` (now `entity_link`), `session_save` (an `entity_save` of a
-Source of subtype conversation), `project_delete` (app only), `project_setup` (the app does it
-when a project is created, with a reinstall button in Settings), `canvas_open_project`,
+Source of subtype conversation), `project_delete` (app only), `project_setup` (Connect sets up Claude Code once for every
+folder), `canvas_open_project`,
 `terminal_exec` and the canvas layout tools.
 
 ## 5. Views — open

@@ -112,7 +112,6 @@ async fn main() -> anyhow::Result<()> {
         // Projects (master)
         .route("/api/v1/projects",                 get(projects::list).post(projects::create))
         .route("/api/v1/projects/resolve",         post(projects::resolve))
-        .route("/api/v1/projects/{id}/setup",      post(projects::setup))
         .route("/api/v1/projects/{id}",            get(projects::get).patch(projects::update).delete(projects::delete))
         .route("/api/v1/projects/{id}/roots",      get(projects::list_roots).post(projects::add_root))
         .route("/api/v1/projects/{id}/roots/{root_id}", axum::routing::patch(projects::update_root).delete(projects::remove_root))
