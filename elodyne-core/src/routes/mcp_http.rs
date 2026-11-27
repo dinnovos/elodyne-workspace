@@ -22,7 +22,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use crate::local_only::ALLOWED_ORIGINS;
+use crate::local_only::allowed_origins;
 use crate::routes::mcp::{execute_tool_call, is_known_tool, tools_list_value};
 use crate::state::AppState;
 
@@ -124,7 +124,7 @@ pub async fn not_allowed() -> Response {
 /// the `Host` check runs in `local_only`). Agents send no `Origin` at all.
 fn reject_origin(headers: &HeaderMap) -> Option<Reply> {
     let origin = headers.get(header::ORIGIN)?;
-    let allowed = origin.to_str().is_ok_and(|o| ALLOWED_ORIGINS.contains(&o));
+    let allowed = origin.to_str().is_ok_and(|o| allowed_origins().iter().any(|a| a == o));
     (!allowed).then(|| Reply::error(StatusCode::FORBIDDEN, Value::Null, INVALID_REQUEST, "origin not allowed", None))
 }
 

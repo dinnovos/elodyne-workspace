@@ -197,7 +197,10 @@ Four step-by-step workflows over those tools, in `elodyne-core/skills/<name>/SKI
 
 ## REST API
 
-Base URL `http://localhost:3335`. Everything is local-only (loopback host check).
+Base URL `http://localhost:3335`. Everything is local-only: the host must be loopback and a request
+that comes from a web page other than the app's own (`Origin` header) is refused with 403, WebSocket
+included. Agents, hooks and `curl` send no `Origin` and are not affected. To serve the UI from another
+port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://localhost:<port>`.
 
 | Area | Routes |
 |------|--------|

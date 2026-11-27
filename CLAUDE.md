@@ -296,9 +296,19 @@ Adding a new widget type requires:
 - Validate all input at HTTP boundaries (route handlers)
 - No credentials or secrets in code — env vars only
 - The sidecar is loopback-only: it binds 127.0.0.1, rejects any request whose `Host` is not
-  loopback (DNS-rebinding guard, `elodyne-core/src/local_only.rs`), and CORS allows only the
-  exact origins in `ALLOWED_ORIGINS` — never go back to prefix matching or `Any`
-- Endpoints have no auth — acceptable only because of the guards above
+  loopback (DNS-rebinding guard, `elodyne-core/src/local_only.rs`), and refuses **any request that
+  carries an `Origin` other than the app's own** (`require_allowed_origin`, every method and route,
+  WebSocket handshakes included). CORS alone only hides the answer from a foreign page: a no-cors
+  `POST` still runs and a WebSocket is not subject to CORS, so without this check any web page the
+  user visits could open the terminal or wipe the data. Allowed origins are the exact list in
+  `ALLOWED_ORIGINS` (never prefix matching or `Any`); a test UI served from another port needs
+  `ELODYNE_ALLOWED_ORIGINS=http://localhost:<port>` on the server (development only). Agents, hooks
+  and curl send no `Origin` and pass.
+- Endpoints have no auth — acceptable only because of the guards above. They do not stop another
+  program on the same machine (no browser, no `Origin`): a per-launch token handed to the webview
+  would, and is not done yet
+- Error answers never carry the database's own message (`Storage` errors say "internal error" and
+  go to the log)
 - If this ever becomes network-accessible, add auth to all endpoints
 
 ### Embeddings (semantic search)

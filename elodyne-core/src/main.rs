@@ -101,7 +101,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let cors = CorsLayer::new()
-        .allow_origin(local_only::ALLOWED_ORIGINS.iter().map(|o| HeaderValue::from_static(o)).collect::<Vec<_>>())
+        .allow_origin(local_only::allowed_origins().iter().filter_map(|o| HeaderValue::from_str(o).ok()).collect::<Vec<_>>())
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::PUT, Method::OPTIONS])
         .allow_headers(tower_http::cors::Any);
 
@@ -151,6 +151,9 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/mcp/tools",                       get(mcp::list_tools))
         .route("/api/v1/mcp/call",                        post(mcp::call_tool).layer(DefaultBodyLimit::max(256 * 1024)))
         .layer(cors)
+        // Inside the host guard and outside CORS: a foreign page's request, preflight or not, never
+        // reaches a route (see local_only.rs).
+        .layer(middleware::from_fn(local_only::require_allowed_origin))
         .layer(middleware::from_fn(local_only::require_loopback_host))
         .with_state(state);
 
