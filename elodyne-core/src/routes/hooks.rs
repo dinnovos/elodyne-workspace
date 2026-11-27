@@ -118,8 +118,8 @@ pub async fn session_start(
 
     let scope = project_id.as_ref().map(|_| "project".to_string());
 
-    // Fetch project details, task counts, learnings, knowledge node, decisions and recent sessions in parallel.
-    let (project_result, learnings_result, knowledge_node_result, decisions, sessions_result) = tokio::join!(
+    // Fetch project details, learnings, decisions and recent sessions in parallel.
+    let (project_result, learnings_result, decisions, sessions_result) = tokio::join!(
         fetch_project(&state, project_id.as_deref()),
         state.learnings.list(LearningFilter {
             user_id:    state.user_id.clone(),
@@ -128,7 +128,6 @@ pub async fn session_start(
             category:   None,
             limit:      Some(50),
         }),
-        fetch_project_node(&state, project_id.as_deref()),
         fetch_active_decisions(&state, project_id.as_deref()),
         state.work_sessions.list(&state.user_id, SessionFilter {
             project_id: project_id.clone(),
@@ -143,7 +142,6 @@ pub async fn session_start(
     })?;
 
     let project         = project_result;
-    let knowledge_node  = knowledge_node_result;
     let recent_sessions = sessions_result.unwrap_or_default();
 
     // Create a WorkSession so we can correlate future hook events.
@@ -171,7 +169,7 @@ pub async fn session_start(
     };
 
     let map = project_map_summary(&state, project_id.as_deref()).await;
-    let context = build_briefing(agent, &project, &learnings, &decisions, knowledge_node.as_ref(), &recent_sessions, map.as_deref());
+    let context = build_briefing(agent, &project, &learnings, &decisions, &recent_sessions, map.as_deref());
 
     if context.is_empty() {
         return Ok(Json(SessionStartResponse { additional_context: None, server_session_id }));
@@ -440,18 +438,6 @@ async fn fetch_project(state: &AppState, project_id: Option<&str>) -> Option<Pro
     state.projects.get(id).await.ok().flatten()
 }
 
-async fn fetch_project_node(state: &AppState, project_id: Option<&str>) -> Option<KnowledgeNode> {
-    let pid = project_id?;
-    let nodes = state.store.list_nodes(NodeFilter {
-        user_id:    Some(state.user_id.clone()),
-        project_id: Some(pid.to_string()),
-        node_type:  Some(NodeType::Project.as_str().to_string()),
-        limit:      Some(1),
-        ..Default::default()
-    }).await.ok()?;
-    nodes.into_iter().next()
-}
-
 /// Active (non-superseded) decisions for the resolved project, newest first.
 async fn fetch_active_decisions(state: &AppState, project_id: Option<&str>) -> Vec<KnowledgeNode> {
     let Some(pid) = project_id else { return Vec::new() };
@@ -482,16 +468,14 @@ fn build_briefing(
     project:         &Option<Project>,
     learnings:       &[elodyne_memory::AgentLearning],
     decisions:       &[KnowledgeNode],
-    knowledge_node:  Option<&KnowledgeNode>,
     recent_sessions: &[WorkSession],
     map_summary:     Option<&str>,
 ) -> String {
     let mut sections: Vec<String> = Vec::new();
 
-    // Pull rich metadata from the knowledge node properties (stack, description moved there).
-    let stack       = knowledge_node.and_then(|n| n.properties.get("stack").and_then(|v| v.as_str()));
-    let description = knowledge_node.and_then(|n| n.properties.get("description").and_then(|v| v.as_str()));
-    let conventions = knowledge_node.and_then(|n| n.properties.get("conventions").and_then(|v| v.as_str()));
+    let stack       = project.as_ref().and_then(|p| p.stack.as_deref());
+    let description = project.as_ref().and_then(|p| p.description.as_deref());
+    let conventions = project.as_ref().and_then(|p| p.conventions.as_deref());
 
     match project {
         Some(p) => {
@@ -572,24 +556,6 @@ fn build_briefing(
             .to_string(),
     );
 
-    if let Some(node) = knowledge_node {
-        sections.push(format!(
-            "[KNOWLEDGE NODE] id:{} title:\"{}\" — \
-             This is the root knowledge node for this project. \
-             When saving new knowledge (decisions, ideas), \
-             call knowledge_link(from_id=\"{}\", to_id=NEW_NODE_ID, relation=\"parent\") \
-             to keep the graph connected. \
-             Use knowledge_search first to avoid duplicates.",
-            node.id, node.title, node.id,
-        ));
-    } else {
-        sections.push(
-            "[KNOWLEDGE NODE] None found for this project yet. \
-             Use knowledge_save with node_type=\"project\" and the project_id to create one, \
-             then link future nodes to it with knowledge_link."
-                .to_string(),
-        );
-    }
 
     if project.is_some() {
         let status = map_summary.map(|m| format!(" Now — {m}.")).unwrap_or_default();

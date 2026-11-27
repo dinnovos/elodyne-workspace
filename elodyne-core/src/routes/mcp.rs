@@ -1785,9 +1785,6 @@ async fn dispatch(
             };
 
             if project_created {
-                if let Some(ref pid) = project_id {
-                    crate::routes::projects::link_project_to_root(state.clone(), pid.clone()).await;
-                }
                 crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "projects");
             }
 
@@ -2246,7 +2243,6 @@ async fn dispatch(
                 conventions,
             };
             let project = state.projects.create(input).await.map_err(|e| e.to_string())?;
-            crate::routes::projects::link_project_to_root(state.clone(), project.id.clone()).await;
             Ok(format!("Created project '{}' (id: {})", project.name, project.id))
         }
 

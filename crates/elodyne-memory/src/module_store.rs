@@ -13,7 +13,7 @@ use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
 use uuid::Uuid;
 
 use crate::knowledge_store::{KnowledgeStore, NewKnowledgeNode, NodePatch, NodeType};
-use crate::project_roots::{self, PRIMARY_ROOT_ID};
+use crate::project_roots;
 use crate::surreal_db::SurrealDb;
 use crate::error::MemoryError;
 
@@ -272,19 +272,19 @@ impl ModuleStore {
         })
     }
 
-    /// Root ids of a project, used to validate module paths. Projects written before
-    /// migration 006 only have `properties.path`, which maps to the primary root id.
+    /// Root ids of a project, used to validate module paths.
     async fn project_root_ids(&self, user_id: &str, project_id: &str) -> Result<Vec<String>, MemoryError> {
+        #[derive(Deserialize)]
+        struct RootId {
+            id: String,
+        }
         #[derive(Deserialize)]
         struct Row {
             #[serde(default)]
-            properties: serde_json::Value,
+            roots: Vec<RootId>,
         }
         let mut res = self.db
-            .query(
-                "SELECT properties FROM knowledge_node
-                 WHERE user_id = $uid AND project_id = $pid AND node_type = 'project' LIMIT 1",
-            )
+            .query("SELECT roots FROM project WHERE id = type::thing('project', $pid) AND user_id = $uid")
             .bind(("uid", user_id.to_string()))
             .bind(("pid", project_id.to_string()))
             .await
@@ -294,17 +294,7 @@ impl ModuleStore {
         let Some(row) = rows.into_iter().next() else {
             return Err(invalid(format!("project '{project_id}' not found")));
         };
-        let props = row.properties;
-        if let Some(roots) = props.get("roots").and_then(|v| v.as_array()) {
-            return Ok(roots.iter()
-                .filter_map(|r| r.get("id").and_then(|id| id.as_str()).map(str::to_string))
-                .collect());
-        }
-        Ok(if props.get("path").and_then(|v| v.as_str()).is_some() {
-            vec![PRIMARY_ROOT_ID.to_string()]
-        } else {
-            Vec::new()
-        })
+        Ok(row.roots.into_iter().map(|r| r.id).collect())
     }
 
     /// Fails when another module of the project already has this name (case-insensitive),

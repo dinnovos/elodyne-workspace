@@ -18,7 +18,7 @@ use axum::response::{IntoResponse, Json};
 use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
-    MemoryError, NewProject, NewProjectRoot, NodeFilter, PatchProject,
+    MemoryError, NewProject, NewProjectRoot, PatchProject,
     Project, ProjectRef, ProjectRootPatch, ResolveError, RootRole,
 };
 
@@ -214,43 +214,11 @@ pub async fn create(
 
     match state.projects.create(input).await {
         Ok(p) => {
-            // Hang the project node from the user's root person node.
-            link_project_to_root(state.clone(), p.id.clone()).await;
             broadcast_data_changed(&state.canvas_channel, "projects");
             (StatusCode::CREATED, Json(serde_json::json!(p))).into_response()
         }
         Err(e) => store_err(e).into_response(),
     }
-}
-
-/// Hangs the project's knowledge node from the user's root person node, so the project shows
-/// up in the tree under its owner. The node was already created by `ProjectStore::create()`;
-/// this only sets `parent_id`.
-pub async fn link_project_to_root(state: AppState, project_id: String) {
-    let Some(root_id) = state.users.get().await.ok().flatten().and_then(|u| u.root_node_id) else {
-        return;
-    };
-    let existing = state.store.list_nodes(NodeFilter {
-        user_id:    Some(state.user_id.clone()),
-        project_id: Some(project_id.clone()),
-        node_type:  Some("project".to_string()),
-        limit:      Some(1),
-        ..Default::default()
-    }).await;
-
-    let project_node = match existing {
-        Ok(mut v) if !v.is_empty() => v.remove(0),
-        _ => { tracing::warn!(project_id, "project node not found for linking to the root"); return; }
-    };
-
-    if project_node.parent_id.as_deref() != Some(root_id.as_str()) {
-        let _ = state.store.update_node(
-            &project_node.id,
-            elodyne_memory::NodePatch { parent_id: Some(root_id), ..Default::default() },
-        ).await;
-    }
-
-    broadcast_data_changed(&state.canvas_channel, "knowledge");
 }
 
 pub async fn update(

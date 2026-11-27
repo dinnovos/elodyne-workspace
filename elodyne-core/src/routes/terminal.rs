@@ -320,7 +320,7 @@ fn default_shell() -> String {
 mod tests {
     use super::*;
     use elodyne_memory::project_roots::primary_root_from_path;
-    use elodyne_memory::{ProjectRoot};
+    use elodyne_memory::ProjectRoot;
 
     fn project_with(roots: Vec<ProjectRoot>) -> Project {
         Project {
@@ -330,6 +330,9 @@ mod tests {
             color: "#000000".into(),
             path: None,
             roots,
+            description: None,
+            stack: None,
+            conventions: None,
             created_at: String::new(),
             updated_at: String::new(),
         }

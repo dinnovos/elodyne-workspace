@@ -1,14 +1,12 @@
-// ProjectStore — project management backed by the Knowledge Graph.
+// ProjectStore — the projects of a user, each with its folders (roots).
 //
-// Projects are stored as knowledge_node records with node_type="project".
-// The canonical project UUID lives in knowledge_node.project_id and is what
-// tasks and all other entities use to reference a project.  knowledge_node.id
-// is the graph node's own ID and is distinct from the project UUID.
+// A project is the container of everything else: entities, relations, git activity and the
+// review inbox all carry its `project_id`. It lives in its own `project` table (it is not an
+// entity of the memory graph).
 //
-// Resolution: callers identify a project via one of three alternative
-// inputs — `project_id`, `project_path`, or `project_name`. The resolver
-// picks the right one according to a fixed priority. A path matches against
-// every root (folder) of every project — see `project_roots`.
+// Resolution: callers identify a project via one of three alternative inputs — `project_id`,
+// `project_path`, or `project_name`. The resolver picks the right one according to a fixed
+// priority. A path matches against every root (folder) of every project — see `project_roots`.
 
 use std::path::{Component, Path};
 
@@ -16,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use surrealdb::sql::Datetime as SurrealDatetime;
 use uuid::Uuid;
 
+use crate::error::MemoryError;
 use crate::project_roots::{self, NewProjectRoot, ProjectRoot, ProjectRootPatch, RootRole};
 use crate::surreal_db::SurrealDb;
-use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
 // Limits and validation
@@ -27,6 +25,8 @@ use crate::error::MemoryError;
 pub const MAX_NAME_LEN:          usize = 200;
 pub const MAX_PATH_LEN:          usize = 4096;
 pub const MAX_PROJECTS_PER_USER: usize = 1000;
+pub const MAX_TEXT_LEN:          usize = 5_000;
+pub const DEFAULT_COLOR:         &str  = "#6366f1";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -34,16 +34,19 @@ pub const MAX_PROJECTS_PER_USER: usize = 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
-    pub id:         String,
-    pub user_id:    String,
-    pub name:       String,
-    pub color:      String,
-    /// Path of the primary root (kept for backward compatibility).
-    pub path:       Option<String>,
+    pub id:          String,
+    pub user_id:     String,
+    pub name:        String,
+    pub color:       String,
+    /// Path of the primary root, if the project has one.
+    pub path:        Option<String>,
     /// Every folder of the project; at most one has `role = primary`.
-    pub roots:      Vec<ProjectRoot>,
-    pub created_at: String,
-    pub updated_at: String,
+    pub roots:       Vec<ProjectRoot>,
+    pub description: Option<String>,
+    pub stack:       Option<String>,
+    pub conventions: Option<String>,
+    pub created_at:  String,
+    pub updated_at:  String,
 }
 
 #[derive(Debug, Clone)]
@@ -103,62 +106,52 @@ pub enum ResolveError {
 }
 
 // ---------------------------------------------------------------------------
-// Internal row shape — deserializes from knowledge_node
+// Row
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 struct ProjectRow {
-    user_id:    String,
-    project_id: Option<String>,
-    title:      String,
-    properties: serde_json::Value,
-    created_at: SurrealDatetime,
-    updated_at: SurrealDatetime,
+    rid:         String,
+    user_id:     String,
+    name:        String,
+    color:       String,
+    #[serde(default)]
+    roots:       Vec<ProjectRoot>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    stack:       Option<String>,
+    #[serde(default)]
+    conventions: Option<String>,
+    created_at:  SurrealDatetime,
+    updated_at:  SurrealDatetime,
 }
 
-impl TryFrom<ProjectRow> for Project {
-    type Error = MemoryError;
-
-    fn try_from(r: ProjectRow) -> Result<Self, Self::Error> {
-        let id = r.project_id.ok_or_else(|| {
-            MemoryError::Storage(
-                "knowledge_node of type 'project' is missing project_id field".into(),
-            )
-        })?;
-        let color = r.properties.get("color")
-            .and_then(|v| v.as_str())
-            .unwrap_or("#6366f1")
-            .to_string();
-        let roots = roots_from_properties(&r.properties, &r.title);
-        let path = roots.iter()
+impl From<ProjectRow> for Project {
+    fn from(r: ProjectRow) -> Self {
+        let path = r.roots.iter()
             .find(|root| root.role == RootRole::Primary)
             .map(|root| root.path.clone());
-        Ok(Self {
-            id,
-            user_id:    r.user_id,
-            name:       r.title,
-            color,
+        Self {
+            id: r.rid,
+            user_id: r.user_id,
+            name: r.name,
+            color: r.color,
             path,
-            roots,
+            roots: r.roots,
+            description: r.description,
+            stack: r.stack,
+            conventions: r.conventions,
             created_at: r.created_at.0.to_rfc3339(),
             updated_at: r.updated_at.0.to_rfc3339(),
-        })
+        }
     }
 }
 
-/// Reads `properties.roots`, falling back to a primary root built from the legacy
-/// `properties.path` (projects written before migration 006).
-fn roots_from_properties(props: &serde_json::Value, project_name: &str) -> Vec<ProjectRoot> {
-    if let Some(raw) = props.get("roots").filter(|v| !v.is_null()) {
-        match serde_json::from_value::<Vec<ProjectRoot>>(raw.clone()) {
-            Ok(roots) => return roots,
-            Err(e) => tracing::error!("corrupt properties.roots ignored for project '{project_name}': {e}"),
-        }
-    }
-    props.get("path")
-        .and_then(|v| v.as_str())
-        .map(|p| vec![project_roots::primary_root_from_path(p, project_name)])
-        .unwrap_or_default()
+const SELECT_PROJECT: &str = "SELECT *, meta::id(id) AS rid FROM project";
+
+fn storage(context: &str, e: impl std::fmt::Display) -> MemoryError {
+    MemoryError::Storage(format!("{context}: {e}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -244,8 +237,19 @@ fn validate_color(color: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_text(what: &str, text: Option<&String>) -> Result<(), String> {
+    match text {
+        Some(t) if t.chars().count() > MAX_TEXT_LEN => Err(format!("{what} exceeds {MAX_TEXT_LEN} characters")),
+        _ => Ok(()),
+    }
+}
+
 fn map_validation(e: String) -> MemoryError {
     MemoryError::Invalid(e)
+}
+
+fn candidate(p: &Project) -> ProjectCandidate {
+    ProjectCandidate { id: p.id.clone(), name: p.name.clone(), path: p.path.clone() }
 }
 
 // ---------------------------------------------------------------------------
@@ -265,123 +269,76 @@ impl ProjectStore {
 
     pub async fn list(&self, user_id: &str) -> Result<Vec<Project>, MemoryError> {
         let mut res = self.db
-            .query(
-                "SELECT * FROM knowledge_node
-                 WHERE user_id = $uid AND node_type = 'project' AND status != 'archived'
-                 ORDER BY created_at ASC",
-            )
+            .query(format!("{SELECT_PROJECT} WHERE user_id = $uid ORDER BY created_at ASC"))
             .bind(("uid", user_id.to_string()))
             .await
-            .map_err(|e| MemoryError::Storage(format!("projects list failed: {e}")))?;
-
-        let rows: Vec<ProjectRow> = res.take(0)
-            .map_err(|e| MemoryError::Storage(format!("projects deserialize: {e}")))?;
-
-        Ok(rows.into_iter().filter_map(|r| match Project::try_from(r) {
-            Ok(p)  => Some(p),
-            Err(e) => { tracing::error!("corrupt project node skipped: {e}"); None }
-        }).collect())
+            .map_err(|e| storage("projects list failed", e))?;
+        let rows: Vec<ProjectRow> = res.take(0).map_err(|e| storage("projects deserialize", e))?;
+        Ok(rows.into_iter().map(Project::from).collect())
     }
 
     pub async fn get(&self, id: &str) -> Result<Option<Project>, MemoryError> {
         let mut res = self.db
-            .query(
-                "SELECT * FROM knowledge_node
-                 WHERE project_id = $pid AND node_type = 'project' LIMIT 1",
-            )
-            .bind(("pid", id.to_string()))
+            .query(format!("{SELECT_PROJECT} WHERE id = type::thing('project', $id)"))
+            .bind(("id", id.trim().to_string()))
             .await
-            .map_err(|e| MemoryError::Storage(format!("projects get failed: {e}")))?;
-
-        let rows: Vec<ProjectRow> = res.take(0)
-            .map_err(|e| MemoryError::Storage(format!("projects get deserialize: {e}")))?;
-
-        rows.into_iter().next().map(Project::try_from).transpose()
+            .map_err(|e| storage("projects get failed", e))?;
+        let rows: Vec<ProjectRow> = res.take(0).map_err(|e| storage("projects get deserialize", e))?;
+        Ok(rows.into_iter().next().map(Project::from))
     }
 
     // ── Create ────────────────────────────────────────────────────────────────
 
     pub async fn create(&self, input: NewProject) -> Result<Project, MemoryError> {
         validate_name(&input.name).map_err(map_validation)?;
-        let color = input.color.unwrap_or_else(|| "#6366f1".to_string());
+        let color = input.color.unwrap_or_else(|| DEFAULT_COLOR.to_string());
         validate_color(&color).map_err(map_validation)?;
+        validate_text("description", input.description.as_ref()).map_err(map_validation)?;
+        validate_text("stack", input.stack.as_ref()).map_err(map_validation)?;
+        validate_text("conventions", input.conventions.as_ref()).map_err(map_validation)?;
 
         let home = project_roots::home_dir_from_env();
-        let normalized_path = match input.path {
-            Some(p) => Some(project_roots::validate_root_path(&p, home.as_deref()).map_err(map_validation)?),
-            None    => None,
+        let roots: Vec<ProjectRoot> = match input.path {
+            Some(p) => {
+                let normalized = project_roots::validate_root_path(&p, home.as_deref()).map_err(map_validation)?;
+                vec![project_roots::primary_root_from_path(&normalized, &input.name)]
+            }
+            None => Vec::new(),
         };
-        let roots: Vec<ProjectRoot> = normalized_path.iter()
-            .map(|p| project_roots::primary_root_from_path(p, &input.name))
-            .collect();
 
-        let count = self.count_for_user(&input.user_id).await?;
-        if count >= MAX_PROJECTS_PER_USER {
-            return Err(MemoryError::Storage(format!(
-                "project quota reached ({MAX_PROJECTS_PER_USER}/user)"
-            )));
+        if self.list(&input.user_id).await?.len() >= MAX_PROJECTS_PER_USER {
+            return Err(MemoryError::Invalid(format!("project quota reached ({MAX_PROJECTS_PER_USER}/user)")));
         }
 
-        let project_id = Uuid::new_v4().to_string();
-        let node_id    = Uuid::new_v4().to_string();
+        let id = Uuid::new_v4().to_string();
+        let roots_val = serde_json::to_value(&roots).map_err(|e| storage("serialize roots", e))?;
+        let mut sets = vec![
+            "user_id = $uid", "name = $name", "color = $color", "roots = $roots",
+            "created_at = time::now()", "updated_at = time::now()",
+        ];
+        if input.description.is_some() { sets.push("description = $description"); }
+        if input.stack.is_some()       { sets.push("stack = $stack"); }
+        if input.conventions.is_some() { sets.push("conventions = $conventions"); }
 
-        let mut props = serde_json::json!({ "color": color, "roots": roots });
-        if let Some(p) = &normalized_path    { props["path"]        = serde_json::json!(p); }
-        if let Some(d) = &input.description  { props["description"] = serde_json::json!(d); }
-        if let Some(s) = &input.stack        { props["stack"]       = serde_json::json!(s); }
-        if let Some(c) = &input.conventions  { props["conventions"] = serde_json::json!(c); }
+        let mut q = self.db
+            .query(format!(
+                "CREATE type::thing('project', $id) SET {} RETURN NONE;
+                 {SELECT_PROJECT} WHERE id = type::thing('project', $id)",
+                sets.join(", ")
+            ))
+            .bind(("id", id))
+            .bind(("uid", input.user_id))
+            .bind(("name", input.name.trim().to_string()))
+            .bind(("color", color))
+            .bind(("roots", roots_val));
+        if let Some(v) = input.description { q = q.bind(("description", v)); }
+        if let Some(v) = input.stack       { q = q.bind(("stack", v)); }
+        if let Some(v) = input.conventions { q = q.bind(("conventions", v)); }
 
-        let mut res = self.db
-            .query(
-                "CREATE type::thing('knowledge_node', $node_id) CONTENT {
-                    user_id:         $user_id,
-                    project_id:      $project_id,
-                    parent_id:       NONE,
-                    title:           $name,
-                    content:         '',
-                    node_type:       'project',
-                    status:          'active',
-                    tags:            ['proyecto'],
-                    aliases:         [],
-                    properties:      $props,
-                    embedding:       NONE,
-                    created_by:      'user',
-                    created_by_name: NONE,
-                    agent_context:   NONE,
-                    created_at:      time::now(),
-                    updated_at:      time::now()
-                } RETURN *",
-            )
-            .bind(("node_id",    node_id))
-            .bind(("user_id",    input.user_id))
-            .bind(("project_id", project_id))
-            .bind(("name",       input.name.trim().to_string()))
-            .bind(("props",      props))
-            .await
-            .map_err(|e| MemoryError::Storage(format!("projects create failed: {e}")))?;
-
-        let rows: Vec<ProjectRow> = res.take(0)
-            .map_err(|e| MemoryError::Storage(format!("projects create deserialize: {e}")))?;
-
-        let row = rows.into_iter().next()
-            .ok_or_else(|| MemoryError::Storage("projects create returned no row".into()))?;
-        Project::try_from(row)
-    }
-
-    async fn count_for_user(&self, user_id: &str) -> Result<usize, MemoryError> {
-        #[derive(Deserialize)]
-        struct Cnt { cnt: i64 }
-        let mut res = self.db
-            .query(
-                "SELECT count() AS cnt FROM knowledge_node
-                 WHERE user_id = $uid AND node_type = 'project' AND status != 'archived'
-                 GROUP ALL",
-            )
-            .bind(("uid", user_id.to_string()))
-            .await
-            .map_err(|e| MemoryError::Storage(format!("projects count failed: {e}")))?;
-        let rows: Vec<Cnt> = res.take(0).unwrap_or_default();
-        Ok(rows.first().map(|r| r.cnt as usize).unwrap_or(0))
+        let mut res = q.await.and_then(surrealdb::Response::check).map_err(|e| storage("projects create failed", e))?;
+        let rows: Vec<ProjectRow> = res.take(1).map_err(|e| storage("projects create deserialize", e))?;
+        rows.into_iter().next().map(Project::from)
+            .ok_or_else(|| MemoryError::Storage("projects create returned no row".into()))
     }
 
     // ── Update ────────────────────────────────────────────────────────────────
@@ -389,114 +346,57 @@ impl ProjectStore {
     pub async fn update(&self, id: &str, patch: PatchProject) -> Result<Option<Project>, MemoryError> {
         if let Some(n) = &patch.name  { validate_name(n).map_err(map_validation)?; }
         if let Some(c) = &patch.color { validate_color(c).map_err(map_validation)?; }
+        let Some(current) = self.get(id).await? else { return Ok(None) };
 
         // The project path is the primary root: changing it rewrites the root list.
-        if let Some(path) = &patch.path {
-            let Some(current) = self.get(id).await? else { return Ok(None) };
-            let roots = roots_with_primary_path(current.roots, path.as_deref(), &current.name)?;
-            self.write_roots(id, &roots).await?;
-        }
-
-        let mut sets: Vec<&str> = Vec::new();
-        if patch.name.is_some()      { sets.push("title = $name"); }
-        if patch.color.is_some()     { sets.push("properties.color = $color"); }
-
-        if sets.is_empty() {
-            return self.get(id).await;
-        }
-
-        sets.push("updated_at = time::now()");
-
-        let sql = format!(
-            "UPDATE knowledge_node SET {}
-             WHERE project_id = $pid AND node_type = 'project'
-             RETURN AFTER",
-            sets.join(", ")
-        );
-
-        let mut q = self.db.query(sql).bind(("pid", id.to_string()));
-        if let Some(v) = patch.name  { q = q.bind(("name",  v.trim().to_string())); }
-        if let Some(v) = patch.color { q = q.bind(("color", v)); }
-
-        let mut res = q.await
-            .map_err(|e| MemoryError::Storage(format!("projects update failed: {e}")))?;
-
-        let rows: Vec<ProjectRow> = res.take(0)
-            .map_err(|e| MemoryError::Storage(format!("projects update deserialize: {e}")))?;
-
-        rows.into_iter().next().map(Project::try_from).transpose()
+        let roots = match &patch.path {
+            Some(path) => roots_with_primary_path(current.roots, path.as_deref(), &current.name)?,
+            None => current.roots,
+        };
+        let roots_val = serde_json::to_value(&roots).map_err(|e| storage("serialize roots", e))?;
+        let mut res = self.db
+            .query(format!(
+                "UPDATE type::thing('project', $id) SET name = $name, color = $color, roots = $roots,
+                    updated_at = time::now() RETURN NONE;
+                 {SELECT_PROJECT} WHERE id = type::thing('project', $id)"
+            ))
+            .bind(("id", current.id))
+            .bind(("name", patch.name.map_or(current.name, |n| n.trim().to_string())))
+            .bind(("color", patch.color.unwrap_or(current.color)))
+            .bind(("roots", roots_val))
+            .await
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| storage("projects update failed", e))?;
+        let rows: Vec<ProjectRow> = res.take(1).map_err(|e| storage("projects update deserialize", e))?;
+        Ok(rows.into_iter().next().map(Project::from))
     }
 
     // ── Delete ────────────────────────────────────────────────────────────────
 
+    /// Deletes a project and everything that belongs to it.
     pub async fn delete(&self, id: &str) -> Result<bool, MemoryError> {
-        // Remove graph edges that reference any node belonging to this project.
+        let Some(project) = self.get(id).await? else { return Ok(false) };
         self.db
             .query(
-                "DELETE FROM links
-                 WHERE in  IN (SELECT VALUE id FROM knowledge_node WHERE project_id = $pid)
-                    OR out IN (SELECT VALUE id FROM knowledge_node WHERE project_id = $pid)",
-            )
-            .bind(("pid", id.to_string()))
-            .await
-            .map_err(|e| MemoryError::Storage(format!("cascade delete links failed: {e}")))?;
-
-        // Remove learnings and sessions tied to this project.
-        // work_session_logs must be deleted before work_sessions (FK-like dependency).
-        self.db
-            .query(
-                "DELETE FROM work_session_logs
-                 WHERE session_id IN (
-                     SELECT VALUE meta::id(id) FROM work_sessions WHERE project_id = $pid
-                 )",
-            )
-            .bind(("pid", id.to_string()))
-            .await
-            .map_err(|e| MemoryError::Storage(format!("cascade delete work_session_logs failed: {e}")))?;
-        // Imported git activity of this project.
-        self.db
-            .query(
-                "DELETE activity_event WHERE project_id = $pid;
-                 DELETE review_item WHERE project_id = $pid;
+                "DELETE entity_relation WHERE project_id = $pid;
+                 DELETE entity WHERE project_id = $pid;
+                 DELETE links WHERE in.project_id = $pid OR out.project_id = $pid;
+                 DELETE knowledge_node WHERE project_id = $pid;
+                 DELETE work_session_logs WHERE session_id IN
+                    (SELECT VALUE meta::id(id) FROM work_sessions WHERE project_id = $pid);
+                 DELETE work_sessions WHERE project_id = $pid;
+                 DELETE agent_learnings WHERE project_id = $pid;
+                 DELETE activity_event WHERE project_id = $pid;
                  DELETE git_branch WHERE project_id = $pid;
-                 DELETE type::thing('git_import_state', $pid);",
+                 DELETE review_item WHERE project_id = $pid;
+                 DELETE type::thing('git_import_state', $pid);
+                 DELETE type::thing('project', $pid);",
             )
-            .bind(("pid", id.to_string()))
+            .bind(("pid", project.id))
             .await
-            .map_err(|e| MemoryError::Storage(format!("cascade delete activity failed: {e}")))?;
-
-        for table in ["agent_learnings", "work_sessions"] {
-            self.db
-                .query(format!("DELETE FROM {table} WHERE project_id = $pid"))
-                .bind(("pid", id.to_string()))
-                .await
-                .map_err(|e| MemoryError::Storage(format!("cascade delete {table} failed: {e}")))?;
-        }
-
-        // Cascade: remove all child nodes belonging to this project.
-        for node_type in ["task", "task_group", "decision"] {
-            self.db
-                .query("DELETE FROM knowledge_node WHERE project_id = $pid AND node_type = $nt")
-                .bind(("pid", id.to_string()))
-                .bind(("nt",  node_type.to_string()))
-                .await
-                .map_err(|e| MemoryError::Storage(format!("cascade delete {node_type}s failed: {e}")))?;
-        }
-
-        let mut res = self.db
-            .query(
-                "DELETE FROM knowledge_node
-                 WHERE project_id = $pid AND node_type = 'project'
-                 RETURN BEFORE",
-            )
-            .bind(("pid", id.to_string()))
-            .await
-            .map_err(|e| MemoryError::Storage(format!("projects delete failed: {e}")))?;
-
-        let deleted: Vec<ProjectRow> = res.take(0)
-            .map_err(|e| MemoryError::Storage(format!("projects delete deserialize: {e}")))?;
-
-        Ok(!deleted.is_empty())
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| storage("projects delete failed", e))?;
+        Ok(true)
     }
 
     // ── Roots ─────────────────────────────────────────────────────────────────
@@ -582,31 +482,21 @@ impl ProjectStore {
         self.write_roots(project_id, &roots).await
     }
 
-    /// Persists the root list and keeps the legacy `properties.path` in sync with the
-    /// primary root. Callers validate the list first.
+    /// Persists the root list. Callers validate the list first.
     async fn write_roots(&self, project_id: &str, roots: &[ProjectRoot]) -> Result<Option<Project>, MemoryError> {
-        let primary_path = roots.iter()
-            .find(|r| r.role == RootRole::Primary)
-            .map_or(serde_json::Value::Null, |r| serde_json::Value::String(r.path.clone()));
-        let roots_val = serde_json::to_value(roots)
-            .map_err(|e| MemoryError::Storage(format!("serialize roots: {e}")))?;
-
+        let roots_val = serde_json::to_value(roots).map_err(|e| storage("serialize roots", e))?;
         let mut res = self.db
-            .query(
-                "UPDATE knowledge_node
-                 SET properties.roots = $roots, properties.path = $path, updated_at = time::now()
-                 WHERE project_id = $pid AND node_type = 'project'
-                 RETURN AFTER",
-            )
-            .bind(("pid",   project_id.to_string()))
+            .query(format!(
+                "UPDATE type::thing('project', $id) SET roots = $roots, updated_at = time::now() RETURN NONE;
+                 {SELECT_PROJECT} WHERE id = type::thing('project', $id)"
+            ))
+            .bind(("id", project_id.to_string()))
             .bind(("roots", roots_val))
-            .bind(("path",  primary_path))
             .await
-            .map_err(|e| MemoryError::Storage(format!("projects roots update failed: {e}")))?;
-
-        let rows: Vec<ProjectRow> = res.take(0)
-            .map_err(|e| MemoryError::Storage(format!("projects roots update deserialize: {e}")))?;
-        rows.into_iter().next().map(Project::try_from).transpose()
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| storage("projects roots update failed", e))?;
+        let rows: Vec<ProjectRow> = res.take(1).map_err(|e| storage("projects roots update deserialize", e))?;
+        Ok(rows.into_iter().next().map(Project::from))
     }
 
     // ── Resolver ──────────────────────────────────────────────────────────────
@@ -624,73 +514,41 @@ impl ProjectStore {
     }
 
     async fn resolve_by_id(&self, id: &str, user_id: &str) -> Result<String, ResolveError> {
-        let mut res = self.db
-            .query(
-                "SELECT * FROM knowledge_node
-                 WHERE project_id = $pid AND user_id = $uid AND node_type = 'project'
-                 LIMIT 1",
-            )
-            .bind(("pid", id.to_string()))
-            .bind(("uid", user_id.to_string()))
-            .await
-            .map_err(|e| ResolveError::Storage(e.to_string()))?;
-        let rows: Vec<ProjectRow> = res.take(0)
-            .map_err(|e| ResolveError::Storage(e.to_string()))?;
-        rows.into_iter().next()
-            .ok_or_else(|| ResolveError::NotFound { kind: "id", value: id.into() })
-            .and_then(|r| r.project_id.ok_or_else(|| ResolveError::Storage(
-                "project node missing project_id".into()
-            )))
+        match self.get(id).await.map_err(|e| ResolveError::Storage(e.to_string()))? {
+            Some(p) if p.user_id == user_id => Ok(p.id),
+            _ => Err(ResolveError::NotFound { kind: "id", value: id.into() }),
+        }
     }
 
     async fn resolve_by_path(&self, path: &str, user_id: &str) -> Result<String, ResolveError> {
         let target = normalize_path(path).map_err(ResolveError::Invalid)?;
-
-        let mut res = self.db
-            .query(
-                "SELECT * FROM knowledge_node
-                 WHERE user_id = $uid AND node_type = 'project' AND status != 'archived'",
-            )
-            .bind(("uid", user_id.to_string()))
-            .await
-            .map_err(|e| ResolveError::Storage(e.to_string()))?;
-
-        let rows: Vec<ProjectRow> = res.take(0)
-            .map_err(|e| ResolveError::Storage(e.to_string()))?;
+        let projects = self.list(user_id).await.map_err(|e| ResolveError::Storage(e.to_string()))?;
 
         // Longest matching root wins, across every root of every project. Projects sharing
         // exactly the same folder are reported as ambiguous instead of guessed.
         let mut best_len = 0;
-        let mut best: Vec<ProjectRow> = Vec::new();
-        for row in rows {
-            let longest = roots_from_properties(&row.properties, &row.title).iter()
+        let mut best: Vec<Project> = Vec::new();
+        for project in projects {
+            let longest = project.roots.iter()
                 .filter(|root| is_path_prefix(&target, &root.path))
                 .map(|root| root.path.len())
                 .max();
             let Some(len) = longest else { continue };
             if len > best_len {
                 best_len = len;
-                best = vec![row];
+                best = vec![project];
             } else if len == best_len {
-                best.push(row);
+                best.push(project);
             }
         }
 
         if best.len() > 1 {
-            let candidates = best.into_iter().filter_map(|r| {
-                let path = roots_from_properties(&r.properties, &r.title).into_iter()
-                    .find(|root| root.role == RootRole::Primary)
-                    .map(|root| root.path);
-                Some(ProjectCandidate { id: r.project_id?, name: r.title, path })
-            }).collect();
+            let candidates = best.iter().map(candidate).collect();
             return Err(ResolveError::Ambiguous { value: target, candidates });
         }
-        match best.into_iter().next() {
-            Some(row) => row.project_id.ok_or_else(|| ResolveError::Storage(
-                "project node missing project_id".into()
-            )),
-            None => Err(ResolveError::NotFound { kind: "path", value: target }),
-        }
+        best.into_iter().next()
+            .map(|p| p.id)
+            .ok_or(ResolveError::NotFound { kind: "path", value: target })
     }
 
     async fn resolve_by_name(&self, name: &str, user_id: &str) -> Result<String, ResolveError> {
@@ -698,46 +556,19 @@ impl ProjectStore {
         if trimmed.is_empty() {
             return Err(ResolveError::Invalid("name cannot be empty".into()));
         }
-
-        let mut res = self.db
-            .query(
-                "SELECT * FROM knowledge_node
-                 WHERE user_id = $uid
-                   AND node_type = 'project'
-                   AND status != 'archived'
-                   AND string::lowercase(title) = string::lowercase($name)
-                 LIMIT 11",
-            )
-            .bind(("uid",  user_id.to_string()))
-            .bind(("name", trimmed.to_string()))
-            .await
-            .map_err(|e| ResolveError::Storage(e.to_string()))?;
-
-        let rows: Vec<ProjectRow> = res.take(0)
-            .map_err(|e| ResolveError::Storage(e.to_string()))?;
-
-        match rows.len() {
+        let wanted = trimmed.to_lowercase();
+        let matches: Vec<Project> = self.list(user_id).await
+            .map_err(|e| ResolveError::Storage(e.to_string()))?
+            .into_iter()
+            .filter(|p| p.name.to_lowercase() == wanted)
+            .collect();
+        match matches.len() {
             0 => Err(ResolveError::NotFound { kind: "name", value: trimmed.into() }),
-            1 => {
-                let r = rows.into_iter().next().unwrap();
-                r.project_id.ok_or_else(|| ResolveError::Storage(
-                    "project node missing project_id".into()
-                ))
-            }
-            _ => {
-                let candidates: Vec<ProjectCandidate> = rows.into_iter()
-                    .take(10)
-                    .filter_map(|r| {
-                        let id = r.project_id?;
-                        Some(ProjectCandidate {
-                            id,
-                            name: r.title,
-                            path: r.properties.get("path").and_then(|v| v.as_str()).map(|s| s.to_string()),
-                        })
-                    })
-                    .collect();
-                Err(ResolveError::Ambiguous { value: trimmed.into(), candidates })
-            }
+            1 => Ok(matches.into_iter().next().map(|p| p.id).unwrap_or_default()),
+            _ => Err(ResolveError::Ambiguous {
+                value: trimmed.into(),
+                candidates: matches.iter().take(10).map(candidate).collect(),
+            }),
         }
     }
 
