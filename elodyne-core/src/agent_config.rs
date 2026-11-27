@@ -2,7 +2,7 @@
 //
 // Connects a project folder to Elodyne without interfering with it:
 //
-// - Elodyne's hooks (/hooks/session-start, /hooks/post-tool-use, /hooks/session-end) go to
+// - Elodyne's hook (/hooks/session-start) goes to
 //   `.claude/settings.local.json` — Claude Code's personal, non-shared settings file — and
 //   are MERGED into it: only Elodyne's own hook entries are replaced, everything else in the
 //   file is kept. The project's shared `.claude/settings.json` is never written.
@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use elodyne_memory::{AgentLearning, Entity, Project};
+use elodyne_memory::{Entity, EntityFilter, MemoryError, Project};
 use serde_json::{json, Value};
 
 /// Claude Code's personal settings file, read on top of `settings.json` and not shared.
@@ -91,16 +91,8 @@ pub async fn setup_agents(project: &Project, server_url: &str) -> SetupResult {
 /// Elodyne's hook configuration for Claude Code: `{ "hooks": { <event>: [group] } }`.
 pub fn build_hook_config(project: &Project, server_url: &str) -> Value {
     let start_cmd = build_session_start_cmd(project, server_url);
-    let tool_cmd  = build_post_tool_use_cmd(server_url);
-    let end_cmd   = build_session_end_cmd(server_url);
     let group = |cmd: &str| json!([{ "matcher": "", "hooks": [{ "type": "command", "command": cmd }] }]);
-    json!({
-        "hooks": {
-            "SessionStart": group(&start_cmd),
-            "PostToolUse":  group(&tool_cmd),
-            "SessionEnd":   group(&end_cmd),
-        }
-    })
+    json!({ "hooks": { "SessionStart": group(&start_cmd) } })
 }
 
 /// How Claude helps keep the project map current. Sent at every session start and included in
@@ -116,7 +108,7 @@ pub const PROJECT_MAP_RULES: &str = "Keeping the project map (part of normal wor
 /// Generate the CLAUDE.md context file for a project.
 pub fn build_context_file(
     project:    &Project,
-    learnings:  &[AgentLearning],
+    lessons:    &[Entity],
     decisions:  &[Entity],
     server_url: &str,
 ) -> String {
@@ -137,10 +129,10 @@ pub fn build_context_file(
     let meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", sanitize_md(&project.name), project.id);
     sections.push(meta);
 
-    // Learnings from agent sessions + active project decisions
-    let learning_sections = format_learnings(learnings, decisions);
-    if !learning_sections.is_empty() {
-        sections.push(learning_sections);
+    // Lessons and active decisions
+    let memory = format_memory(lessons, decisions);
+    if !memory.is_empty() {
+        sections.push(memory);
     }
 
     // Session startup
@@ -156,9 +148,7 @@ pub fn build_context_file(
         "## Workflow\n\n\
          | Step | Action |\n\
          |------|--------|\n\
-         | Search knowledge | `knowledge_search(query)` |\n\
-         | **End of session** | `session_save(summary, agent_name)` — always call before finishing or before `/compact` |\n\
-         | Resume session | `session_list(project_id)` — call at start to load prior context |"
+         | Search knowledge | `knowledge_search(query)` |"
             .to_string(),
     );
 
@@ -227,63 +217,25 @@ fn build_session_start_cmd(project: &Project, server_url: &str) -> String {
     }
 }
 
-fn build_post_tool_use_cmd(server_url: &str) -> String {
-    #[cfg(windows)]
-    {
-        // Reads stdin (tool event JSON) and forwards it as-is to the endpoint.
-        format!(
-            "powershell -NonInteractive -Command \
-             \"try{{$b=[Console]::In.ReadToEnd();\
-             if($b){{Invoke-RestMethod -Method POST \
-             -Uri '{url}/api/v1/hooks/post-tool-use' \
-             -ContentType 'application/json' \
-             -Body $b -TimeoutSec 5}}}}catch{{}}\"",
-            url = server_url,
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        format!(
-            "python3 -c \"import sys,urllib.request as u;\
-             b=sys.stdin.buffer.read();\
-             b and u.urlopen(u.Request('{url}/api/v1/hooks/post-tool-use',b,\
-             {{'Content-Type':'application/json'}}),timeout=5)\" 2>/dev/null",
-            url = server_url,
-        )
-    }
-}
-
-fn build_session_end_cmd(server_url: &str) -> String {
-    #[cfg(windows)]
-    {
-        format!(
-            "powershell -NonInteractive -Command \
-             \"try{{$b=[Console]::In.ReadToEnd();\
-             if($b){{Invoke-RestMethod -Method POST \
-             -Uri '{url}/api/v1/hooks/session-end' \
-             -ContentType 'application/json' \
-             -Body $b -TimeoutSec 5}}}}catch{{}}\"",
-            url = server_url,
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        format!(
-            "python3 -c \"import sys,urllib.request as u;\
-             b=sys.stdin.buffer.read();\
-             b and u.urlopen(u.Request('{url}/api/v1/hooks/session-end',b,\
-             {{'Content-Type':'application/json'}}),timeout=5)\" 2>/dev/null",
-            url = server_url,
-        )
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-const MAX_LEARNINGS_PER_CATEGORY: usize = 10;
-const MAX_FORMAT_LEARNINGS_CHARS: usize = 20_000;
+const MAX_ITEMS_PER_GROUP: usize = 10;
+const MAX_MEMORY_CHARS: usize = 20_000;
+
+/// The project's active entities of one kind (lessons also include the global ones), newest first.
+pub async fn active_entities(state: &crate::state::AppState, project_id: &str, kind: &str) -> Result<Vec<Entity>, MemoryError> {
+    state.entities.list(EntityFilter {
+        user_id:     state.user_id.clone(),
+        project_id:  Some(project_id.to_string()),
+        with_global: kind == "lesson",
+        kind:        Some(kind.to_string()),
+        status:      Some("active".to_string()),
+        limit:       Some(50),
+        ..Default::default()
+    }).await
+}
 
 /// Why a decision was taken: its `rationale` (or `reason`) field, else its summary.
 pub fn decision_reason(decision: &Entity) -> Option<String> {
@@ -292,44 +244,49 @@ pub fn decision_reason(decision: &Entity) -> Option<String> {
         .or_else(|| Some(decision.summary.clone()).filter(|s| !s.trim().is_empty()))
 }
 
-fn format_learnings(learnings: &[AgentLearning], decisions: &[Entity]) -> String {
-    let categories: &[(&str, &str)] = &[
-        ("convention", "## Learned Conventions"),
-        ("pattern",    "## Patterns"),
-        ("error",      "## Known Errors"),
-        ("gotcha",     "## Gotchas"),
-    ];
+/// One line per item: the title, then its summary (or a decision's reason) when there is one.
+pub fn memory_line(entity: &Entity) -> String {
+    let detail = if entity.kind == "decision" {
+        decision_reason(entity)
+    } else {
+        Some(entity.summary.clone()).filter(|s| !s.trim().is_empty())
+    };
+    match detail {
+        Some(d) => format!("- {}: {}", entity.title, d),
+        None    => format!("- {}", entity.title),
+    }
+}
 
+/// The lesson groups, in the order they are shown: (subtype, heading).
+pub const LESSON_GROUPS: [(&str, &str); 4] = [
+    ("convention", "Conventions"),
+    ("pattern",    "Patterns"),
+    ("error_fix",  "Known errors"),
+    ("gotcha",     "Gotchas"),
+];
+
+fn format_memory(lessons: &[Entity], decisions: &[Entity]) -> String {
     let mut sections: Vec<String> = Vec::new();
 
-    for (cat, header) in categories {
-        let group: Vec<_> = learnings.iter().filter(|l| l.category == *cat).collect();
-        if group.is_empty() {
-            continue;
-        }
-        let items: Vec<String> = group
-            .iter()
-            .take(MAX_LEARNINGS_PER_CATEGORY)
-            .map(|l| format!("- {}", l.content))
+    for (subtype, heading) in LESSON_GROUPS {
+        let items: Vec<String> = lessons.iter()
+            .filter(|l| l.subtype.as_deref() == Some(subtype))
+            .take(MAX_ITEMS_PER_GROUP)
+            .map(memory_line)
             .collect();
-        sections.push(format!("{header}\n\n{}", items.join("\n")));
+        if !items.is_empty() {
+            sections.push(format!("## {heading}\n\n{}", items.join("\n")));
+        }
     }
 
     if !decisions.is_empty() {
-        let items: Vec<String> = decisions
-            .iter()
-            .take(MAX_LEARNINGS_PER_CATEGORY)
-            .map(|d| match decision_reason(d) {
-                Some(reason) => format!("- {}: {}", d.title, reason),
-                None         => format!("- {}", d.title),
-            })
-            .collect();
+        let items: Vec<String> = decisions.iter().take(MAX_ITEMS_PER_GROUP).map(memory_line).collect();
         sections.push(format!("## Key Decisions\n\n{}", items.join("\n")));
     }
 
     let out = sections.join("\n\n");
-    if out.len() > MAX_FORMAT_LEARNINGS_CHARS {
-        out.chars().take(MAX_FORMAT_LEARNINGS_CHARS).collect()
+    if out.len() > MAX_MEMORY_CHARS {
+        out.chars().take(MAX_MEMORY_CHARS).collect()
     } else {
         out
     }

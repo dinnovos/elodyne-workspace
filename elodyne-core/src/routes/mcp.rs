@@ -214,7 +214,7 @@ struct ProjectCreateArgs {
     #[schemars(default)]
     color: Option<String>,
     /// Absolute filesystem path. Required if you want path-based resolution
-    /// (e.g. learning_save by path).
+    /// (e.g. a tool given a project path).
     #[schemars(default)]
     path: Option<String>,
     /// Project description (stored in the knowledge node).
@@ -282,155 +282,6 @@ struct ProjectSetupAgentsArgs {
     project_path: Option<String>,
     #[schemars(default)]
     project_name: Option<String>,
-}
-
-// ── Agent learnings arg structs ─────────────────────────────────────────────
-//
-// Project resolution rule (applies to every learning_* tool that accepts a
-// project): provide EXACTLY ONE of project_id, project_path, project_name.
-// Priority if multiple are present: id > path > name. If none provided and
-// scope="project", returns MISSING_PROJECT_REF.
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct LearningSaveArgs {
-    /// The learning to save — a concrete, actionable statement (max 4096 chars).
-    content: String,
-    /// "convention" | "error" | "pattern" | "gotcha" — for project decisions,
-    /// use knowledge_save with node_type="decision" instead.
-    category: String,
-    /// "global" (applies to all projects) or "project" (scoped to a project).
-    /// Defaults to "global".
-    #[schemars(default)]
-    scope: Option<String>,
-    /// Project UUID (preferred when known).
-    #[schemars(default)]
-    project_id: Option<String>,
-    /// Absolute filesystem path (typical for code projects sent by Claude Code).
-    /// Auto-creates a kind="code" project if no match.
-    #[schemars(default)]
-    project_path: Option<String>,
-    /// Human-readable project name (case-insensitive). Fails if ambiguous.
-    #[schemars(default)]
-    project_name: Option<String>,
-    /// Your agent name, e.g. "Claude".
-    agent_name: String,
-}
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct LearningListArgs {
-    /// "global" | "project" — omit to return both scopes.
-    #[schemars(default)]
-    scope: Option<String>,
-    /// Project reference — provide one. When set with scope="project",
-    /// returns project + global learnings together.
-    #[schemars(default)]
-    project_id: Option<String>,
-    #[schemars(default)]
-    project_path: Option<String>,
-    #[schemars(default)]
-    project_name: Option<String>,
-    /// Filter by category: "convention", "error", "pattern", "gotcha".
-    #[schemars(default)]
-    category: Option<String>,
-    /// Maximum results to return. Defaults to 20, max 100.
-    #[schemars(default)]
-    limit: Option<u32>,
-}
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct LearningSearchArgs {
-    /// Full-text search query over learning content.
-    query: String,
-    /// Project reference — provide one to restrict to that project + global.
-    #[schemars(default)]
-    project_id: Option<String>,
-    #[schemars(default)]
-    project_path: Option<String>,
-    #[schemars(default)]
-    project_name: Option<String>,
-    /// Maximum results. Defaults to 10.
-    #[schemars(default)]
-    limit: Option<u32>,
-}
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct LearningUpdateArgs {
-    /// ID of the learning to update.
-    id: String,
-    /// New content for the learning. Omit to leave unchanged.
-    #[schemars(default)]
-    content: Option<String>,
-    /// New category. Omit to leave unchanged.
-    #[schemars(default)]
-    category: Option<String>,
-    /// New scope ("global" | "project"). Omit to leave unchanged.
-    #[schemars(default)]
-    scope: Option<String>,
-    /// New project_id. Pass null to clear (e.g. when moving to scope="global").
-    /// Omit to leave unchanged.
-    #[schemars(default)]
-    project_id: Option<String>,
-}
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct LearningDeleteArgs {
-    /// ID of the learning to delete, as returned by learning_save or learning_list.
-    id: String,
-}
-
-// ── Work sessions arg structs ─────────────────────────────────────────────────
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct SessionSaveArgs {
-    /// Markdown summary of what was accomplished in this session.
-    /// Include: tasks completed, decisions made, code changes, pending items.
-    summary: String,
-    /// Your agent/model name, e.g. "Claude".
-    agent_name: String,
-    /// Project UUID. Use project_resolve to obtain it.
-    #[schemars(default)]
-    project_id: Option<String>,
-    /// Alternative project reference — filesystem path.
-    #[schemars(default)]
-    project_path: Option<String>,
-    /// Alternative project reference — human-readable name.
-    #[schemars(default)]
-    project_name: Option<String>,
-}
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct SessionListArgs {
-    /// Filter by project. Provide one of: project_id, project_path, project_name.
-    #[schemars(default)]
-    project_id: Option<String>,
-    #[schemars(default)]
-    project_path: Option<String>,
-    #[schemars(default)]
-    project_name: Option<String>,
-    /// Maximum sessions to return. Defaults to 20, max 100.
-    #[schemars(default)]
-    limit: Option<u32>,
-}
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct SessionReadArgs {
-    /// Session id as returned by session_list.
-    id: String,
-}
-
-#[allow(dead_code)]
-#[derive(schemars::JsonSchema)]
-struct SessionDeleteArgs {
-    /// Session id as returned by session_list.
-    id: String,
 }
 
 #[allow(dead_code)]
@@ -629,8 +480,8 @@ const TOOL_DEFS: &[ToolDef] = &[
     },
     ToolDef {
         name: "project_delete",
-        description: "Permanently hard-delete a project and all its data (graph edges, tasks, \
-                      learnings, work sessions). This is irreversible. \
+        description: "Permanently hard-delete a project and all its data (entities, relations, \
+                      commits, review items). This is irreversible. \
                       Prefer removing the project from scope rather than deleting it.",
         schema_fn: || schema::<ProjectDeleteArgs>(),
     },
@@ -678,46 +529,6 @@ const TOOL_DEFS: &[ToolDef] = &[
                       the user asks.",
         schema_fn: || schema::<ProjectFolderRemoveArgs>(),
     },
-    // ── Agent learnings ───────────────────────────────────────────────────────
-    ToolDef {
-        name: "learning_save",
-        description: "Persist an agent-session learning (convention, error, pattern, gotcha) across sessions. \
-                      For project decisions (with rationale, alternatives, and history), use knowledge_save \
-                      with node_type=\"decision\" instead — do not save decisions here. \
-                      category: convention|error|pattern|gotcha. \
-                      scope: global (default) or project. \
-                      Project resolution priority: project_id > project_path > project_name. \
-                      If project_path is provided and no project matches, a project is auto-created. \
-                      Set agent_name to your model name.",
-        schema_fn: || schema::<LearningSaveArgs>(),
-    },
-    ToolDef {
-        name: "learning_list",
-        description: "List learnings. scope=project returns project + global combined. \
-                      Project resolution priority: project_id > project_path > project_name. \
-                      Filter by category: convention|error|pattern|gotcha. \
-                      Call at session start to load context. Default limit 20, max 100.",
-        schema_fn: || schema::<LearningListArgs>(),
-    },
-    ToolDef {
-        name: "learning_search",
-        description: "BM25 search over learnings. Use when encountering an error to find prior solutions. \
-                      Project resolution priority: project_id > project_path > project_name; \
-                      scopes to that project + globals when provided. Default limit 10, max 50.",
-        schema_fn: || schema::<LearningSearchArgs>(),
-    },
-    ToolDef {
-        name: "learning_update",
-        description: "Update a learning's content, category, scope, or project_id \
-                      (tri-state: omit=keep, null=clear, string=set). \
-                      Call learning_list first to find the id.",
-        schema_fn: || schema::<LearningUpdateArgs>(),
-    },
-    ToolDef {
-        name: "learning_delete",
-        description: "Delete a learning by id. Use when outdated or wrong.",
-        schema_fn: || schema::<LearningDeleteArgs>(),
-    },
     // ── Canvas ────────────────────────────────────────────────────────────────
     ToolDef {
         name: "canvas_get_state",
@@ -753,36 +564,6 @@ const TOOL_DEFS: &[ToolDef] = &[
                       'agent.activity' → { agent_name, action, detail?, project_id?, task_id? } \
                       Always include project_id (from project_resolve) and task_id when applicable.",
         schema_fn: || schema::<CanvasSendEventArgs>(),
-    },
-    // ── Work sessions ─────────────────────────────────────────────────────────
-    ToolDef {
-        name: "session_save",
-        description: "Save a work session summary at the end of your work (or before context compaction). \
-                      Write a markdown summary covering: tasks completed, key decisions, code changes, \
-                      pending items. This persists across sessions so the user can review what was done. \
-                      Call session_list at the start of a new session to load prior context.",
-        schema_fn: || schema::<SessionSaveArgs>(),
-    },
-    ToolDef {
-        name: "session_list",
-        description: "List recent work sessions for a project, ordered by date (newest first). \
-                      Call at session start to load prior work context. \
-                      Provide project_id (preferred), project_path, or project_name to scope; \
-                      omit all to list across all projects.",
-        schema_fn: || schema::<SessionListArgs>(),
-    },
-    ToolDef {
-        name: "session_read",
-        description: "Read the full summary of a specific work session by id \
-                      (obtain id from session_list).",
-        schema_fn: || schema::<SessionReadArgs>(),
-    },
-    ToolDef {
-        name: "session_delete",
-        description: "Delete a work session record by id. \
-                      Only deletes sessions owned by the current user. \
-                      Use when a session was saved incorrectly or is no longer relevant.",
-        schema_fn: || schema::<SessionDeleteArgs>(),
     },
     // ── Terminal ──────────────────────────────────────────────────────────────
     ToolDef {
@@ -826,21 +607,11 @@ const PEOPLE_WRITE_TOOLS: &[&str] = &[
     "person_upsert",
 ];
 
-const LEARNING_WRITE_TOOLS: &[&str] = &[
-    "learning_save", "learning_update", "learning_delete",
-];
-
-const SESSION_WRITE_TOOLS: &[&str] = &[
-    "session_save", "session_delete",
-];
-
 /// Map a write-tool name to its canvas resource key, if any.
 fn tool_resource(name: &str) -> Option<&'static str> {
     if PROJECT_WRITE_TOOLS.contains(&name)   { return Some("projects"); }
     if PEOPLE_WRITE_TOOLS.contains(&name)    { return Some("people"); }
     if REVIEW_WRITE_TOOLS.contains(&name)    { return Some("reviews"); }
-    if LEARNING_WRITE_TOOLS.contains(&name)  { return Some("learnings"); }
-    if SESSION_WRITE_TOOLS.contains(&name)   { return Some("sessions"); }
     None
 }
 
@@ -850,8 +621,8 @@ pub async fn execute_tool_call(
     args: Value,
 ) -> Result<String, String> {
     // Capture agent_name *before* dispatch — the dispatch consumes args by value.
-    // Accept both "agent_name" (learning_save) and "created_by_name" (knowledge_save,
-    // review_add) so activity events fire for all write tools uniformly.
+    // Accept both "agent_name" and "created_by_name" (review_add) so activity events fire
+    // for all write tools uniformly.
     const MAX_AGENT_NAME_LEN: usize = 64;
     let agent_name: Option<String> = args
         .get("agent_name")
@@ -876,10 +647,6 @@ pub async fn execute_tool_call(
                     None,
                 );
             }
-        }
-        // project_delete cascades to learnings — invalidate that view too.
-        if name == "project_delete" {
-            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "learnings");
         }
     }
     result
@@ -957,31 +724,6 @@ async fn resolve_project_arg(
     };
 
     state.projects.resolve(r, &state.user_id).await
-        .map(Some)
-        .map_err(format_resolve_error)
-}
-
-/// Same as `resolve_project_arg` but auto-creates a kind=code project when
-/// the input is a path that matches no row. Used by tools where path-based
-/// resolution is the common path (learning_save, knowledge_save,
-/// knowledge_save when node_type="decision").
-///
-/// Returns `(project_id, project_was_created)` so callers can broadcast
-/// a `projects` data-changed event when a new project row was inserted.
-async fn resolve_project_arg_or_auto_create(
-    args:  &Value,
-    state: &AppState,
-) -> Result<Option<(String, bool)>, String> {
-    let id   = args.get("project_id").and_then(|v| v.as_str());
-    let path = args.get("project_path").and_then(|v| v.as_str());
-    let name = args.get("project_name").and_then(|v| v.as_str());
-
-    let r = match crate::routes::projects::project_ref_from(id, path, name) {
-        Some(r) => r,
-        None    => return Ok(None),
-    };
-
-    state.projects.resolve_or_auto_create(r, &state.user_id).await
         .map(Some)
         .map_err(format_resolve_error)
 }
@@ -1091,127 +833,6 @@ async fn dispatch(
     }
 
     match name {
-        "learning_save" => {
-            let content:    String = get(&args, "content").ok_or("missing 'content'")?;
-            let category:   String = get(&args, "category").ok_or("missing 'category'")?;
-            let scope:      String = get(&args, "scope").unwrap_or_else(|| "global".to_string());
-            let agent_name: String = get(&args, "agent_name").ok_or("missing 'agent_name'")?;
-
-            let (project_id, project_created) = if scope == "project" {
-                match resolve_project_arg_or_auto_create(&args, state).await? {
-                    None => return Err(
-                        "MISSING_PROJECT_REF: provide project_id, project_path or project_name \
-                         when scope='project'.".into()
-                    ),
-                    Some((id, created)) => (Some(id), created),
-                }
-            } else {
-                (None, false)
-            };
-
-            if project_created {
-                crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, "projects");
-            }
-
-            let learning = state.learnings.save(elodyne_memory::NewAgentLearning {
-                user_id: user_id.to_string(),
-                content,
-                category,
-                scope,
-                project_id,
-                agent_name,
-            }).await.map_err(|e| e.to_string())?;
-
-            Ok(format!("Learning saved (id: {})", learning.id))
-        }
-
-        "learning_list" => {
-            let scope:    Option<String> = get(&args, "scope");
-            let category: Option<String> = get(&args, "category");
-            let limit:    Option<usize>  = get::<u32>(&args, "limit").map(|v| v as usize);
-
-            // Resolve project ref (if any). For learning_list we DO NOT auto-create
-            // — auto-create on a list call would create projects from typo-ed paths.
-            let project_id = resolve_project_arg(&args, state).await?;
-
-            let items = state.learnings.list(elodyne_memory::LearningFilter {
-                user_id: user_id.to_string(),
-                scope,
-                project_id,
-                category,
-                limit,
-            }).await.map_err(|e| e.to_string())?;
-
-            if items.is_empty() {
-                return Ok("No learnings found.".to_string());
-            }
-
-            let lines: Vec<String> = items.iter().map(|l| {
-                let proj = l.project_id.as_deref()
-                    .map(|p| format!(" proj:{p}"))
-                    .unwrap_or_default();
-                format!("- [{}] ({}/{}{}) {}", l.id, l.scope, l.category, proj, l.content)
-            }).collect();
-
-            Ok(format!("{} learning(s):\n{}", items.len(), lines.join("\n")))
-        }
-
-        "learning_search" => {
-            let query: String = get(&args, "query").ok_or("missing 'query'")?;
-            let limit: usize  = get::<u32>(&args, "limit").unwrap_or(10).min(50) as usize;
-
-            let project_id = resolve_project_arg(&args, state).await?;
-
-            let items = state.learnings.search(
-                user_id,
-                &query,
-                project_id.as_deref(),
-                limit,
-            ).await.map_err(|e| e.to_string())?;
-
-            if items.is_empty() {
-                return Ok(format!("No learnings found matching '{query}'."));
-            }
-
-            let lines: Vec<String> = items.iter().map(|l| {
-                format!("- [{}] ({}/{}) {}", l.id, l.scope, l.category, l.content)
-            }).collect();
-
-            Ok(format!("{} result(s) for '{query}':\n{}", items.len(), lines.join("\n")))
-        }
-
-        "learning_update" => {
-            let id: String = get(&args, "id").ok_or("missing 'id'")?;
-
-            // Tri-state for project_id: missing = leave, null = clear, value = set.
-            let project_id: Option<Option<String>> = match args.get("project_id") {
-                None                   => None,
-                Some(Value::Null)      => Some(None),
-                Some(Value::String(s)) => Some(Some(s.clone())),
-                _                      => return Err("'project_id' must be a string or null".into()),
-            };
-
-            let patch = elodyne_memory::PatchAgentLearning {
-                content:    get(&args, "content"),
-                category:   get(&args, "category"),
-                scope:      get(&args, "scope"),
-                project_id,
-            };
-
-            match state.learnings.update(&id, &state.user_id, patch).await.map_err(|e| e.to_string())? {
-                Some(l) => Ok(format!("Updated learning '{}' ({}/{})", l.id, l.scope, l.category)),
-                None    => Err(format!("learning '{id}' not found")),
-            }
-        }
-
-        "learning_delete" => {
-            let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            match state.learnings.delete(&id, &state.user_id).await.map_err(|e| e.to_string())? {
-                true  => Ok(format!("Deleted learning '{id}'")),
-                false => Err(format!("learning '{id}' not found")),
-            }
-        }
-
         "canvas_get_state" => {
             let guard = state.canvas_state.lock().await;
             match guard.as_ref() {
@@ -1565,27 +1186,15 @@ async fn dispatch(
                         .map_err(|e| e.to_string())?
                         .ok_or_else(|| format!("project '{id}' not found"))?;
 
-                    let learnings = state.learnings.list(elodyne_memory::LearningFilter {
-                        user_id:    user_id.to_string(),
-                        scope:      Some("project".to_string()),
-                        project_id: Some(id.clone()),
-                        category:   None,
-                        limit:      Some(50),
-                    }).await.map_err(|e| e.to_string())?;
-
-                    let decisions = state.entities.list(elodyne_memory::EntityFilter {
-                        user_id:    user_id.to_string(),
-                        project_id: Some(id.clone()),
-                        kind:       Some("decision".to_string()),
-                        status:     Some("active".to_string()),
-                        limit:      Some(50),
-                        ..Default::default()
-                    }).await.map_err(|e| e.to_string())?;
+                    let lessons = crate::agent_config::active_entities(state, &id, "lesson").await
+                        .map_err(|e| e.to_string())?;
+                    let decisions = crate::agent_config::active_entities(state, &id, "decision").await
+                        .map_err(|e| e.to_string())?;
 
                     let server_url = std::env::var("ELODYNE_SERVER_URL")
                         .unwrap_or_else(|_| "http://localhost:3335".to_string());
 
-                    Ok(crate::agent_config::build_context_file(&proj, &learnings, &decisions, &server_url))
+                    Ok(crate::agent_config::build_context_file(&proj, &lessons, &decisions, &server_url))
                 }
             }
         }
@@ -1645,86 +1254,6 @@ async fn dispatch(
                     }
                     Ok(lines.join("\n"))
                 }
-            }
-        }
-
-        "session_save" => {
-            let summary:    String = get(&args, "summary").ok_or("missing 'summary'")?;
-            let agent_name: String = get(&args, "agent_name").ok_or("missing 'agent_name'")?;
-
-            if summary.trim().is_empty() {
-                return Err("'summary' must not be empty".into());
-            }
-            if summary.len() > 50_000 {
-                return Err("'summary' exceeds 50 000 character limit".into());
-            }
-            if agent_name.len() > 128 {
-                return Err("'agent_name' exceeds 128 character limit".into());
-            }
-
-            // Resolve project (optional — sessions can be global)
-            let project_id = resolve_project_arg(&args, state).await?;
-
-            let session = state.work_sessions.create(elodyne_memory::NewWorkSession {
-                user_id:          user_id.to_string(),
-                project_id,
-                agent_name,
-                agent_session_id: None,
-                agent_model:      None,
-                summary:          Some(summary),
-            }).await.map_err(|e| e.to_string())?;
-
-            Ok(format!("Session saved (id: {}, created_at: {})", session.id, session.created_at))
-        }
-
-        "session_list" => {
-            let project_id = resolve_project_arg(&args, state).await?;
-            let limit = get::<u32>(&args, "limit").unwrap_or(20).clamp(1, 100) as usize;
-
-            let sessions = state.work_sessions.list(user_id, elodyne_memory::SessionFilter {
-                project_id,
-                status: None,
-                limit: Some(limit),
-            }).await.map_err(|e| e.to_string())?;
-
-            if sessions.is_empty() {
-                return Ok("No sessions found.".to_string());
-            }
-
-            let lines: Vec<String> = sessions.iter().map(|s| {
-                let proj = s.project_id.as_deref()
-                    .map(|p| format!(" [proj:{p}]"))
-                    .unwrap_or_default();
-                // First line of summary as excerpt
-                let excerpt = s.summary.as_deref().unwrap_or("").lines().next().unwrap_or("").chars().take(80).collect::<String>();
-                format!("- [{}] {} | {}{} — {}", s.id, s.created_at, s.agent_name, proj, excerpt)
-            }).collect();
-
-            Ok(format!("{} session(s):\n{}", sessions.len(), lines.join("\n")))
-        }
-
-        "session_read" => {
-            let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            match state.work_sessions.get(&id, user_id).await.map_err(|e| e.to_string())? {
-                None => Err(format!("session '{id}' not found")),
-                Some(s) => {
-                    let proj = s.project_id.as_deref()
-                        .map(|p| format!("Project: {p}\n"))
-                        .unwrap_or_default();
-                    Ok(format!(
-                        "Session: {}\nAgent: {}\n{}Date: {}\n\n{}",
-                        s.id, s.agent_name, proj, s.created_at,
-                        s.summary.as_deref().unwrap_or("(no summary yet)")
-                    ))
-                }
-            }
-        }
-
-        "session_delete" => {
-            let id: String = get(&args, "id").ok_or("missing 'id'")?;
-            match state.work_sessions.delete(&id, user_id).await.map_err(|e| e.to_string())? {
-                true  => Ok(format!("Deleted session '{id}'")),
-                false => Err(format!("session '{id}' not found")),
             }
         }
 

@@ -407,10 +407,6 @@ impl ProjectStore {
             .query(
                 "DELETE entity_relation WHERE project_id = $pid;
                  DELETE entity WHERE project_id = $pid;
-                 DELETE work_session_logs WHERE session_id IN
-                    (SELECT VALUE meta::id(id) FROM work_sessions WHERE project_id = $pid);
-                 DELETE work_sessions WHERE project_id = $pid;
-                 DELETE agent_learnings WHERE project_id = $pid;
                  DELETE activity_event WHERE project_id = $pid;
                  DELETE git_branch WHERE project_id = $pid;
                  DELETE review_item WHERE project_id = $pid;
@@ -594,35 +590,6 @@ impl ProjectStore {
                 value: trimmed.into(),
                 candidates: matches.iter().take(10).map(candidate).collect(),
             }),
-        }
-    }
-
-    /// Resolve, and if the input was a `Path` that matched no project, auto-create
-    /// a minimal project with that path. Returns `(project_id, was_created)`.
-    pub async fn resolve_or_auto_create(
-        &self,
-        r:       ProjectRef<'_>,
-        user_id: &str,
-    ) -> Result<(String, bool), ResolveError> {
-        match self.resolve(r.clone(), user_id).await {
-            Ok(id) => Ok((id, false)),
-            Err(ResolveError::NotFound { kind: "path", value: path }) => {
-                let name = derive_project_name(&path);
-                let new = NewProject {
-                    user_id:     user_id.into(),
-                    name,
-                    color:       None,
-                    path:        Some(path),
-                    description: None,
-                    stack:       None,
-                    conventions: None,
-                };
-                let project = self.create(new).await
-                    .map_err(|e| ResolveError::Storage(e.to_string()))?;
-                tracing::info!(project_id = %project.id, path = ?project.path, "project auto-created from path");
-                Ok((project.id, true))
-            }
-            Err(other) => Err(other),
         }
     }
 }

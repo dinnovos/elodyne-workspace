@@ -56,9 +56,9 @@ Elodyne is that place:
 ┌────────────────────────────▼────────────────────────────────────┐
 │  elodyne-core  (Rust + Axum — port 3335)                        │
 │                                                                 │
-│  REST API     Knowledge · Projects · Modules · People · Reviews │
+│  REST API     Memory · Projects · People · Reviews · Activity   │
 │  MCP SSE      Tools for agents (Claude Code, etc.)              │
-│  Hooks        Session start / tool use / session end            │
+│  Hooks        Session start briefing                            │
 │  Git reader   Read-only import of each project's history        │
 │  Terminal WS  Interactive shell in the project's folder         │
 └────────────────────────────┬────────────────────────────────────┘
@@ -166,7 +166,7 @@ Opacity of glass panels is adjustable (0–100 %) via the QuickBar settings.
 
 ## MCP tools
 
-Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 30 tools while the project memory moves to its new model
+Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 21 tools while the project memory moves to its new model
 (see `docs/requirements-draft.md` §4.5 for the 12-tool surface that replaces them):
 
 | Group | Tools |
@@ -175,8 +175,6 @@ Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 30 tools wh
 | **Activity from git** | `project_activity` · `project_git_refresh` |
 | **Review inbox** | `review_list` · `review_add` |
 | **People** | `person_list` · `person_upsert` |
-| **Learnings** | `learning_save` · `learning_list` · `learning_search` · `learning_update` · `learning_delete` |
-| **Sessions** | `session_save` · `session_list` · `session_read` · `session_delete` |
 | **Canvas** | `canvas_get_state` · `canvas_set_layout` · `canvas_open_project` · `canvas_send_event` |
 | **Terminal** | `terminal_exec` |
 
@@ -194,11 +192,9 @@ Base URL `http://localhost:3335`. Everything is local-only (loopback host check)
 | **Activity (git)** | `/api/v1/projects/{id}/activity` · `/activity/refresh` · `/branches` |
 | **Review inbox** | `/api/v1/projects/{id}/reviews` · `POST /api/v1/reviews/{id}/resolve` |
 | **People** | `/api/v1/people` · `/api/v1/people/{id}` |
-| **Learnings** | `/api/v1/learnings` (+ `/search`, `/{id}`) |
-| **Work sessions** | `/api/v1/work-sessions` (+ `/{id}`, `/{id}/logs`) |
 | **User / settings** | `/api/v1/user` · `/api/v1/settings` |
 | **Claude Code** | `GET /api/v1/claude/status` · `POST /api/v1/claude/connect` |
-| **Hooks** | `POST /api/v1/hooks/session-start` · `/post-tool-use` · `/session-end` |
+| **Hooks** | `POST /api/v1/hooks/session-start` (the project briefing) |
 | **Canvas** | `/api/v1/canvas/ws` · `/state` · `/layout` · `/event` |
 | **Terminal** | `GET /api/v1/terminal/ws[?project_id=<id>]` — shell in that project's folder |
 | **MCP** | `/api/v1/mcp/sse` · `/messages` · `/tools` · `/call` |
@@ -408,8 +404,9 @@ the next time the app checks (on startup or via the updater plugin).
 
 ```text
 crates/
-  elodyne-memory/         — SurrealDB stores: knowledge graph, projects, modules, people,
-                            git activity, review inbox, learnings, work sessions, settings
+  elodyne-memory/         — SurrealDB stores: entities and relations (with the type
+                            catalog), projects, components, people, git activity,
+                            review inbox, settings
 
 elodyne-core/
   src/

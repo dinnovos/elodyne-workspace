@@ -1,12 +1,10 @@
-// elodyne-core — knowledge graph + MCP SSE sidecar.
+// elodyne-core — project memory + MCP sidecar.
 //
 // Runs on port 3335 (or ELODYNE_PORT env var).
 // Data stored at ~/.elodyne/core-db/ (or ELODYNE_DB_PATH env var).
 //
 // Endpoints:
-//   GET  /api/v1/knowledge/nodes           list nodes
-//   POST /api/v1/knowledge/nodes           create node
-//   ...  (full CRUD — see routes/knowledge.rs)
+//   POST /api/v1/entities                  save an entity by hand (see routes/entities.rs)
 //   GET  /api/v1/canvas/ws                 Canvas WebSocket (declarative layout)
 //   GET  /api/v1/terminal/ws               Terminal PTY WebSocket
 //   GET  /api/v1/canvas/state              Last canvas state from frontend
@@ -23,7 +21,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, Method};
 use axum::middleware;
-use axum::routing::{get, patch, post, put};
+use axum::routing::{get, post, put};
 use tokio::sync::Semaphore;
 use tower_http::cors::CorsLayer;
 use tracing_subscriber::EnvFilter;
@@ -34,7 +32,7 @@ mod local_only;
 mod routes;
 mod state;
 
-use routes::{activity, admin, reviews, canvas, claude_integration, entities, hooks, learnings, mcp, mcp_sse, people, projects, settings, terminal, users, work_sessions};
+use routes::{activity, admin, reviews, canvas, claude_integration, entities, hooks, mcp, mcp_sse, people, projects, settings, terminal, users};
 use state::AppState;
 
 #[tokio::main]
@@ -75,9 +73,7 @@ async fn main() -> anyhow::Result<()> {
     let people          = Arc::new(elodyne_memory::PersonStore::new(surreal.clone()));
     let activity        = Arc::new(elodyne_memory::ActivityStore::new(surreal.clone()));
     let reviews         = Arc::new(elodyne_memory::ReviewStore::new(surreal.clone()));
-    let learnings       = Arc::new(elodyne_memory::AgentLearningsStore::new(surreal.clone()));
     let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal.clone()));
-    let work_sessions   = Arc::new(elodyne_memory::WorkSessionStore::new(surreal.clone()));
 
     let state = AppState {
         db: surreal,
@@ -90,9 +86,7 @@ async fn main() -> anyhow::Result<()> {
         activity,
         reviews,
         git_import_lock: Arc::new(tokio::sync::Mutex::new(())),
-        learnings,
         users: users_store,
-        work_sessions,
         user_id,
         mcp_sessions:   mcp_sse::new_sessions(),
         canvas_channel: canvas::new_canvas_channel(),
@@ -116,14 +110,10 @@ async fn main() -> anyhow::Result<()> {
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::PUT, Method::OPTIONS])
         .allow_headers(tower_http::cors::Any);
 
-    // Clone before state is consumed by the router.
-    let ws_store_ttl = Arc::clone(&state.work_sessions);
-
     let app = Router::new()
         // Health + system info
         .route("/api/v1/health",       get(health))
         .route("/api/v1/system/info",  get(system_info))
-        // Knowledge graph
         // Projects (master)
         .route("/api/v1/projects",                 get(projects::list).post(projects::create))
         .route("/api/v1/projects/resolve",         post(projects::resolve))
@@ -148,18 +138,8 @@ async fn main() -> anyhow::Result<()> {
         // MCP SSE transport
         .route("/api/v1/mcp/sse",                         get(mcp_sse::mcp_sse_handler))
         .route("/api/v1/mcp/messages",                    post(mcp_sse::mcp_messages_handler).layer(DefaultBodyLimit::max(256 * 1024)))
-        // Claude Code hooks (SessionStart/PostToolUse/SessionEnd)
+        // Claude Code hook (SessionStart briefing)
         .route("/api/v1/hooks/session-start",             post(hooks::session_start))
-        .route("/api/v1/hooks/post-tool-use",             post(hooks::post_tool_use))
-        .route("/api/v1/hooks/session-end",               post(hooks::session_end))
-        // Agent learnings
-        .route("/api/v1/learnings",                       get(learnings::list).post(learnings::create))
-        .route("/api/v1/learnings/search",                get(learnings::search))
-        .route("/api/v1/learnings/{id}",                  patch(learnings::update).delete(learnings::delete))
-        // Work sessions (agent work log)
-        .route("/api/v1/work-sessions",            get(work_sessions::list).post(work_sessions::create))
-        .route("/api/v1/work-sessions/{id}",       get(work_sessions::get_one).delete(work_sessions::delete))
-        .route("/api/v1/work-sessions/{id}/logs",  get(work_sessions::get_logs))
         // User profile + onboarding
         .route("/api/v1/user",                            get(users::get_user).post(users::create_user).patch(users::update_user))
         // App settings (embedding provider configuration)
@@ -177,22 +157,6 @@ async fn main() -> anyhow::Result<()> {
         .with_state(state);
 
     write_mcp_config(port);
-
-    // Background job: close work sessions inactive for more than 30 minutes.
-    {
-        let ws_store = ws_store_ttl;
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(300));
-            loop {
-                interval.tick().await;
-                match ws_store.expire_inactive(30).await {
-                    Ok(0)  => {}
-                    Ok(n)  => tracing::info!(count = n, "TTL: closed inactive work sessions"),
-                    Err(e) => tracing::warn!(error = %e, "TTL: expire_inactive failed"),
-                }
-            }
-        });
-    }
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     tracing::info!(addr = %addr, "listening");

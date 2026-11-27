@@ -252,7 +252,6 @@ pub async fn delete(
     match state.projects.delete(&id).await {
         Ok(true) => {
             broadcast_data_changed(&state.canvas_channel, "projects");
-            broadcast_data_changed(&state.canvas_channel, "learnings");
             (StatusCode::NO_CONTENT, "").into_response()
         }
         Ok(false) => (

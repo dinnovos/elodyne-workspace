@@ -55,8 +55,8 @@ pub fn new_pending_layout() -> PendingLayout {
 ///
 /// Single entry point for cross-resource notifications — call from anywhere
 /// after a mutation so widgets refresh without polling. The `resource` value
-/// is delivered verbatim to the frontend (e.g. "knowledge",
-/// "learnings", "*"); widgets choose whether to react.
+/// is delivered verbatim to the frontend (e.g. "memory",
+/// "projects", "*"); widgets choose whether to react.
 ///
 /// Returns the number of clients that received the message; 0 means no
 /// frontend was connected (the mutation still succeeded).
@@ -74,7 +74,7 @@ pub fn broadcast_data_changed(channel: &CanvasChannel, resource: &str) -> usize 
 ///
 /// Sends an `agent.activity` event so the frontend can render a discreet
 /// notification chip. Use for user-visible side effects of MCP tools, e.g.
-/// "Claude saved a learning", "Claude deleted a knowledge node". The payload
+/// "Claude added a review item". The payload
 /// shape is intentionally minimal — extra context goes in the `detail` field.
 pub fn broadcast_agent_activity(
     channel:    &CanvasChannel,

@@ -230,78 +230,6 @@ DEFINE INDEX as_user_idx ON TABLE app_settings FIELDS user_id UNIQUE;
 ";
 
 // ---------------------------------------------------------------------------
-// Schema SQL — agent learnings (referencing projects via project_id)
-// ---------------------------------------------------------------------------
-
-const AGENT_LEARNINGS_SCHEMA: &str = "
-DEFINE TABLE agent_learnings SCHEMAFULL;
-DEFINE FIELD user_id    ON TABLE agent_learnings TYPE string;
-DEFINE FIELD content    ON TABLE agent_learnings TYPE string;
-DEFINE FIELD category   ON TABLE agent_learnings TYPE string;
-DEFINE FIELD scope      ON TABLE agent_learnings TYPE string;
-DEFINE FIELD project_id ON TABLE agent_learnings TYPE option<string>;
-DEFINE FIELD agent_name ON TABLE agent_learnings TYPE string;
-DEFINE FIELD created_at ON TABLE agent_learnings TYPE datetime;
-
-DEFINE INDEX al_user_idx    ON TABLE agent_learnings FIELDS user_id;
-DEFINE INDEX al_scope_idx   ON TABLE agent_learnings FIELDS user_id, scope;
-DEFINE INDEX al_project_idx ON TABLE agent_learnings FIELDS project_id;
-DEFINE INDEX al_cat_idx     ON TABLE agent_learnings FIELDS category;
-
-DEFINE ANALYZER al_analyzer TOKENIZERS class FILTERS lowercase, ascii;
-DEFINE INDEX al_content_fts ON TABLE agent_learnings
-    FIELDS content SEARCH ANALYZER al_analyzer BM25;
-";
-
-// ---------------------------------------------------------------------------
-// Schema SQL — work sessions (agent work log per project)
-// ---------------------------------------------------------------------------
-
-const WORK_SESSIONS_SCHEMA: &str = "
-DEFINE TABLE work_sessions SCHEMAFULL;
-DEFINE FIELD user_id          ON TABLE work_sessions TYPE string;
-DEFINE FIELD project_id       ON TABLE work_sessions TYPE option<string>;
-DEFINE FIELD agent_name       ON TABLE work_sessions TYPE string;
-DEFINE FIELD agent_session_id ON TABLE work_sessions TYPE option<string>;
-DEFINE FIELD agent_model      ON TABLE work_sessions TYPE option<string>;
-DEFINE FIELD status           ON TABLE work_sessions TYPE string DEFAULT 'in_progress';
-DEFINE FIELD summary          ON TABLE work_sessions TYPE option<string>;
-DEFINE FIELD created_at       ON TABLE work_sessions TYPE datetime;
-DEFINE FIELD last_activity_at ON TABLE work_sessions TYPE datetime;
-DEFINE FIELD completed_at     ON TABLE work_sessions TYPE option<datetime>;
-
-DEFINE INDEX ws_user_idx              ON TABLE work_sessions FIELDS user_id;
-DEFINE INDEX ws_project_idx           ON TABLE work_sessions FIELDS project_id;
-DEFINE INDEX ws_agent_session_idx     ON TABLE work_sessions FIELDS agent_session_id;
-DEFINE INDEX ws_status_idx            ON TABLE work_sessions FIELDS user_id, status;
-DEFINE INDEX ws_last_activity_idx     ON TABLE work_sessions FIELDS status, last_activity_at;
-DEFINE INDEX ws_created_idx           ON TABLE work_sessions FIELDS user_id, created_at;
-DEFINE INDEX ws_user_project_idx      ON TABLE work_sessions FIELDS user_id, project_id, created_at;
-
-DEFINE ANALYZER ws_analyzer TOKENIZERS class FILTERS lowercase, ascii;
-DEFINE INDEX ws_summary_fts ON TABLE work_sessions
-    FIELDS summary SEARCH ANALYZER ws_analyzer BM25;
-";
-
-const WORK_SESSION_LOGS_SCHEMA: &str = "
-DEFINE TABLE work_session_logs SCHEMAFULL;
-DEFINE FIELD session_id    ON TABLE work_session_logs TYPE string;
-DEFINE FIELD user_id       ON TABLE work_session_logs TYPE string;
-DEFINE FIELD tool_name     ON TABLE work_session_logs TYPE string;
-DEFINE FIELD file_path     ON TABLE work_session_logs TYPE option<string>;
-DEFINE FIELD command       ON TABLE work_session_logs TYPE option<string>;
-DEFINE FIELD count         ON TABLE work_session_logs TYPE int DEFAULT 1;
-DEFINE FIELD exit_code     ON TABLE work_session_logs TYPE option<int>;
-DEFINE FIELD duration_ms   ON TABLE work_session_logs TYPE option<int>;
-DEFINE FIELD error_message ON TABLE work_session_logs TYPE option<string>;
-DEFINE FIELD created_at    ON TABLE work_session_logs TYPE datetime;
-
-DEFINE INDEX wsl_session_idx      ON TABLE work_session_logs FIELDS session_id;
-DEFINE INDEX wsl_session_time_idx ON TABLE work_session_logs FIELDS session_id, created_at;
-DEFINE INDEX wsl_user_idx         ON TABLE work_session_logs FIELDS user_id;
-";
-
-// ---------------------------------------------------------------------------
 // Schema SQL — users (single-user profile + onboarding)
 // ---------------------------------------------------------------------------
 
@@ -350,16 +278,13 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
             MemoryError::Storage(msg)
         })?;
 
-    let schemas: [(&str, &str); 10] = [
+    let schemas: [(&str, &str); 7] = [
         ("project", PROJECT_SCHEMA),
         ("project memory", MODEL_SCHEMA),
         ("canvas_settings", CANVAS_SETTINGS_SCHEMA),
         ("activity", ACTIVITY_SCHEMA),
         ("review", REVIEW_SCHEMA),
         ("app_settings", APP_SETTINGS_SCHEMA),
-        ("agent_learnings", AGENT_LEARNINGS_SCHEMA),
-        ("work_sessions", WORK_SESSIONS_SCHEMA),
-        ("work_session_logs", WORK_SESSION_LOGS_SCHEMA),
         ("users", USERS_SCHEMA),
     ];
     for (name, sql) in schemas {
