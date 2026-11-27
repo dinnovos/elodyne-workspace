@@ -98,40 +98,16 @@ pub fn server_url(port: u16) -> String {
 // Hook command builders — one per event type
 // ---------------------------------------------------------------------------
 
+/// SessionStart only runs `command` hooks (not `http`), so the hook is one `curl` call — curl
+/// ships with Windows 10+, macOS and Linux. It forwards Claude Code's event JSON on stdin and
+/// prints the server's answer, already in Claude Code's hook output format. When Elodyne is
+/// not running the call fails quietly and the session starts without the briefing.
 fn build_session_start_cmd(project: &Project, server_url: &str) -> String {
-    #[cfg(windows)]
-    {
-        // Reads stdin (Claude Code sends {session_id, transcript_path}), merges project_id,
-        // POSTs to session-start, and writes additionalContext to stdout for context injection.
-        format!(
-            "powershell -NonInteractive -Command \
-             \"try{{$b=[Console]::In.ReadToEnd();\
-             $d=if($b){{$b|ConvertFrom-Json}}else{{[pscustomobject]@{{}}}};\
-             $d|Add-Member -NotePropertyName project_id -NotePropertyValue '{pid}' -Force;\
-             $r=Invoke-RestMethod -Method POST \
-             -Uri '{url}/api/v1/hooks/session-start' \
-             -ContentType 'application/json' \
-             -Body ($d|ConvertTo-Json -Compress) -TimeoutSec 5;\
-             if($r.additionalContext){{Write-Output $r.additionalContext}}}}catch{{}}\"",
-            pid = project.id,
-            url = server_url,
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        // Reads stdin, merges project_id, POSTs, prints additionalContext to stdout.
-        format!(
-            "python3 -c \"import sys,json,urllib.request as u;\
-             b=sys.stdin.buffer.read();\
-             d=json.loads(b) if b else {{}};\
-             d['project_id']='{pid}';\
-             q=u.Request('{url}/api/v1/hooks/session-start',json.dumps(d).encode(),{{'Content-Type':'application/json'}});\
-             r=json.loads(u.urlopen(q,timeout=5).read());\
-             print(r.get('additionalContext') or '',end='')\" 2>/dev/null",
-            pid = project.id,
-            url = server_url,
-        )
-    }
+    format!(
+        "curl -sf --max-time 5 -X POST -H \"Content-Type: application/json\" --data-binary @- \
+         \"{server_url}/api/v1/hooks/session-start?project_id={pid}\" || exit 0",
+        pid = project.id,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -430,6 +406,21 @@ mod install_tests {
 
     async fn read(path: &Path) -> Value {
         serde_json::from_str(&tokio::fs::read_to_string(path).await.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_session_start_hook_is_one_curl_call() {
+        let project = Project {
+            id: "p-1".into(), user_id: "u".into(), name: "Acme".into(), color: "#000".into(),
+            path: Some("D:/work/acme".into()), roots: Vec::new(), description: None, stack: None,
+            conventions: None, created_at: String::new(), updated_at: String::new(),
+        };
+        let hooks = build_hook_config(&project, "http://localhost:3335");
+        let cmd = hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"].as_str().unwrap();
+        assert!(cmd.starts_with("curl ") && cmd.ends_with("|| exit 0"), "{cmd}");
+        assert!(cmd.contains("http://localhost:3335/api/v1/hooks/session-start?project_id=p-1"));
+        assert!(!cmd.contains("powershell") && !cmd.contains("python"));
+        assert!(is_elodyne_hook_group(&hooks["hooks"]["SessionStart"][0]), "reinstalls recognise it");
     }
 
     #[tokio::test]

@@ -1,16 +1,18 @@
 // Claude Code hook endpoint.
 //
-//   POST /api/v1/hooks/session-start   — Claude Code SessionStart
+//   POST /api/v1/hooks/session-start[?project_id=<id>]   — Claude Code SessionStart
 //
-// Answers with the project briefing Claude Code injects as context: the project, its
-// lessons and active decisions, the latest conversation summaries and what waits in the
-// review inbox. Nothing is recorded: what an agent did lives in its conversation summary,
-// saved as a Source of subtype conversation.
+// Claude Code runs SessionStart hooks only as commands, so the installed hook is a `curl`
+// that forwards the event JSON here (see `agent_config::build_session_start_cmd`). The answer
+// is already in Claude Code's hook output format: the project briefing as
+// `hookSpecificOutput.additionalContext` — the project, its lessons and active decisions, the
+// latest conversation summaries and what waits in the review inbox. An empty answer adds
+// nothing. Nothing is recorded here.
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::response::Json;
-use serde::{Deserialize, Serialize};
+use axum::response::{IntoResponse, Json, Response};
+use serde::Deserialize;
 
 use elodyne_memory::{Entity, EntityFilter, Project, ProjectRef};
 
@@ -19,83 +21,106 @@ use crate::state::AppState;
 
 /// How many conversation summaries the briefing shows.
 const RECENT_CONVERSATIONS: usize = 3;
+/// Claude Code caps a hook's additionalContext at 10,000 characters.
+const MAX_BRIEFING_CHARS: usize = 9_500;
 
-#[derive(Debug, Deserialize)]
+/// The SessionStart event Claude Code sends (only the fields used here).
+#[derive(Debug, Default, Deserialize)]
 pub struct SessionStartRequest {
-    /// Absolute path of the project being worked on.
+    /// The folder the session runs in.
     #[serde(default)]
-    pub project_path: Option<String>,
-    /// Direct project UUID — takes priority over path resolution when provided.
-    /// The hook command embeds this so resolution doesn't require $PWD expansion.
+    pub cwd: Option<String>,
+    /// startup, resume, clear, compact or fork.
     #[serde(default)]
-    pub project_id: Option<String>,
-    /// Agent identifier, e.g. "claude".
-    #[serde(default)]
-    pub agent: Option<String>,
-    /// External session_id provided by the agent hook runtime (logged only).
+    pub source: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,
+    /// Kept for hooks installed by older versions, which sent the project in the body.
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub project_path: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct SessionStartResponse {
-    #[serde(rename = "additionalContext", skip_serializing_if = "Option::is_none")]
-    pub additional_context: Option<String>,
+#[derive(Debug, Deserialize)]
+pub struct SessionStartQuery {
+    /// Embedded in the installed hook, so the project never depends on the folder.
+    pub project_id: Option<String>,
 }
 
 pub async fn session_start(
     State(state): State<AppState>,
-    Json(req): Json<SessionStartRequest>,
-) -> Result<Json<SessionStartResponse>, (StatusCode, Json<serde_json::Value>)> {
-    tracing::info!(
-        agent        = ?req.agent,
-        session_id   = ?req.session_id,
-        project_id   = ?req.project_id,
-        project_path = ?req.project_path,
-        "session-start hook received"
-    );
+    Query(query): Query<SessionStartQuery>,
+    body: Option<Json<SessionStartRequest>>,
+) -> Response {
+    let req = body.map(|Json(b)| b).unwrap_or_default();
+    let project_id = query.project_id.clone().filter(|s| !s.is_empty())
+        .or_else(|| req.project_id.clone().filter(|s| !s.is_empty()));
+    tracing::info!(session_id = ?req.session_id, source = ?req.source, ?project_id, cwd = ?req.cwd,
+        "session-start hook received");
 
-    let project_id = resolve_project(&state, &req).await;
-    let Some(pid) = project_id.as_deref() else {
-        return Ok(Json(SessionStartResponse { additional_context: None }));
+    let pid = match project_id {
+        Some(id) => id,
+        None => match resolve_project(&state, req.cwd.as_deref().or(req.project_path.as_deref())).await {
+            Some(id) => id,
+            None => return StatusCode::NO_CONTENT.into_response(),
+        },
     };
 
     let (project, lessons, decisions, conversations, open_reviews) = tokio::join!(
-        async { state.projects.get(pid).await.ok().flatten() },
-        active_entities(&state, pid, "lesson"),
-        active_entities(&state, pid, "decision"),
-        recent_conversations(&state, pid),
-        state.reviews.count_open(&state.user_id, pid),
+        async { state.projects.get(&pid).await.ok().flatten() },
+        active_entities(&state, &pid, "lesson"),
+        active_entities(&state, &pid, "decision"),
+        recent_conversations(&state, &pid),
+        state.reviews.count_open(&state.user_id, &pid),
     );
     let Some(project) = project else {
-        return Ok(Json(SessionStartResponse { additional_context: None }));
+        return StatusCode::NO_CONTENT.into_response();
     };
-    let lessons = lessons.map_err(|e| {
-        tracing::error!(error = %e, "failed to list lessons for session-start");
-        (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e.to_string() })))
-    })?;
+    if let Err(e) = &lessons {
+        tracing::warn!(error = %e, "session-start: could not list lessons");
+    }
 
-    let context = build_briefing(
+    let briefing = build_briefing(
         &project,
-        &lessons,
+        &lessons.unwrap_or_default(),
         &decisions.unwrap_or_default(),
         &conversations,
         open_reviews.unwrap_or(0),
     );
-    Ok(Json(SessionStartResponse { additional_context: Some(context) }))
+    Json(serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": cap(briefing),
+        }
+    })).into_response()
 }
 
-/// The project the session runs in, using the best hint available: the id embedded in the
-/// hook command, then the folder (longest prefix), then the folder's name as a project name.
-async fn resolve_project(state: &AppState, req: &SessionStartRequest) -> Option<String> {
-    if let Some(pid) = req.project_id.as_deref().filter(|s| !s.is_empty()) {
-        return Some(pid.to_string());
+/// Keeps the briefing under Claude Code's limit, cutting at a line and saying where the rest is.
+fn cap(text: String) -> String {
+    if text.chars().count() <= MAX_BRIEFING_CHARS {
+        return text;
     }
-    let raw_path = req.project_path.as_deref()?;
-    if let Ok(id) = state.projects.resolve(ProjectRef::Path(raw_path), &state.user_id).await {
+    let mut out = String::new();
+    for line in text.lines() {
+        if out.chars().count() + line.chars().count() + 1 > MAX_BRIEFING_CHARS - 100 {
+            break;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str("… (more in Elodyne: entity_find)");
+    out
+}
+
+/// The project of a folder: the project whose folder contains it (longest prefix), else a
+/// project named like the folder.
+async fn resolve_project(state: &AppState, folder: Option<&str>) -> Option<String> {
+    let folder = folder?;
+    if let Ok(id) = state.projects.resolve(ProjectRef::Path(folder), &state.user_id).await {
         return Some(id);
     }
-    let name_hint = raw_path.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+    let name_hint = folder.replace('\\', "/").trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
     if name_hint.is_empty() {
         return None;
     }
@@ -174,5 +199,19 @@ fn excerpt(entity: &Entity) -> String {
         format!("{}…", line.chars().take(160).collect::<String>())
     } else {
         line.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cap;
+
+    #[test]
+    fn a_long_briefing_stays_under_claude_codes_limit() {
+        let long: Vec<String> = (0..2_000).map(|i| format!("- decision {i}: a reason in a few words")).collect();
+        let out = cap(long.join("\n"));
+        assert!(out.chars().count() <= 10_000, "{} chars", out.chars().count());
+        assert!(out.ends_with("(more in Elodyne: entity_find)"));
+        assert_eq!(cap("short".to_string()), "short");
     }
 }

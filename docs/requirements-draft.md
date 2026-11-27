@@ -192,8 +192,11 @@ now ship skills (Skills extension, beta since 2026-11-24, requires spec 2026-07-
 per-request `_meta`), also answering the older `initialize` handshake because some Claude
 Code sessions still use the previous runtime. The legacy SSE transport is removed. Written by
 hand: the protocol is now simpler than the current SSE code, and the Rust SDK supports this
-revision only in beta. Claude Code hooks become `type: http` hooks pointing at elodyne-core,
-installed by the app when a project is created (no scripts, no agent call).
+revision only in beta. The SessionStart hook is a single `curl` command that forwards Claude
+Code's event to elodyne-core and prints its answer in the hook output format; it is installed
+by the app when a project is created (no scripts, no agent call). An `http` hook was the plan,
+but Claude Code runs SessionStart hooks only as `command` or `mcp_tool`, and `mcp_tool` is
+skipped at launch.
 
 **The 12 tools.**
 
