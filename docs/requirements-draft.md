@@ -166,35 +166,56 @@ Example of the question "why was X changed on this screen?": find the screen Com
 follow `affects` to the Decisions, `came from` to the Source (meeting), `decided by` to the
 Person, and list the commits whose files match the screen's anchors.
 
-### 4.5 MCP surface — agreed direction (17 tools, down from 44)
+### 4.5 How Claude reaches Elodyne — agreed (2026-11-26)
 
-The agent interface must be small and uniform so Claude uses it well: few tools, names that
-say what they do, short descriptions, compact answers. Entities and relations are generic, so
-a new type never needs a new tool.
+Researched against the current Claude Code (2.1.332) and MCP (spec 2026-07-28) behaviour:
+Claude Code defers MCP tools (at session start the model sees only tool names and the server
+instructions, capped at 4,096 characters; descriptions load on demand), and an MCP server can
+now ship skills (Skills extension, beta since 2026-11-24, requires spec 2026-07-28).
 
-| Tool | What it does |
-|---|---|
-| `entity_save` | Create or update any entity (type, subtype, title, summary, fields, origin). Optional inline `links`. Warns about a similar existing item instead of duplicating. `confirmed=false` (or a doubtful item) also lands in the review inbox |
-| `entity_find` | Search text and/or filter by type, subtype, status, project, component, person, date, unconfirmed |
-| `entity_get` | One entity with its connections grouped by relation (and its commits when it is a component or a person) |
-| `entity_trace` | Follow connections from an entity or a component: the decisions with their reasons, the sources they came from, the people, the commits. Answers "why was X changed?" |
-| `entity_delete` | Archive or delete an entity |
-| `relation_add` / `relation_remove` | Connect or disconnect two things (entities or commits), with who asserted it and confirmed/suggested |
-| `catalog_list` / `catalog_add` | See the entity types, subtypes and relation types; add one (name and description required) |
-| `review_list` | What waits for the user in the review inbox |
-| `commit_list` | Commits of a project filtered by person, component, date; imports on demand |
-| `project_list` / `project_save` / `project_delete` / `project_setup` | Projects and their folders (`project_save` takes the folder list); `project_setup` installs the Claude Code hooks and context |
-| `session_save` | End-of-session summary, stored as a Source of subtype conversation |
-| `canvas_open_project` | Show a project's desktop |
+**Three layers, each with one job.**
 
-Folded into the generic tools (no tool of their own): people and their identities, modules and
-components with their anchors, learnings (Lesson), sessions beyond saving the summary
-(Source), questions (Open question).
+1. **Server instructions — the map** (under 4,000 characters). What Elodyne is for, when to
+   look in it ("before answering why / who / when about this project"), which skills exist, and
+   the minimum rules so Elodyne still works where skills are not available.
+2. **Tools — actions on data**, short descriptions, compact answers with names rather than raw
+   ids, errors that say how to fix the call. Read-only tools are marked `readOnlyHint` (Claude
+   runs them in parallel); `entity_save` and `entity_find` carry `anthropic/alwaysLoad`.
+3. **Skills — the workflows**: register a source (meeting, email, document → decisions, tasks,
+   errors, people, with save policy C), answer "why did X change?", save a decision, work
+   through the review inbox. Written once and delivered two ways: over MCP where the account
+   allows it (Pro/Max/Ultra, or Team/Enterprise when the organisation enables it; not in
+   `claude -p`), and as local skill files otherwise. The content is the same.
 
-Removed: `terminal_exec` (Claude Code already has a shell; it is an unnecessary attack
-surface), and the canvas tools that reorganised widgets (`canvas_get_state`,
-`canvas_set_layout`, `canvas_send_event`): the app has three widgets and presence comes from
-hooks. Both removals are proposals to confirm with the owner.
+**Transport.** One `POST /mcp` endpoint speaking 2026-07-28 (stateless, `server/discover`,
+per-request `_meta`), also answering the older `initialize` handshake because some Claude
+Code sessions still use the previous runtime. The legacy SSE transport is removed. Written by
+hand: the protocol is now simpler than the current SSE code, and the Rust SDK supports this
+revision only in beta. Claude Code hooks become `type: http` hooks pointing at elodyne-core,
+installed by the app when a project is created (no scripts, no agent call).
+
+**The 12 tools.**
+
+| Tool | What it does | Kind |
+|---|---|---|
+| `entity_save` | Create or update any entity, optionally connecting it in the same call. Warns about a similar existing item instead of duplicating. Doubtful items land in the review inbox. Also moves a person's identity | write · always loaded |
+| `entity_find` | Search text; filter by type, subtype, status, person, component, date, unconfirmed | read · always loaded |
+| `entity_get` | One entity with its connections; `depth` follows the chain (decisions and reasons, sources, people, commits) to answer "why did X change?" | read |
+| `entity_delete` | Archive by default; a hard delete always asks the user | write · destructive |
+| `entity_link` | Connect or disconnect two things (entities or commits), or confirm a suggested connection | write |
+| `catalog_list` | Entity and relation types | read |
+| `catalog_add` | Add a type (name and description required) | write |
+| `review_list` | What waits in the review inbox | read |
+| `review_resolve` | Accept, reject or re-place an inbox item | write |
+| `commit_list` | Commits filtered by person, component, date | read |
+| `project_list` | Projects and their folders | read |
+| `project_save` | Create or update a project and its folders | write |
+
+Gone from the agent surface: `entity_trace` (now `entity_get` with `depth`),
+`relation_add`/`relation_remove` (now `entity_link`), `session_save` (an `entity_save` of a
+Source of subtype conversation), `project_delete` (app only), `project_setup` (the app does it
+when a project is created, with a reinstall button in Settings), `canvas_open_project`,
+`terminal_exec` and the canvas layout tools.
 
 ## 5. Views — open
 

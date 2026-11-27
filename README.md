@@ -167,7 +167,7 @@ Opacity of glass panels is adjustable (0–100 %) via the QuickBar settings.
 ## MCP tools
 
 Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 30 tools while the project memory moves to its new model
-(see `docs/requirements-draft.md` §4.5 for the 17-tool surface that replaces them):
+(see `docs/requirements-draft.md` §4.5 for the 12-tool surface that replaces them):
 
 | Group | Tools |
 |-------|-------|
