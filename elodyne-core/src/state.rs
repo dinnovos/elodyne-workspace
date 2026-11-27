@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use elodyne_memory::{
     ActivityStore, AgentLearningsStore, AppSettingsStore, ReviewStore, CanvasSettingsStore, EmbeddingProvider,
-    KnowledgeStore, ModuleStore, PersonStore, ProjectStore, SurrealDb, UserStore, WorkSessionStore,
+    ComponentStore, EntityStore, PersonStore, ProjectStore, SurrealDb, UserStore, WorkSessionStore,
 };
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
@@ -16,11 +16,12 @@ pub type ActiveEmbeddingProvider = Arc<RwLock<Option<Arc<dyn EmbeddingProvider>>
 #[derive(Clone)]
 pub struct AppState {
     pub db:                  SurrealDb,
-    pub store:               Arc<KnowledgeStore>,
+    /// The project memory: entities and relations.
+    pub entities:            Arc<EntityStore>,
     pub canvas_settings:     Arc<CanvasSettingsStore>,
     pub app_settings:        Arc<AppSettingsStore>,
     pub projects:            Arc<ProjectStore>,
-    pub modules:             Arc<ModuleStore>,
+    pub components:          Arc<ComponentStore>,
     pub people:              Arc<PersonStore>,
     pub activity:            Arc<ActivityStore>,
     pub reviews:             Arc<ReviewStore>,

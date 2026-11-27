@@ -166,13 +166,12 @@ Opacity of glass panels is adjustable (0–100 %) via the QuickBar settings.
 
 ## MCP tools
 
-Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 43 tools:
+Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 30 tools while the project memory moves to its new model
+(see `docs/requirements-draft.md` §4.5 for the 17-tool surface that replaces them):
 
 | Group | Tools |
 |-------|-------|
-| **Knowledge graph** | `knowledge_search` · `knowledge_read` · `knowledge_save` · `knowledge_update` · `knowledge_link` · `knowledge_unlink` · `knowledge_edges` · `knowledge_list` · `knowledge_delete` |
 | **Projects** | `project_list` · `project_create` · `project_update` · `project_delete` · `project_resolve` · `project_get_claude_md` · `project_setup_agents` · `project_folder_add` · `project_folder_update` · `project_folder_remove` |
-| **Modules** | `module_list` · `module_create` · `module_update` · `module_delete` |
 | **Activity from git** | `project_activity` · `project_git_refresh` |
 | **Review inbox** | `review_list` · `review_add` |
 | **People** | `person_list` · `person_upsert` |
@@ -180,9 +179,6 @@ Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 43 tools:
 | **Sessions** | `session_save` · `session_list` · `session_read` · `session_delete` |
 | **Canvas** | `canvas_get_state` · `canvas_set_layout` · `canvas_open_project` · `canvas_send_event` |
 | **Terminal** | `terminal_exec` |
-
-`knowledge_save` requires a `node_type`: `decision`, `idea`, `task` or `person`. Projects and
-modules have their own tools.
 
 ---
 
@@ -192,10 +188,9 @@ Base URL `http://localhost:3335`. Everything is local-only (loopback host check)
 
 | Area | Routes |
 |------|--------|
+| **Memory** | `POST /api/v1/entities` — save an entity (the app's terminal uses it to keep an idea) |
 | **Health** | `GET /api/v1/health` · `GET /api/v1/system/info` |
-| **Knowledge** | `/api/v1/knowledge/nodes` (+ `/{id}`, `/{id}/edges`, `/{id}/backlinks`) · `/links` · `/search` · `/graph` · `/graph/{id}/local` · `/stats` · `/tree` |
 | **Projects** | `/api/v1/projects` (+ `/resolve`, `/{id}`, `/{id}/roots`, `/{id}/roots/{root_id}`) |
-| **Modules** | `/api/v1/projects/{id}/modules` · `/api/v1/modules/{id}` |
 | **Activity (git)** | `/api/v1/projects/{id}/activity` · `/activity/refresh` · `/branches` |
 | **Review inbox** | `/api/v1/projects/{id}/reviews` · `POST /api/v1/reviews/{id}/resolve` |
 | **People** | `/api/v1/people` · `/api/v1/people/{id}` |
@@ -419,9 +414,8 @@ crates/
 elodyne-core/
   src/
     routes/
-      knowledge.rs        — Knowledge graph REST API
+      entities.rs         — Project memory REST API (used by the app)
       projects.rs         — Projects and their folders
-      modules.rs          — Modules
       activity.rs         — Git import and activity API
       reviews.rs          — Review inbox
       people.rs           — People

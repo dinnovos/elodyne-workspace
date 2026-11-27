@@ -4,7 +4,7 @@
 //   POST /api/v1/reviews/{id}/resolve   {"action": "accept" | "dismiss", ...}
 //
 // Accepting applies the decision with the real stores:
-//   placement    → puts the node in modules ({"module_ids"}; defaults to what was suggested);
+//   placement    → connects the entity to components ({"component_ids"}; defaults to the suggestion);
 //   question     → just closes it.
 // Dismissing only closes the item.
 
@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use serde::Deserialize;
 
-use elodyne_memory::{MemoryError, NodePatch, ReviewItem, ReviewKind, ReviewState};
+use elodyne_memory::{Confirmation, MemoryError, NewRelation, ReviewItem, ReviewKind, ReviewState, KIND_COMMIT};
 
 use crate::routes::canvas::broadcast_data_changed;
 use crate::state::AppState;
@@ -70,8 +70,8 @@ pub async fn list(
 pub struct ResolveBody {
     /// "accept" or "dismiss".
     pub action:     String,
-    /// `placement`: modules to put the node in (defaults to the suggestion).
-    pub module_ids: Option<Vec<String>>,
+    /// `placement`: components to connect the entity to (defaults to the suggestion).
+    pub component_ids: Option<Vec<String>>,
 }
 
 fn payload_str<'a>(item: &'a ReviewItem, field: &str) -> Option<&'a str> {
@@ -84,31 +84,35 @@ async fn apply_accept(state: &AppState, item: &ReviewItem, body: &ResolveBody) -
     match item.kind {
         ReviewKind::Question => Ok(()),
         ReviewKind::Placement => {
-            let node_id = payload_str(item, "node_id").ok_or_else(|| invalid("item has no node_id"))?;
-            let node = state.store.get_node(node_id).await?
-                .ok_or_else(|| MemoryError::NotFound(format!("node '{node_id}' no longer exists")))?;
-
-            let module_refs: Vec<String> = body.module_ids.clone().unwrap_or_else(|| {
-                item.payload.get("suggested_module_ids")
+            let entity_id = payload_str(item, "entity_id").ok_or_else(|| invalid("item has no entity_id"))?;
+            let entity = state.entities.get(&state.user_id, entity_id).await?
+                .ok_or_else(|| MemoryError::NotFound(format!("'{entity_id}' no longer exists")))?;
+            let refs: Vec<String> = body.component_ids.clone().unwrap_or_else(|| {
+                item.payload.get("suggested_component_ids")
                     .and_then(|v| v.as_array())
                     .map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_string)).collect())
                     .unwrap_or_default()
             });
-            if module_refs.is_empty() {
-                return Err(invalid("choose a module to place it in, or dismiss the item"));
+            if refs.is_empty() {
+                return Err(invalid("choose a component to connect it to, or dismiss the item"));
             }
-
             // Resolve everything first so a bad reference changes nothing.
-            let module_ids = state.modules
-                .resolve_module_refs(&state.user_id, Some(&item.project_id), &module_refs).await?;
-
-            let mut all = node.module_ids.clone();
-            for m in module_ids {
-                if !all.contains(&m) {
-                    all.push(m);
-                }
+            let component_ids = state.components.resolve_refs(&state.user_id, &item.project_id, &refs).await?;
+            // `affects` when the catalog allows it for this kind, otherwise a loose `related_to`.
+            let affects = state.entities.catalog().relation_type("affects").await?
+                .is_some_and(|rt| rt.allows(&entity.kind, "component") && entity.kind != KIND_COMMIT);
+            for component in component_ids {
+                state.entities.add_relation(NewRelation {
+                    user_id: state.user_id.clone(),
+                    from: entity.id.clone(),
+                    to: component,
+                    relation: if affects { "affects" } else { "related_to" }.to_string(),
+                    asserted_by: "user".to_string(),
+                    asserted_by_name: None,
+                    confirmation: Confirmation::Confirmed,
+                    note: None,
+                }).await?;
             }
-            state.store.update_node(&node.id, NodePatch { module_ids: Some(all), ..Default::default() }).await?;
             Ok(())
         }
     }
@@ -140,8 +144,8 @@ pub async fn resolve(
     }
     match state.reviews.resolve(&state.user_id, &item.id, new_state).await {
         Ok(Some(done)) => {
-            // Placing a node changes the graph, not just the inbox.
-            for resource in [REVIEWS_RESOURCE, "knowledge"] {
+            // Placing an entity changes the memory, not just the inbox.
+            for resource in [REVIEWS_RESOURCE, "memory"] {
                 broadcast_data_changed(&state.canvas_channel, resource);
             }
             Json(serde_json::json!(done)).into_response()

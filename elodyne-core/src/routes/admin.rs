@@ -12,12 +12,17 @@ use crate::state::AppState;
 // NOTE: "users" is intentionally excluded from full wipe — deleting it triggers
 // the onboarding wizard on reload. Instead we reset the onboarding flag so it runs again.
 const TABLES: &[&str] = &[
+    "entity_relation",
+    "person_identity",
+    "entity",
+    "activity_event",
+    "git_branch",
+    "git_import_state",
+    "review_item",
     "work_session_logs",
     "work_sessions",
     "agent_learnings",
-    "links",
-    "knowledge_node",
-    "projects",
+    "project",
     "canvas_settings",
 ];
 

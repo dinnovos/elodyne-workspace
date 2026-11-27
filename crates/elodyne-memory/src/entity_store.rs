@@ -23,7 +23,7 @@ use surrealdb::sql::Datetime as SurrealDatetime;
 use uuid::Uuid;
 
 use crate::catalog::{CatalogStore, KIND_COMMIT};
-use crate::surreal_db::SurrealDb;
+use crate::surreal_db::{entity_vector_index_dim, rebuild_entity_vector_index, SurrealDb};
 use crate::error::MemoryError;
 
 pub const MAX_TITLE_LEN: usize = 200;
@@ -392,7 +392,7 @@ impl From<RelationRow> for Relation {
     }
 }
 
-const SELECT_ENTITY: &str = "SELECT *, meta::id(id) AS rid FROM entity";
+const SELECT_ENTITY: &str = "SELECT *, meta::id(id) AS rid OMIT embedding FROM entity";
 const SELECT_RELATION: &str = "SELECT *, meta::id(id) AS rid FROM entity_relation";
 
 // ---------------------------------------------------------------------------
@@ -400,13 +400,52 @@ const SELECT_RELATION: &str = "SELECT *, meta::id(id) AS rid FROM entity_relatio
 // ---------------------------------------------------------------------------
 
 pub struct EntityStore {
-    db:      SurrealDb,
-    catalog: CatalogStore,
+    db:         SurrealDb,
+    catalog:    CatalogStore,
+    /// Dimension of the active vector index, `None` while semantic search is off.
+    vector_dim: std::sync::Arc<tokio::sync::RwLock<Option<usize>>>,
 }
 
 impl EntityStore {
     pub fn new(db: SurrealDb) -> Self {
-        Self { catalog: CatalogStore::new(db.clone()), db }
+        Self { catalog: CatalogStore::new(db.clone()), db, vector_dim: std::sync::Arc::default() }
+    }
+
+    /// Makes sure the vector index exists for `dim`, reusing the one of a previous run.
+    pub async fn prepare_vector_index(&self, dim: usize) -> Result<(), MemoryError> {
+        let mut index_dim = self.vector_dim.write().await;
+        if *index_dim == Some(dim) {
+            return Ok(());
+        }
+        if entity_vector_index_dim(&self.db).await? != Some(dim) {
+            rebuild_entity_vector_index(&self.db, dim).await?;
+        }
+        *index_dim = Some(dim);
+        Ok(())
+    }
+
+    /// Drops every stored vector (they are not comparable across models) and rebuilds the
+    /// index for `dim`. Returns how many entities lost their vector.
+    pub async fn reset_vector_index(&self, dim: usize) -> Result<usize, MemoryError> {
+        #[derive(Deserialize)]
+        struct Count {
+            n: usize,
+        }
+        let mut index_dim = self.vector_dim.write().await;
+        // Inactive first: if anything below fails, nothing may keep assuming the old dimension.
+        *index_dim = None;
+        let mut res = self.db
+            .query(
+                "SELECT count() AS n FROM entity WHERE embedding != NONE GROUP ALL;
+                 UPDATE entity SET embedding = NONE WHERE embedding != NONE RETURN NONE;",
+            )
+            .await
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| storage("reset vector index failed", e))?;
+        let counts: Vec<Count> = res.take(0).map_err(|e| storage("reset vector index count", e))?;
+        rebuild_entity_vector_index(&self.db, dim).await?;
+        *index_dim = Some(dim);
+        Ok(counts.first().map_or(0, |c| c.n))
     }
 
     pub fn catalog(&self) -> &CatalogStore {
@@ -639,7 +678,7 @@ impl EntityStore {
         }
         let limit = filter.limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIST_LIMIT);
         let (select, order) = if text.is_some() {
-            ("SELECT *, meta::id(id) AS rid, search::score(1) + search::score(2) + search::score(3) AS _score FROM entity", "_score DESC")
+            ("SELECT *, meta::id(id) AS rid, search::score(1) + search::score(2) + search::score(3) AS _score OMIT embedding FROM entity", "_score DESC")
         } else {
             (SELECT_ENTITY, "updated_at DESC")
         };

@@ -17,8 +17,8 @@ use axum::response::Json;
 use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
-    KnowledgeNode, LearningFilter, NewWorkSession, NewWorkSessionLog,
-    NodeFilter, NodeType, Project, ProjectRef, SessionFilter, WorkSession,
+    Entity, EntityFilter, LearningFilter, NewWorkSession, NewWorkSessionLog,
+    Project, ProjectRef, SessionFilter, WorkSession,
 };
 
 use crate::state::AppState;
@@ -439,12 +439,12 @@ async fn fetch_project(state: &AppState, project_id: Option<&str>) -> Option<Pro
 }
 
 /// Active (non-superseded) decisions for the resolved project, newest first.
-async fn fetch_active_decisions(state: &AppState, project_id: Option<&str>) -> Vec<KnowledgeNode> {
+async fn fetch_active_decisions(state: &AppState, project_id: Option<&str>) -> Vec<Entity> {
     let Some(pid) = project_id else { return Vec::new() };
-    state.store.list_nodes(NodeFilter {
-        user_id:    Some(state.user_id.clone()),
+    state.entities.list(EntityFilter {
+        user_id:    state.user_id.clone(),
         project_id: Some(pid.to_string()),
-        node_type:  Some(NodeType::Decision.as_str().to_string()),
+        kind:       Some("decision".to_string()),
         status:     Some("active".to_string()),
         limit:      Some(50),
         ..Default::default()
@@ -467,7 +467,7 @@ fn build_briefing(
     agent:           &str,
     project:         &Option<Project>,
     learnings:       &[elodyne_memory::AgentLearning],
-    decisions:       &[KnowledgeNode],
+    decisions:       &[Entity],
     recent_sessions: &[WorkSession],
     map_summary:     Option<&str>,
 ) -> String {
@@ -522,9 +522,9 @@ fn build_briefing(
 
     if !decisions.is_empty() {
         let items: Vec<String> = decisions.iter().map(|d| {
-            match d.properties.get("rationale").and_then(|v| v.as_str()) {
-                Some(rationale) => format!("- {}: {}", d.title, rationale),
-                None            => format!("- {}", d.title),
+            match crate::agent_config::decision_reason(d) {
+                Some(reason) => format!("- {}: {}", d.title, reason),
+                None         => format!("- {}", d.title),
             }
         }).collect();
         sections.push(format!("[DECISIONS]\n{}", items.join("\n")));

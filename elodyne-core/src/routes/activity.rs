@@ -6,7 +6,7 @@
 //   GET  /api/v1/projects/{id}/branches          current branch heads, most recent first
 //
 // The import reads the project's primary folder (read-only, see `git_reader`), links each
-// commit to its author (a person, matched by email) and to the modules whose path globs it
+// commit to its author (a person, matched by email) and to the components whose anchors it
 // touches, and stores it as an activity event. Nobody has to do anything for their work to
 // show up. Direction: docs/requirements-draft.md.
 
@@ -116,7 +116,6 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
     let since_arg = since.to_rfc3339();
 
     let commits = git_reader::read_commits(&root, Some(&since_arg), MAX_COMMITS_PER_IMPORT).await?;
-    let matcher = state.modules.matcher(uid, project_id, &primary.id).await.map_err(|e| e.to_string())?;
 
     let mut people: HashMap<String, String> = HashMap::new();
     let mut person_for = async |name: &str, email: &str| -> Result<String, String> {
@@ -144,7 +143,6 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
             body:         truncate_chars(&c.body, MAX_BODY_CHARS),
             files:        c.files.iter().take(MAX_FILES_PER_EVENT).cloned().collect(),
             files_total:  c.files.len(),
-            module_ids:   matcher.modules_for(&c.files),
         });
     }
     state.activity.upsert_events(uid, project_id, &events).await.map_err(|e| e.to_string())?;
@@ -289,7 +287,8 @@ pub struct ActivityQuery {
     pub since:     Option<String>,
     pub until:     Option<String>,
     pub person_id: Option<String>,
-    pub module_id: Option<String>,
+    /// A component (id or name): only commits touching its anchors.
+    pub component_id: Option<String>,
     pub limit:     Option<usize>,
 }
 
@@ -334,6 +333,20 @@ pub(crate) async fn attach_people(
     }
 }
 
+/// The anchors of a component (id or name) as a filter on its project's commits, which come
+/// from the project's primary folder.
+pub(crate) async fn component_files(state: &AppState, project_id: &str, component: &str) -> Result<elodyne_memory::GlobSet, String> {
+    let project = state.projects.get(project_id).await.map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("project '{project_id}' not found"))?;
+    let ids = state.components.resolve_refs(&state.user_id, project_id, &[component.to_string()]).await
+        .map_err(|e| e.to_string())?;
+    let Some(primary) = project.roots.iter().find(|r| r.role == RootRole::Primary) else {
+        return Ok(elodyne_memory::GlobSet::empty());
+    };
+    let matcher = state.components.matcher(&state.user_id, project_id, &primary.id).await.map_err(|e| e.to_string())?;
+    Ok(ids.first().and_then(|id| matcher.set_for(id)).unwrap_or_else(elodyne_memory::GlobSet::empty))
+}
+
 /// GET /api/v1/projects/{id}/activity
 pub async fn list(State(state): State<AppState>, Path(id): Path<String>, Query(q): Query<ActivityQuery>) -> impl IntoResponse {
     if let Some(resp) = ensure_project(&state, &id).await {
@@ -347,8 +360,15 @@ pub async fn list(State(state): State<AppState>, Path(id): Path<String>, Query(q
         },
         None => None,
     };
+    let files_matching = match q.component_id.as_deref() {
+        Some(c) => match component_files(&state, &id, c).await {
+            Ok(set) => Some(set),
+            Err(e) => return error(StatusCode::NOT_FOUND, &e),
+        },
+        None => None,
+    };
     let filter = ActivityFilter {
-        since: q.since, until: q.until, author_emails, module_id: q.module_id, limit: q.limit,
+        since: q.since, until: q.until, author_emails, files_matching, limit: q.limit,
     };
     let mut events = match state.activity.list(&state.user_id, &id, filter).await {
         Ok(v) => v,

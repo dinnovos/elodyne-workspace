@@ -2,11 +2,11 @@
 //
 // Whatever Elodyne or Claude is not sure about waits here for one click from the user, instead
 // of being guessed into the map:
-//   - placement:    something Claude recorded without knowing which module it belongs to;
+//   - placement:    something Claude recorded without knowing which component it belongs to;
 //   - question:     anything else that needs the user's answer.
 //
-// The store only holds the items and their state. Applying a decision (placing a node in a
-// module) is orchestrated by the caller, which owns the other stores.
+// The store only holds the items and their state. Applying a decision (connecting an entity
+// to a component) is orchestrated by the caller, which owns the other stores.
 //
 // Direction: docs/requirements-draft.md.
 
@@ -86,7 +86,7 @@ pub struct ReviewItem {
     pub title:           String,
     pub detail:          String,
     /// Kind-specific data:
-    ///   `placement`    → `{ node_id, suggested_module_ids? }`
+    ///   `placement`    → `{ entity_id, suggested_component_ids? }`
     pub payload:         serde_json::Value,
     /// "user" or "agent" — who raised it (see `created_by_name`).
     pub created_by:      String,

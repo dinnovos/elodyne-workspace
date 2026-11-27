@@ -141,9 +141,9 @@ async fn activate(
     let vectors_still_valid = settings.active_fingerprint.as_deref() == Some(fingerprint.as_str())
         && settings.active_dimension == Some(dimension);
     if vectors_still_valid {
-        state.store.prepare_vector_index(dimension).await?;
+        state.entities.prepare_vector_index(dimension).await?;
     } else {
-        let cleared = state.store.reset_vector_index(dimension).await?;
+        let cleared = state.entities.reset_vector_index(dimension).await?;
         if cleared > 0 {
             tracing::warn!(
                 cleared,
@@ -188,7 +188,7 @@ pub async fn restore_embeddings_on_boot(state: &AppState) {
     let result = match (settings.active_fingerprint.as_deref(), settings.active_dimension) {
         (Some(active), Some(dim)) if active == fingerprint => {
             match elodyne_memory::restore_provider(config, dim) {
-                Ok(provider) => state.store.prepare_vector_index(dim).await.map(|()| provider),
+                Ok(provider) => state.entities.prepare_vector_index(dim).await.map(|()| provider),
                 Err(e) => Err(e),
             }
         }

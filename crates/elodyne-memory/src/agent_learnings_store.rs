@@ -2,10 +2,9 @@
 //
 // Distinct from user_learnings (interaction preferences) — these are
 // project-scoped technical learnings: conventions, patterns, errors, and
-// gotchas. Project *decisions* are NOT stored here — they live in the
-// knowledge graph as knowledge_node records with node_type='decision', so
-// they can be linked to their context and superseded without losing history
-// (see NodeType::Decision / RelationType::Supersedes in knowledge_store.rs).
+// gotchas. Project *decisions* are NOT stored here — they are entities of kind
+// `decision` in the project memory (entity_store), so they can be connected to their context
+// and replaced without losing history.
 //
 // Claude Code saves and queries learnings via MCP, and the session-start
 // hook injects them into each new session.

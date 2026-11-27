@@ -23,7 +23,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, Method};
 use axum::middleware;
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{get, patch, post, put};
 use tokio::sync::Semaphore;
 use tower_http::cors::CorsLayer;
 use tracing_subscriber::EnvFilter;
@@ -34,7 +34,7 @@ mod local_only;
 mod routes;
 mod state;
 
-use routes::{activity, admin, reviews, canvas, claude_integration, hooks, knowledge, learnings, mcp, mcp_sse, modules, people, projects, settings, terminal, users, work_sessions};
+use routes::{activity, admin, reviews, canvas, claude_integration, entities, hooks, learnings, mcp, mcp_sse, people, projects, settings, terminal, users, work_sessions};
 use state::AppState;
 
 #[tokio::main]
@@ -67,11 +67,11 @@ async fn main() -> anyhow::Result<()> {
     let surreal = elodyne_memory::open_surreal_connection(std::path::Path::new(&db_path)).await
         .map_err(|e| anyhow::anyhow!("failed to open SurrealDB at {db_path}: {e}"))?;
 
-    let store           = Arc::new(elodyne_memory::KnowledgeStore::new(surreal.clone()));
+    let entities        = Arc::new(elodyne_memory::EntityStore::new(surreal.clone()));
     let canvas_settings = Arc::new(elodyne_memory::CanvasSettingsStore::new(surreal.clone()));
     let app_settings    = Arc::new(elodyne_memory::AppSettingsStore::new(surreal.clone()));
     let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
-    let modules         = Arc::new(elodyne_memory::ModuleStore::new(surreal.clone(), (*store).clone()));
+    let components      = Arc::new(elodyne_memory::ComponentStore::new(surreal.clone()));
     let people          = Arc::new(elodyne_memory::PersonStore::new(surreal.clone()));
     let activity        = Arc::new(elodyne_memory::ActivityStore::new(surreal.clone()));
     let reviews         = Arc::new(elodyne_memory::ReviewStore::new(surreal.clone()));
@@ -81,11 +81,11 @@ async fn main() -> anyhow::Result<()> {
 
     let state = AppState {
         db: surreal,
-        store,
+        entities,
         canvas_settings,
         app_settings,
         projects,
-        modules,
+        components,
         people,
         activity,
         reviews,
@@ -124,24 +124,13 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/health",       get(health))
         .route("/api/v1/system/info",  get(system_info))
         // Knowledge graph
-        .route("/api/v1/knowledge/nodes",                 get(knowledge::list_nodes).post(knowledge::create_node))
-        .route("/api/v1/knowledge/nodes/{id}",             get(knowledge::get_node).patch(knowledge::update_node).delete(knowledge::archive_node))
-        .route("/api/v1/knowledge/nodes/{id}/edges",       get(knowledge::get_edges))
-        .route("/api/v1/knowledge/nodes/{id}/backlinks",   get(knowledge::get_backlinks))
-        .route("/api/v1/knowledge/links",                 post(knowledge::create_link))
-        .route("/api/v1/knowledge/links/{id}",             delete(knowledge::delete_link))
-        .route("/api/v1/knowledge/search",                get(knowledge::search_nodes))
-        .route("/api/v1/knowledge/graph",                 get(knowledge::get_full_graph))
-        .route("/api/v1/knowledge/graph/{id}/local",       get(knowledge::get_local_graph))
-        .route("/api/v1/knowledge/stats",                 get(knowledge::get_stats))
         // Projects (master)
         .route("/api/v1/projects",                 get(projects::list).post(projects::create))
         .route("/api/v1/projects/resolve",         post(projects::resolve))
         .route("/api/v1/projects/{id}",            get(projects::get).patch(projects::update).delete(projects::delete))
         .route("/api/v1/projects/{id}/roots",      get(projects::list_roots).post(projects::add_root))
         .route("/api/v1/projects/{id}/roots/{root_id}", axum::routing::patch(projects::update_root).delete(projects::remove_root))
-        .route("/api/v1/projects/{id}/modules",    get(modules::list).post(modules::create))
-        .route("/api/v1/modules/{id}",             axum::routing::patch(modules::update).delete(modules::delete))
+        .route("/api/v1/entities",                 post(entities::create))
         .route("/api/v1/people",                   get(people::list).post(people::create))
         .route("/api/v1/projects/{id}/activity",   get(activity::list))
         .route("/api/v1/projects/{id}/activity/refresh", post(activity::refresh))

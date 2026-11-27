@@ -28,12 +28,6 @@ pub(crate) async fn self_name(state: &AppState) -> String {
         .unwrap_or_else(|| DEFAULT_SELF_NAME.to_string())
 }
 
-/// Resolves an author reference to a person id (see `PersonStore::resolve_author`).
-pub(crate) async fn resolve_author_ref(state: &AppState, reference: &str) -> Result<String, MemoryError> {
-    let name = self_name(state).await;
-    state.people.resolve_author(&state.user_id, reference, &name).await
-}
-
 /// Looks up an existing person without creating one (for filters).
 pub(crate) async fn find_author_ref(state: &AppState, reference: &str) -> Result<Option<String>, MemoryError> {
     let name = self_name(state).await;

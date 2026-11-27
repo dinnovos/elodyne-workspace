@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use elodyne_memory::{AgentLearning, KnowledgeNode, Project};
+use elodyne_memory::{AgentLearning, Entity, Project};
 use serde_json::{json, Value};
 
 /// Claude Code's personal settings file, read on top of `settings.json` and not shared.
@@ -117,7 +117,7 @@ pub const PROJECT_MAP_RULES: &str = "Keeping the project map (part of normal wor
 pub fn build_context_file(
     project:    &Project,
     learnings:  &[AgentLearning],
-    decisions:  &[KnowledgeNode],
+    decisions:  &[Entity],
     server_url: &str,
 ) -> String {
     let slug = slugify(&project.name);
@@ -285,7 +285,14 @@ fn build_session_end_cmd(server_url: &str) -> String {
 const MAX_LEARNINGS_PER_CATEGORY: usize = 10;
 const MAX_FORMAT_LEARNINGS_CHARS: usize = 20_000;
 
-fn format_learnings(learnings: &[AgentLearning], decisions: &[KnowledgeNode]) -> String {
+/// Why a decision was taken: its `rationale` (or `reason`) field, else its summary.
+pub fn decision_reason(decision: &Entity) -> Option<String> {
+    ["rationale", "reason"].iter()
+        .find_map(|k| decision.fields.get(*k).and_then(|v| v.as_str()).map(str::to_string))
+        .or_else(|| Some(decision.summary.clone()).filter(|s| !s.trim().is_empty()))
+}
+
+fn format_learnings(learnings: &[AgentLearning], decisions: &[Entity]) -> String {
     let categories: &[(&str, &str)] = &[
         ("convention", "## Learned Conventions"),
         ("pattern",    "## Patterns"),
@@ -312,9 +319,9 @@ fn format_learnings(learnings: &[AgentLearning], decisions: &[KnowledgeNode]) ->
         let items: Vec<String> = decisions
             .iter()
             .take(MAX_LEARNINGS_PER_CATEGORY)
-            .map(|d| match d.properties.get("rationale").and_then(|v| v.as_str()) {
-                Some(rationale) => format!("- {}: {}", d.title, rationale),
-                None            => format!("- {}", d.title),
+            .map(|d| match decision_reason(d) {
+                Some(reason) => format!("- {}: {}", d.title, reason),
+                None         => format!("- {}", d.title),
             })
             .collect();
         sections.push(format!("## Key Decisions\n\n{}", items.join("\n")));

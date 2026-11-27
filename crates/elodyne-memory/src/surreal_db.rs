@@ -64,11 +64,9 @@ DEFINE FIELD title        ON TABLE activity_event TYPE string;
 DEFINE FIELD body         ON TABLE activity_event TYPE string DEFAULT '';
 DEFINE FIELD files        ON TABLE activity_event TYPE array<string> DEFAULT [];
 DEFINE FIELD files_total  ON TABLE activity_event TYPE int DEFAULT 0;
-DEFINE FIELD module_ids   ON TABLE activity_event TYPE array<string> DEFAULT [];
 DEFINE FIELD imported_at  ON TABLE activity_event TYPE datetime;
 DEFINE INDEX ae_author_idx       ON TABLE activity_event FIELDS project_id, author_email;
 DEFINE INDEX ae_project_time_idx ON TABLE activity_event FIELDS project_id, occurred_at;
-DEFINE INDEX ae_module_idx       ON TABLE activity_event FIELDS module_ids;
 
 DEFINE TABLE git_branch SCHEMAFULL;
 DEFINE FIELD user_id        ON TABLE git_branch TYPE string;
@@ -88,58 +86,6 @@ DEFINE FIELD project_id     ON TABLE git_import_state TYPE string;
 DEFINE FIELD last_import_at ON TABLE git_import_state TYPE option<datetime>;
 DEFINE FIELD last_fetch_at  ON TABLE git_import_state TYPE option<datetime>;
 DEFINE FIELD last_error     ON TABLE git_import_state TYPE option<string>;
-";
-
-// ---------------------------------------------------------------------------
-// Schema SQL — knowledge graph
-// ---------------------------------------------------------------------------
-
-const KNOWLEDGE_SCHEMA: &str = "
-DEFINE TABLE knowledge_node SCHEMAFULL;
-DEFINE FIELD title      ON TABLE knowledge_node TYPE string;
-DEFINE FIELD content    ON TABLE knowledge_node TYPE string;
-DEFINE FIELD node_type  ON TABLE knowledge_node TYPE string;
-DEFINE FIELD status     ON TABLE knowledge_node TYPE string DEFAULT 'active';
-DEFINE FIELD tags       ON TABLE knowledge_node TYPE array<string> DEFAULT [];
-DEFINE FIELD aliases    ON TABLE knowledge_node TYPE array<string> DEFAULT [];
-DEFINE FIELD properties ON TABLE knowledge_node FLEXIBLE TYPE object DEFAULT {};
-DEFINE FIELD embedding     ON TABLE knowledge_node TYPE option<array<float>>;
-DEFINE FIELD user_id       ON TABLE knowledge_node TYPE string;
-DEFINE FIELD project_id    ON TABLE knowledge_node TYPE option<string>;
-DEFINE FIELD parent_id     ON TABLE knowledge_node TYPE option<string>;
-DEFINE FIELD module_ids    ON TABLE knowledge_node TYPE array<string> DEFAULT [];
-DEFINE FIELD author_id     ON TABLE knowledge_node TYPE option<string>;
-DEFINE FIELD created_by      ON TABLE knowledge_node TYPE string DEFAULT 'user';
-DEFINE FIELD created_by_name ON TABLE knowledge_node TYPE option<string>;
-DEFINE FIELD agent_context   ON TABLE knowledge_node TYPE option<string>;
-DEFINE FIELD created_at    ON TABLE knowledge_node TYPE datetime;
-DEFINE FIELD updated_at    ON TABLE knowledge_node TYPE datetime;
-
-DEFINE INDEX kn_user_idx      ON TABLE knowledge_node FIELDS user_id;
-DEFINE INDEX kn_status_idx    ON TABLE knowledge_node FIELDS status;
-DEFINE INDEX kn_type_idx      ON TABLE knowledge_node FIELDS node_type;
-DEFINE INDEX kn_user_type_idx ON TABLE knowledge_node FIELDS user_id, node_type;
-DEFINE INDEX kn_user_stat_idx ON TABLE knowledge_node FIELDS user_id, status;
-DEFINE INDEX kn_tags_idx      ON TABLE knowledge_node FIELDS tags;
-DEFINE INDEX kn_project_idx   ON TABLE knowledge_node FIELDS project_id;
-DEFINE INDEX kn_parent_idx    ON TABLE knowledge_node FIELDS parent_id;
-DEFINE INDEX kn_module_idx    ON TABLE knowledge_node FIELDS module_ids;
-DEFINE INDEX kn_author_idx    ON TABLE knowledge_node FIELDS author_id;
-
-DEFINE ANALYZER kn_analyzer TOKENIZERS class FILTERS lowercase, ascii;
-DEFINE INDEX kn_title_fts   ON TABLE knowledge_node
-    FIELDS title   SEARCH ANALYZER kn_analyzer BM25 HIGHLIGHTS;
-DEFINE INDEX kn_content_fts ON TABLE knowledge_node
-    FIELDS content SEARCH ANALYZER kn_analyzer BM25 HIGHLIGHTS;
-
-DEFINE TABLE links SCHEMAFULL TYPE RELATION
-    FROM knowledge_node TO knowledge_node;
-DEFINE FIELD relation_type ON TABLE links TYPE string;
-DEFINE FIELD created_at    ON TABLE links TYPE datetime;
-DEFINE FIELD metadata      ON TABLE links FLEXIBLE TYPE object DEFAULT {};
-
-DEFINE INDEX links_type_idx ON TABLE links FIELDS relation_type;
-DEFINE INDEX links_out_idx  ON TABLE links FIELDS out;
 ";
 
 // ---------------------------------------------------------------------------
@@ -214,6 +160,7 @@ DEFINE FIELD created_by_name ON TABLE entity TYPE option<string>;
 DEFINE FIELD agent_context   ON TABLE entity TYPE option<string>;
 DEFINE FIELD created_at      ON TABLE entity TYPE datetime;
 DEFINE FIELD updated_at      ON TABLE entity TYPE datetime;
+DEFINE FIELD embedding       ON TABLE entity TYPE option<array<float>>;
 DEFINE INDEX ent_user_kind_idx ON TABLE entity FIELDS user_id, kind;
 DEFINE INDEX ent_project_idx   ON TABLE entity FIELDS project_id;
 DEFINE INDEX ent_title_idx     ON TABLE entity FIELDS user_id, project_id, kind, title_key;
@@ -403,8 +350,7 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
             MemoryError::Storage(msg)
         })?;
 
-    let schemas: [(&str, &str); 11] = [
-        ("knowledge", KNOWLEDGE_SCHEMA),
+    let schemas: [(&str, &str); 10] = [
         ("project", PROJECT_SCHEMA),
         ("project memory", MODEL_SCHEMA),
         ("canvas_settings", CANVAS_SETTINGS_SCHEMA),
@@ -439,41 +385,38 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
 const HNSW_MIN_DIM: usize = 32;
 const HNSW_MAX_DIM: usize = 4096;
 
-/// (Re)create the HNSW vector index on knowledge_node for the given embedding
-/// dimension. Called by KnowledgeStore when embeddings are first written.
-pub async fn rebuild_knowledge_vector_index(
-    db: &Surreal<Db>,
-    dim: usize,
-) -> Result<(), MemoryError> {
+/// (Re)creates the HNSW vector index on `entity.embedding` for the given dimension.
+pub async fn rebuild_entity_vector_index(db: &Surreal<Db>, dim: usize) -> Result<(), MemoryError> {
     if !(HNSW_MIN_DIM..=HNSW_MAX_DIM).contains(&dim) {
         return Err(MemoryError::Storage(format!(
             "invalid HNSW dimension {dim}: must be {HNSW_MIN_DIM}..={HNSW_MAX_DIM}"
         )));
     }
     let sql = format!(
-        "REMOVE INDEX IF EXISTS kn_vector_idx ON TABLE knowledge_node;
-         DEFINE INDEX kn_vector_idx ON TABLE knowledge_node FIELDS embedding
+        "REMOVE INDEX IF EXISTS ent_vector_idx ON TABLE entity;
+         DEFINE INDEX ent_vector_idx ON TABLE entity FIELDS embedding
              HNSW DIMENSION {dim} DIST COSINE EFC 150 M 12;"
     );
     db.query(&sql)
         .await
-        .map_err(|e| MemoryError::Storage(format!("rebuild knowledge vector index failed: {e}")))?;
+        .and_then(surrealdb::Response::check)
+        .map_err(|e| MemoryError::Storage(format!("rebuild entity vector index failed: {e}")))?;
     Ok(())
 }
 
-/// Dimension of the existing `kn_vector_idx` HNSW index, or `None` if it doesn't exist.
+/// Dimension of the existing `ent_vector_idx` HNSW index, or `None` if it doesn't exist.
 /// Lets a restart reuse the index built in a previous run instead of rebuilding it.
-pub async fn knowledge_vector_index_dim(db: &Surreal<Db>) -> Result<Option<usize>, MemoryError> {
+pub async fn entity_vector_index_dim(db: &Surreal<Db>) -> Result<Option<usize>, MemoryError> {
     let mut res = db
-        .query("INFO FOR TABLE knowledge_node")
+        .query("INFO FOR TABLE entity")
         .await
-        .map_err(|e| MemoryError::Storage(format!("knowledge vector index lookup failed: {e}")))?;
+        .map_err(|e| MemoryError::Storage(format!("entity vector index lookup failed: {e}")))?;
     let indexes: Option<std::collections::HashMap<String, String>> = res
         .take((0, "indexes"))
-        .map_err(|e| MemoryError::Storage(format!("knowledge vector index lookup deserialize: {e}")))?;
+        .map_err(|e| MemoryError::Storage(format!("entity vector index lookup deserialize: {e}")))?;
     Ok(indexes
         .as_ref()
-        .and_then(|idx| idx.get("kn_vector_idx"))
+        .and_then(|idx| idx.get("ent_vector_idx"))
         .and_then(|definition| parse_hnsw_dimension(definition)))
 }
 
@@ -488,7 +431,7 @@ mod tests {
     use super::*;
     #[test]
     fn parses_hnsw_dimension_from_index_definition() {
-        let def = "DEFINE INDEX kn_vector_idx ON knowledge_node FIELDS embedding HNSW DIMENSION 768 DIST COSINE TYPE F32 EFC 150 M 12";
+        let def = "DEFINE INDEX ent_vector_idx ON entity FIELDS embedding HNSW DIMENSION 768 DIST COSINE TYPE F32 EFC 150 M 12";
         assert_eq!(parse_hnsw_dimension(def), Some(768));
         assert_eq!(parse_hnsw_dimension("DEFINE INDEX x ON t FIELDS a"), None);
     }

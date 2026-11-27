@@ -12,13 +12,12 @@ pub mod work_session_store;
 pub mod canvas_settings;
 pub mod project_store;
 pub mod project_roots;
-pub mod module_store;
 pub mod person_store;
 pub mod activity_store;
 pub mod review_store;
-pub mod knowledge_store;
 pub mod catalog;
 pub mod entity_store;
+pub mod component_store;
 pub mod app_settings;
 pub mod embedding;
 
@@ -42,6 +41,8 @@ pub use activity_store::{
     ACTIVITY_KIND_COMMIT, ACTIVITY_KIND_MERGE,
 };
 // `catalog::RelationType` is used by path until the old knowledge store (and its RelationType) goes.
+pub use globset::GlobSet;
+pub use component_store::{Anchor, Component, ComponentMatcher, ComponentPatch, ComponentStore, NewComponent};
 pub use catalog::{CatalogStore, EntityType, ANY_KIND, KIND_COMMIT};
 pub use entity_store::{
     Confirmation, Connection, CreateOutcome, Direction, Entity, EntityFilter, EntityPatch, EntityStore, NewEntity,
@@ -49,13 +50,6 @@ pub use entity_store::{
 };
 pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};
-pub use module_store::{
-    Module, ModuleMatcher, ModuleOverview, ModulePatch, ModulePath, ModuleRelation, ModuleStore, NewModule,
-};
-pub use knowledge_store::{
-    GraphData, GraphStats, KnowledgeLink, KnowledgeNode, KnowledgeSearchHit, KnowledgeStore,
-    NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType, SearchScope, TreeNode,
-};
 pub use surreal_db::{SurrealDb, open_surreal_connection};
 pub use error::MemoryError;
 pub use agent_learnings_store::{

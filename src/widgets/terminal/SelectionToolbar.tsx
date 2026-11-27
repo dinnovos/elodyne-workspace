@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiPost } from "../../lib/api/client";
-import { useDesktopStore } from "../../canvas/layout/store";
+import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
 import type { SelectionAnchor } from "./useTerminal";
 
 interface Props {
@@ -119,6 +119,7 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
   const rootRef                 = useRef<HTMLDivElement>(null);
   const toastTimerRef           = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addWidget               = useDesktopStore(s => s.addWidget);
+  const projectId               = useDesktopProjectId();
 
   // M3 — cancel toast timer on unmount
   useEffect(() => {
@@ -157,8 +158,10 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
   // ── Knowledge action ───────────────────────────────────────────────────────
   const saveKnowledge = async (title: string) => {
     try {
-      await apiPost("/api/v1/knowledge/nodes", { title, content: text, node_type: "idea" });
-      showToast("Guardado en Knowledge ✓");
+      await apiPost("/api/v1/entities", {
+        kind: "idea", title, content: text, ...(projectId ? { project_id: projectId } : {}),
+      });
+      showToast("Guardado como idea ✓");
     } catch (e) {
       console.error("knowledge save failed", e);
       showToast("Error al guardar");

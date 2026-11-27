@@ -41,7 +41,7 @@ pub struct CreateBody {
     pub name:  String,
     pub color: Option<String>,
     pub path:  Option<String>,
-    // These fields go to the knowledge_node properties (not stored in projects table).
+    // Optional context shown to agents at session start and in the generated CLAUDE.md.
     pub description: Option<String>,
     pub stack:       Option<String>,
     pub conventions: Option<String>,

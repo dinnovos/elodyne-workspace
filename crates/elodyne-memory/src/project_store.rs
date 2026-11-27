@@ -407,8 +407,6 @@ impl ProjectStore {
             .query(
                 "DELETE entity_relation WHERE project_id = $pid;
                  DELETE entity WHERE project_id = $pid;
-                 DELETE links WHERE in.project_id = $pid OR out.project_id = $pid;
-                 DELETE knowledge_node WHERE project_id = $pid;
                  DELETE work_session_logs WHERE session_id IN
                     (SELECT VALUE meta::id(id) FROM work_sessions WHERE project_id = $pid);
                  DELETE work_sessions WHERE project_id = $pid;
