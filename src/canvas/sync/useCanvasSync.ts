@@ -37,14 +37,7 @@ function handleEvent(eventType: string, payload: unknown): void {
       const verb = p?.action ? (ACTIVITY_LABELS[p.action] ?? p.action) : "actuó";
       const who  = p?.agent_name ?? "Un agente";
       showToast(p?.detail ? `${who} ${verb} — ${p.detail}` : `${who} ${verb}`);
-      useAgentPresence.getState().recordActivity(
-        p?.agent_name ?? "Agente",
-        p?.action     ?? "",
-        p?.detail      ?? null,
-        p?.agent_id,
-        p?.project_id,
-        p?.task_id,
-      );
+      useAgentPresence.getState().recordActivity(p?.agent_name ?? "Agente", p?.action ?? "", p?.detail ?? null);
       break;
     }
 

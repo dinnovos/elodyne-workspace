@@ -9,7 +9,7 @@ use crate::embedding::EmbeddingProvider;
 use crate::error::MemoryError;
 
 // ---------------------------------------------------------------------------
-// Mock EmbeddingProvider (our own async-trait, used by knowledge_store/app_settings tests)
+// Mock EmbeddingProvider (our own async-trait, used by the app_settings tests)
 // ---------------------------------------------------------------------------
 
 /// Deterministic `EmbeddingProvider` for tests — never calls a real API. Produces a

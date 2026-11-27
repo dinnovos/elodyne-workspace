@@ -1,13 +1,13 @@
 // Project roots — the folders a project's knowledge lives in.
 //
 // A project has at most one `primary` root (its code / working folder: Claude Code, hooks,
-// `project_setup_agents`, git history) and any number of `documents` roots (documentation
+// the Claude Code setup, git history) and any number of `documents` roots (documentation
 // that lives elsewhere, e.g. a synced drive). Roots are stored on the project node as
 // `properties.roots`; `properties.path` stays as an alias of the primary root's path for
 // backward compatibility.
 //
 // This module holds the pure validation rules (no database access) so they can be tested
-// in isolation. Elodyne never writes into a root — see docs/design/phase-1-project-foundations.md.
+// in isolation. Elodyne never writes into a root.
 
 use std::path::Path;
 

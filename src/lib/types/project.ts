@@ -1,4 +1,4 @@
-// Master project type — slim schema (kind/status/description live in knowledge node).
+// A project as the server returns it.
 
 export type RootRole = "primary" | "documents";
 

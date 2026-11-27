@@ -11,14 +11,13 @@ const ACTIVE_WINDOW_MS  = 8_000;
 const MAX_VISIBLE_AGENTS = 3;
 
 // ---------------------------------------------------------------------------
-// AgentIndicator — single agent dot/spinner.
+// AgentIndicator — a dot while the agent acted in the last few seconds.
 // ---------------------------------------------------------------------------
 
 function AgentIndicator({ slot }: { slot: AgentSlot }) {
   const [isActive, setIsActive] = useState(false);
 
   useEffect(() => {
-    if (!slot.lastActivityAt) { setIsActive(false); return; }
     const remaining = ACTIVE_WINDOW_MS - (Date.now() - slot.lastActivityAt);
     if (remaining <= 0) { setIsActive(false); return; }
     setIsActive(true);
@@ -26,30 +25,13 @@ function AgentIndicator({ slot }: { slot: AgentSlot }) {
     return () => clearTimeout(id);
   }, [slot.lastActivityAt]);
 
-  const hasProgress = Object.keys(slot.progress).length > 0;
-  const showThinking = slot.isThinking;
-  const showActive   = isActive || hasProgress;
+  if (!isActive) return null;
 
-  if (!showThinking && !showActive) return null;
-
-  // Build label and progress summary for tooltip
-  const progressSummary = hasProgress
-    ? Object.values(slot.progress)
-        .map(p => `${p.label} ${Math.round((p.current / p.total) * 100)}%`)
-        .join(", ")
-    : null;
-
-  const label = showThinking
-    ? (slot.thinkingTask ?? `${slot.agentName} está pensando…`)
-    : progressSummary
-      ? `${slot.agentName}: ${progressSummary}`
-      : `${slot.agentName} activo`;
-
-  const mod = showThinking ? "thinking" : hasProgress ? "progress" : "active";
+  const label = `${slot.agentName} activo`;
 
   return (
     <div
-      className={`agent-indicator agent-indicator--${mod}`}
+      className="agent-indicator agent-indicator--active"
       title={label}
       aria-label={label}
       aria-live="polite"

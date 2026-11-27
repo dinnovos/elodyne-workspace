@@ -26,15 +26,28 @@ pub fn mcp_url(port: u16) -> String {
     format!("http://localhost:{port}/mcp")
 }
 
-/// True when `~/.claude.json` registers Elodyne at the current endpoint. An entry from an older
-/// version (the SSE transport) counts as missing, so the app offers to reconnect.
+fn is_current(entry: &Value, port: u16) -> bool {
+    entry.get("type").and_then(Value::as_str) == Some("http")
+        && entry.get("url").and_then(Value::as_str) == Some(mcp_url(port).as_str())
+}
+
+/// Elodyne's entries registered for single folders (`projects.<folder>.mcpServers.elodyne`).
+fn folder_entries(config: &mut Value) -> Vec<&mut Value> {
+    config.get_mut("projects").and_then(Value::as_object_mut).into_iter()
+        .flat_map(|projects| projects.values_mut())
+        .filter_map(|p| p.get_mut("mcpServers").and_then(|m| m.get_mut("elodyne")))
+        .collect()
+}
+
+/// True when `~/.claude.json` registers Elodyne at the current endpoint, globally and in every
+/// folder that has its own entry. An entry from an older version (the SSE transport) counts as
+/// missing, so the app offers to reconnect.
 pub fn check_mcp_registered(port: u16) -> bool {
     let Some(path_str) = claude_json_path() else { return false };
     let Ok(raw) = std::fs::read_to_string(path_str) else { return false };
-    let Ok(config) = serde_json::from_str::<Value>(&raw) else { return false };
-    let Some(entry) = config.get("mcpServers").and_then(|s| s.get("elodyne")) else { return false };
-    entry.get("type").and_then(Value::as_str) == Some("http")
-        && entry.get("url").and_then(Value::as_str) == Some(mcp_url(port).as_str())
+    let Ok(mut config) = serde_json::from_str::<Value>(&raw) else { return false };
+    let global_ok = config.get("mcpServers").and_then(|s| s.get("elodyne")).is_some_and(|e| is_current(e, port));
+    global_ok && folder_entries(&mut config).into_iter().all(|e| is_current(e, port))
 }
 
 /// True when the local copies of Elodyne's skills are installed with the current text.
@@ -53,7 +66,8 @@ pub fn refresh_local_skills() {
 // Write operations
 // ---------------------------------------------------------------------------
 
-/// Register Elodyne MCP globally in `~/.claude.json`. Returns true on success.
+/// Register Elodyne MCP globally in `~/.claude.json`, and update its per-folder entries.
+/// Returns true on success.
 pub fn register_global_mcp(port: u16) -> bool {
     let Some(path_str) = claude_json_path() else { return false };
     let path = std::path::Path::new(&path_str);
@@ -72,6 +86,11 @@ pub fn register_global_mcp(port: u16) -> bool {
                 "url":  mcp_url(port),
             }),
         );
+    }
+    // Folders registered by older versions still point at the SSE transport, and a folder's
+    // entry wins over the global one in Claude Code: bring them to the current endpoint.
+    for entry in folder_entries(&mut config) {
+        *entry = json!({ "type": "http", "url": mcp_url(port) });
     }
 
     match serde_json::to_string_pretty(&config) {
@@ -130,4 +149,31 @@ pub async fn connect(State(state): State<AppState>) -> Json<Value> {
         "skill_installed": skill_ok,
         "connected":       mcp_ok && skill_ok,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{folder_entries, is_current, mcp_url};
+    use serde_json::json;
+
+    #[test]
+    fn old_folder_entries_are_found_and_judged() {
+        let mut config = json!({
+            "mcpServers": { "elodyne": { "type": "http", "url": mcp_url(3335) } },
+            "projects": {
+                "D:/a": { "mcpServers": { "elodyne": { "type": "sse", "url": "http://localhost:3335/api/v1/mcp/sse" } } },
+                "D:/b": { "mcpServers": { "elodyne": { "type": "http", "url": mcp_url(3335) }, "other": { "type": "sse" } } },
+                "D:/c": { "allowedTools": [] }
+            }
+        });
+        let entries = folder_entries(&mut config);
+        assert_eq!(entries.len(), 2, "only Elodyne's own entries, never another server's");
+        let current: Vec<bool> = entries.iter().map(|e| is_current(e, 3335)).collect();
+        assert_eq!(current, [false, true]);
+        for e in folder_entries(&mut config) {
+            *e = json!({ "type": "http", "url": mcp_url(3335) });
+        }
+        assert_eq!(config["projects"]["D:/b"]["mcpServers"]["other"], json!({ "type": "sse" }), "other servers untouched");
+        assert!(folder_entries(&mut config).iter().all(|e| is_current(e, 3335)));
+    }
 }

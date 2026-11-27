@@ -10,7 +10,7 @@ interface Props {
   onDismiss: () => void;
 }
 
-type Action = "knowledge" | null;
+type Action = "idea" | null;
 
 interface QuickFormProps {
   label: string;
@@ -155,15 +155,15 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
     onDismiss();
   };
 
-  // ── Knowledge action ───────────────────────────────────────────────────────
-  const saveKnowledge = async (title: string) => {
+  // ── Save as an idea in the project memory ───────────────────────────────────────────────────────
+  const saveIdea = async (title: string) => {
     try {
       await apiPost("/api/v1/entities", {
         kind: "idea", title, content: text, ...(projectId ? { project_id: projectId } : {}),
       });
       showToast("Guardado como idea ✓");
     } catch (e) {
-      console.error("knowledge save failed", e);
+      console.error("saving the idea failed", e);
       showToast("Error al guardar");
     }
   };
@@ -180,11 +180,11 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
     <div ref={rootRef} className="sel-toolbar-root" style={style}>
       {toast ? (
         <div className="sel-toolbar-toast">{toast}</div>
-      ) : action === "knowledge" ? (
+      ) : action === "idea" ? (
         <QuickForm
-          label="Título para Knowledge"
+          label="Título de la idea"
           defaultTitle={defaultTitle.slice(0, 60)}
-          onConfirm={saveKnowledge}
+          onConfirm={saveIdea}
           onCancel={() => setAction(null)}
         />
       ) : (
@@ -192,8 +192,8 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
           <button className="sel-toolbar-btn" onClick={handleNote} title="Crear nota en el canvas">
             <span>📌</span> Nota
           </button>
-          <button className="sel-toolbar-btn" onClick={() => setAction("knowledge")} title="Guardar en Knowledge">
-            <span>🧠</span> Knowledge
+          <button className="sel-toolbar-btn" onClick={() => setAction("idea")} title="Guardar como idea en Elodyne">
+            <span>💡</span> Guardar idea
           </button>
         </div>
       )}

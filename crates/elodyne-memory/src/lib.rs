@@ -1,4 +1,5 @@
-// Elodyne Memory — knowledge graph and project stores on embedded SurrealDB.
+// Elodyne Memory — the project memory (entities, relations, catalog) and the other stores on
+// embedded SurrealDB.
 
 pub mod error;
 
@@ -36,7 +37,6 @@ pub use activity_store::{
     ActivityEvent, ActivityFilter, ActivityStore, GitBranch, ImportState, NewActivityEvent,
     ACTIVITY_KIND_COMMIT, ACTIVITY_KIND_MERGE,
 };
-// `catalog::RelationType` is used by path until the old knowledge store (and its RelationType) goes.
 pub use globset::GlobSet;
 pub use component_store::{Anchor, Component, ComponentMatcher, ComponentPatch, ComponentStore, NewComponent};
 pub use catalog::{CatalogStore, EntityType, ANY_KIND, KIND_COMMIT};
