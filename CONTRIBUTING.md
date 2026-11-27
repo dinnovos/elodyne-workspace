@@ -58,11 +58,15 @@ src-tauri/               — Tauri shell (sidecar launch, tray, SQLite tasks)
 cargo check -p elodyne-core
 cargo check -p elodyne-memory
 
-# Check TypeScript — must be clean
-npx tsc --noEmit
+# Check TypeScript — must be clean. Use -b: the root tsconfig only has project references,
+# so a bare `npx tsc --noEmit` checks nothing and always "passes".
+npx tsc -b
+
+# Interface tests (Vitest + Testing Library) — must pass
+npm test
 ```
 
-Both checks must pass. PRs with errors or warnings will not be merged.
+All checks must pass. PRs with errors or warnings will not be merged.
 
 ## Code conventions
 

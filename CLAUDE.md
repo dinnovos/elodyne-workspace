@@ -62,7 +62,8 @@ Full recompiles are expensive. Follow these rules:
 |------|---------|
 | Check Rust compiles | `cargo check -p elodyne-core` or `cargo check -p elodyne-memory` |
 | Run backend | `cargo run -p elodyne-core` |
-| Check frontend types | `cd D:/proyectos/dinnovos/elodyne && npx tsc --noEmit` |
+| Check frontend types | `cd D:/proyectos/dinnovos/elodyne && npx tsc -b` (a bare `tsc --noEmit` checks nothing here: the root tsconfig only has references) |
+| Run frontend tests | `npm test` (Vitest, jsdom; `npm run test:watch` while working) |
 | Run frontend | `npm run dev` (port 5180) |
 | Check Tauri | `cd src-tauri && cargo check` |
 | Full workspace check | `cargo check --workspace` — only before commit |
@@ -91,7 +92,7 @@ Full recompiles are expensive. Follow these rules:
 
 3. CHECK
    cargo check -p <crate>      ← Rust
-   npx tsc --noEmit            ← TypeScript
+   npx tsc -b                  ← TypeScript (not `--noEmit`: it checks nothing here)
    No warnings, no errors.
 
 4. REVIEW (4 agents in parallel for non-trivial features)
@@ -341,7 +342,13 @@ Adding a new widget type requires:
 - Unit tests for core logic in `elodyne-memory` — `#[cfg(test)] mod tests {}`
 - No mocking of SurrealDB — use real embedded instance in tests
 - `cargo test -p elodyne-memory` before every commit touching the memory crate
-- TypeScript: `npx tsc --noEmit` must be clean before every commit
+- TypeScript: `npx tsc -b` must be clean before every commit. A bare `npx tsc --noEmit` checks
+  nothing in this repo (the root tsconfig has `files: []` and only references), so it always "passes"
+- Interface: `npm test` (Vitest + Testing Library on jsdom) before every commit touching `src/`.
+  Tests sit next to the code (`*.test.ts(x)`), run in `America/Bogota` (UTC-5, no daylight saving) so
+  dates come out the same everywhere, mock the network at `./api` and control the clock with fake
+  timers. Test builders are in `src/widgets/history/fixtures.ts` and `testing.ts`. A test is only worth
+  keeping if it fails when its bug is put back: check that by reintroducing the bug
 
 ---
 
