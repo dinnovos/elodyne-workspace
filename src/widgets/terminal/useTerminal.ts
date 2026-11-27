@@ -284,26 +284,6 @@ export function useTerminal(
 
     const titleDispose = term.onTitleChange(setTitle);
 
-    // xterm.js 6.0 can keep a stale scroll range after a burst of output (xterm.js #6117): the
-    // wheel then does nothing until the terminal is resized. When output settles, run the same
-    // path a manual resize does — one row less and back; the shell is not told — but only at
-    // the bottom, so someone reading further up is never moved.
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
-    const resyncScrollRange = () => {
-      const buffer = term.buffer.active;
-      const atBottom = buffer.viewportY === buffer.baseY;
-      if (term.rows < 2 || !atBottom || term.hasSelection()) return;
-      term.resize(term.cols, term.rows - 1);
-      term.resize(term.cols, term.rows + 1);
-    };
-    const writeDispose = term.onWriteParsed(() => {
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => {
-        settleTimer = null;
-        resyncScrollRange();
-      }, 500);
-    });
-
     let lastSentCols    = 0;
     let lastSentRows    = 0;
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -475,8 +455,6 @@ export function useTerminal(
       dataDispose.dispose();
       selDispose.dispose();
       titleDispose.dispose();
-      writeDispose.dispose();
-      if (settleTimer !== null) clearTimeout(settleTimer);
       detachWs();
       // Detaches only: the shell keeps running on the server.
       ws.close();

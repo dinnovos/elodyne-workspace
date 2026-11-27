@@ -144,6 +144,11 @@ fn start_session(key: &str, working_dir: Option<PathBuf>) -> anyhow::Result<Arc<
     let mut cmd = CommandBuilder::new(default_shell());
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
+    // Claude Code's fullscreen mode (`"tui": "fullscreen"`) draws on the alternate screen and
+    // scrolls with mouse-wheel events, which Windows' ConPTY does not pass on: inside Elodyne the
+    // wheel did nothing and a resize reprinted the whole conversation. Its normal mode keeps the
+    // history in the terminal, where the wheel scrolls it. Checked with Claude Code 2.1.332.
+    cmd.env("CLAUDE_CODE_NO_FLICKER", "0");
     if let Some(dir) = working_dir {
         cmd.cwd(dir);
     }
