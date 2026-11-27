@@ -18,6 +18,14 @@ interface Props {
   onClose: () => void;
 }
 
+/** The server's reason, in the user's words when we know it. */
+function createErrorMessage(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  const taken = msg.match(/already belongs to project '(.+)'/);
+  if (taken) return `Esa carpeta ya es del proyecto «${taken[1]}». Ábrelo desde el menú +.`;
+  return msg || "Error al crear el proyecto";
+}
+
 /** Last folder name of a path, used as the default project name. */
 function folderName(path: string): string {
   const parts = path.split(/[\\/]+/).filter(Boolean);
@@ -84,7 +92,7 @@ export function NewProjectDialog({ onCreate, onCreated, onClose }: Props) {
       onCreated(project);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Error al crear el proyecto");
+      setError(createErrorMessage(e));
     } finally {
       setBusy(false);
     }

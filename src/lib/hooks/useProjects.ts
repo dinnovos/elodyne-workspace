@@ -91,6 +91,8 @@ export function useProjects() {
       return item;
     } catch (e) {
       dispatch({ type: "ERROR", error: String(e) });
+      // The caller shows why (e.g. the folder already belongs to another project).
+      throw e;
     }
   }, []);
 

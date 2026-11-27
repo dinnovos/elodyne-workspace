@@ -248,6 +248,10 @@ fn map_validation(e: String) -> MemoryError {
     MemoryError::Invalid(e)
 }
 
+fn folder_taken(path: &str, owner: &Project) -> MemoryError {
+    MemoryError::Invalid(format!("the folder '{path}' already belongs to project '{}'", owner.name))
+}
+
 fn candidate(p: &Project) -> ProjectCandidate {
     ProjectCandidate { id: p.id.clone(), name: p.name.clone(), path: p.path.clone() }
 }
@@ -306,6 +310,11 @@ impl ProjectStore {
             None => Vec::new(),
         };
 
+        if let Some(root) = roots.first() {
+            if let Some(owner) = self.primary_owner(&input.user_id, &root.path, None).await? {
+                return Err(folder_taken(&root.path, &owner));
+            }
+        }
         if self.list(&input.user_id).await?.len() >= MAX_PROJECTS_PER_USER {
             return Err(MemoryError::Invalid(format!("project quota reached ({MAX_PROJECTS_PER_USER}/user)")));
         }
@@ -353,6 +362,13 @@ impl ProjectStore {
             Some(path) => roots_with_primary_path(current.roots, path.as_deref(), &current.name)?,
             None => current.roots,
         };
+        if patch.path.is_some() {
+            if let Some(primary) = roots.iter().find(|r| r.role == RootRole::Primary) {
+                if let Some(owner) = self.primary_owner(&current.user_id, &primary.path, Some(&current.id)).await? {
+                    return Err(folder_taken(&primary.path, &owner));
+                }
+            }
+        }
         let roots_val = serde_json::to_value(&roots).map_err(|e| storage("serialize roots", e))?;
         let mut res = self.db
             .query(format!(
@@ -369,6 +385,17 @@ impl ProjectStore {
             .map_err(|e| storage("projects update failed", e))?;
         let rows: Vec<ProjectRow> = res.take(1).map_err(|e| storage("projects update deserialize", e))?;
         Ok(rows.into_iter().next().map(Project::from))
+    }
+
+    /// The project whose primary folder is exactly `path` (already normalized), other than
+    /// `except`. A primary folder belongs to one project only: two projects on the same code
+    /// would split its memory and leave a session unable to tell which one it is in. A folder
+    /// nested inside another project's folder (a submodule) is a different folder and allowed.
+    async fn primary_owner(&self, user_id: &str, path: &str, except: Option<&str>) -> Result<Option<Project>, MemoryError> {
+        let wanted = path.to_lowercase();
+        Ok(self.list(user_id).await?.into_iter().find(|p| {
+            Some(p.id.as_str()) != except && p.path.as_deref().is_some_and(|q| q.to_lowercase() == wanted)
+        }))
     }
 
     // ── Delete ────────────────────────────────────────────────────────────────
@@ -786,6 +813,24 @@ mod tests {
         assert!(matches!(shared, Err(ResolveError::Ambiguous { .. })));
         let only_b = store.resolve(ProjectRef::Path("D:/shared/specs-b/x.md"), UID).await.unwrap();
         assert_eq!(only_b, b.id);
+    }
+
+    #[tokio::test]
+    async fn a_code_folder_belongs_to_one_project_only() {
+        let (_dir, store) = store().await;
+        let a = store.create(new_project("Albi", Some("D:/work/albi"))).await.unwrap();
+
+        let same = store.create(new_project("Albi again", Some(r"d:\work\albi\"))).await.unwrap_err().to_string();
+        assert!(same.contains("already belongs to project 'Albi'"), "{same}");
+
+        let sub = store.create(new_project("Albi submodule", Some("D:/work/albi/lib/engine"))).await.unwrap();
+        let moved = store.update(&sub.id, PatchProject { path: Some(Some("D:/work/albi".into())), ..Default::default() }).await;
+        assert!(matches!(moved, Err(MemoryError::Invalid(_))), "cannot move onto another project's folder");
+
+        let renamed = store.update(&a.id, PatchProject { path: Some(Some("D:/work/albi".into())), ..Default::default() }).await;
+        assert!(renamed.unwrap().is_some(), "a project may keep its own folder");
+        store.delete(&a.id).await.unwrap();
+        store.create(new_project("Albi reborn", Some("D:/work/albi"))).await.unwrap();
     }
 
     #[test]
