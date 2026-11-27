@@ -4,6 +4,7 @@ pub mod canvas;
 pub mod reviews;
 pub mod claude_integration;
 pub mod entities;
+pub mod history;
 pub mod hooks;
 pub mod mcp;
 pub mod mcp_http;

@@ -42,7 +42,7 @@ pub use component_store::{Anchor, Component, ComponentMatcher, ComponentPatch, C
 pub use catalog::{CatalogStore, EntityType, ANY_KIND, KIND_COMMIT};
 pub use entity_store::{
     Confirmation, Connection, CreateOutcome, Direction, Entity, EntityFilter, EntityPatch, EntityStore, NewEntity,
-    NewRelation, Relation,
+    NewRelation, Relation, TimelineFilter,
 };
 pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};

@@ -34,6 +34,10 @@ The goal: later, anyone can ask "why", "who" or "when" and find the answer with 
    - `affects` → the component
    - Decisions: `summary` = what was decided, in the original words; `fields.rationale` = why;
      `fields.alternatives` = what was rejected; `occurred_at` = the source's date.
+   - **Every item's `occurred_at` is when it happened, never the day you save it.** Use the date
+     the source gives for that item (a dated entry in a log or a `decisions.md`), with the time
+     when it is known (`2026-11-10T11:15:00-05:00`). If the source does not say, leave it empty:
+     the item waits under "Sin fecha" in Elodyne's History until someone dates it.
    - Tasks: `fields.state = "todo"`, `fields.due` only if a date was said.
 8. **Doubtful items** (not clear who decided, whether it was really decided, where it belongs):
    save them with `doubt` = your question for the user, and `suggested_components` when you

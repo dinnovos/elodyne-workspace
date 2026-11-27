@@ -29,7 +29,7 @@ mod routes;
 mod skills;
 mod state;
 
-use routes::{activity, admin, reviews, canvas, claude_integration, entities, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
+use routes::{activity, admin, reviews, canvas, claude_integration, entities, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
 use state::AppState;
 
 #[tokio::main]
@@ -116,6 +116,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/roots",      get(projects::list_roots).post(projects::add_root))
         .route("/api/v1/projects/{id}/roots/{root_id}", axum::routing::patch(projects::update_root).delete(projects::remove_root))
         .route("/api/v1/entities",                 post(entities::create))
+        .route("/api/v1/entities/{id}",            axum::routing::patch(entities::update))
+        .route("/api/v1/entities/{id}/connections", get(history::connections))
+        .route("/api/v1/projects/{id}/timeline",   get(history::timeline))
+        .route("/api/v1/projects/{id}/timeline/summary", get(history::summary))
+        .route("/api/v1/thread",                   get(history::thread))
         .route("/api/v1/people",                   get(people::list).post(people::create))
         .route("/api/v1/projects/{id}/activity",   get(activity::list))
         .route("/api/v1/projects/{id}/activity/refresh", post(activity::refresh))

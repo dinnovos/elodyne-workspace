@@ -32,6 +32,8 @@ pub const MAX_CONTENT_LEN: usize = 100_000;
 pub const MAX_NOTE_LEN: usize = 500;
 pub const DEFAULT_LIST_LIMIT: usize = 50;
 pub const MAX_LIST_LIMIT: usize = 200;
+/// Largest page of `timeline` and `undated`.
+pub const MAX_TIMELINE_LIMIT: usize = 500;
 /// Hops followed when checking that `part_of` stays acyclic.
 const MAX_PART_OF_DEPTH: usize = 64;
 
@@ -85,6 +87,8 @@ pub struct Entity {
     pub confirmation:    String,
     /// When the thing happened (RFC 3339): the date of a meeting, of a decision.
     pub occurred_at:     Option<String>,
+    /// Only the day of `occurred_at` is known (it was given as `YYYY-MM-DD`, stored at 00:00 UTC).
+    pub occurred_day_only: bool,
     /// Where it comes from: `{ "kind": "file" | "commit" | "url" | ..., "ref": "..." }`.
     pub origin:          Value,
     /// Fields specific to the type (rationale, priority, anchors, emails...).
@@ -158,6 +162,24 @@ pub struct EntityFilter {
     /// RFC 3339 or `YYYY-MM-DD`; only entities updated since then.
     pub since:        Option<String>,
     pub limit:        Option<usize>,
+}
+
+/// What `timeline` returns: a project's dated entities.
+#[derive(Debug, Clone, Default)]
+pub struct TimelineFilter {
+    pub user_id:       String,
+    pub project_id:    String,
+    /// RFC 3339 or `YYYY-MM-DD`: only facts that happened before it (the page cursor).
+    pub before:        Option<String>,
+    /// Only these kinds.
+    pub kinds:         Option<Vec<String>>,
+    /// Never these kinds (people and components are not events).
+    pub exclude_kinds: Vec<String>,
+    /// Only these entities (bare uuids).
+    pub ids:           Option<Vec<String>>,
+    /// Full-text query over title, summary and content.
+    pub text:          Option<String>,
+    pub limit:         Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -262,6 +284,13 @@ fn normalize_instant(what: &str, raw: &str) -> Result<String, MemoryError> {
     Err(invalid(format!("{what} '{raw}' is not a date; use YYYY-MM-DD or RFC 3339")))
 }
 
+/// A date given as `YYYY-MM-DD` has no time of day: it is stored at 00:00 UTC and flagged, so
+/// views show the day without inventing an hour (and without shifting it to another time zone).
+fn normalize_occurred(raw: &str) -> Result<(String, bool), MemoryError> {
+    let day_only = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").is_ok();
+    Ok((normalize_instant("occurred_at", raw)?, day_only))
+}
+
 fn object_or_empty(what: &str, v: Value) -> Result<Value, MemoryError> {
     match v {
         Value::Null => Ok(Value::Object(Map::new())),
@@ -325,6 +354,8 @@ struct EntityRow {
     #[serde(default)]
     occurred_at:     Option<SurrealDatetime>,
     #[serde(default)]
+    occurred_day_only: Option<bool>,
+    #[serde(default)]
     origin:          Value,
     #[serde(default)]
     fields:          Value,
@@ -350,6 +381,7 @@ impl From<EntityRow> for Entity {
             status: r.status,
             confirmation: r.confirmation,
             occurred_at: r.occurred_at.map(|d| d.0.to_rfc3339()),
+            occurred_day_only: r.occurred_day_only.unwrap_or(false),
             origin: if r.origin.is_null() { json!({}) } else { r.origin },
             fields: if r.fields.is_null() { json!({}) } else { r.fields },
             created_by: r.created_by,
@@ -467,7 +499,7 @@ impl EntityStore {
         check_author(&new.created_by)?;
         let origin = object_or_empty("origin", new.origin.clone())?;
         let fields = object_or_empty("fields", new.fields.clone())?;
-        let occurred_at = new.occurred_at.as_deref().map(|d| normalize_instant("occurred_at", d)).transpose()?;
+        let occurred = new.occurred_at.as_deref().map(normalize_occurred).transpose()?;
         self.catalog.check_entity_kind(&new.kind, new.subtype.as_deref()).await?;
 
         let key = title_key(&title);
@@ -487,7 +519,7 @@ impl EntityStore {
         if new.project_id.is_some()      { sets.push("project_id = $pid"); }
         if new.subtype.is_some()         { sets.push("subtype = $subtype"); }
         if new.content.is_some()         { sets.push("content = $content"); }
-        if occurred_at.is_some()         { sets.push("occurred_at = <datetime> $occurred"); }
+        if occurred.is_some()            { sets.push("occurred_at = <datetime> $occurred, occurred_day_only = $day_only"); }
         if new.created_by_name.is_some() { sets.push("created_by_name = $by_name"); }
         if new.agent_context.is_some()   { sets.push("agent_context = $ctx"); }
 
@@ -511,7 +543,7 @@ impl EntityStore {
         if let Some(v) = new.project_id      { q = q.bind(("pid", v)); }
         if let Some(v) = new.subtype         { q = q.bind(("subtype", v)); }
         if let Some(v) = new.content         { q = q.bind(("content", v)); }
-        if let Some(v) = occurred_at         { q = q.bind(("occurred", v)); }
+        if let Some((v, day_only)) = occurred { q = q.bind(("occurred", v)).bind(("day_only", day_only)); }
         if let Some(v) = new.created_by_name { q = q.bind(("by_name", v)); }
         if let Some(v) = new.agent_context   { q = q.bind(("ctx", v)); }
 
@@ -582,10 +614,10 @@ impl EntityStore {
         if patch.subtype.is_some() {
             self.catalog.check_entity_kind(&current.kind, subtype.as_deref()).await?;
         }
-        let occurred_at = match patch.occurred_at.clone() {
-            Some(Some(d)) => Some(normalize_instant("occurred_at", &d)?),
+        let occurred = match patch.occurred_at.clone() {
+            Some(Some(d)) => Some(normalize_occurred(&d)?),
             Some(None) => None,
-            None => current.occurred_at.clone(),
+            None => current.occurred_at.clone().map(|d| (d, current.occurred_day_only)),
         };
         let origin = match patch.origin.clone() {
             Some(o) => object_or_empty("origin", o)?,
@@ -612,7 +644,11 @@ impl EntityStore {
         ];
         sets.push(if subtype.is_some() { "subtype = $subtype" } else { "subtype = NONE" });
         sets.push(if content.is_some() { "content = $content" } else { "content = NONE" });
-        sets.push(if occurred_at.is_some() { "occurred_at = <datetime> $occurred" } else { "occurred_at = NONE" });
+        sets.push(if occurred.is_some() {
+            "occurred_at = <datetime> $occurred, occurred_day_only = $day_only"
+        } else {
+            "occurred_at = NONE, occurred_day_only = NONE"
+        });
 
         let mut q = self.db
             .query(format!(
@@ -631,7 +667,7 @@ impl EntityStore {
             .bind(("fields", fields));
         if let Some(v) = subtype     { q = q.bind(("subtype", v)); }
         if let Some(v) = content     { q = q.bind(("content", v)); }
-        if let Some(v) = occurred_at { q = q.bind(("occurred", v)); }
+        if let Some((v, day_only)) = occurred { q = q.bind(("occurred", v)).bind(("day_only", day_only)); }
         let mut res = q.await.and_then(surrealdb::Response::check).map_err(|e| storage("update entity failed", e))?;
         let rows: Vec<EntityRow> = res.take(1).map_err(|e| storage("update entity deserialize", e))?;
         Ok(rows.into_iter().next().map(Entity::from))
@@ -695,6 +731,89 @@ impl EntityStore {
         let mut res = q.await.map_err(|e| storage("list entities failed", e))?;
         let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("list entities deserialize", e))?;
         Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
+    /// A project's dated entities, newest fact first (by when it happened, not when it was
+    /// saved), older than `before` when given.
+    pub async fn timeline(&self, filter: TimelineFilter) -> Result<Vec<Entity>, MemoryError> {
+        let mut clauses = vec![
+            "user_id = $uid".to_string(), "project_id = $pid".to_string(),
+            "occurred_at != NONE".to_string(), "status != 'archived'".to_string(),
+            "kind NOT IN $exclude".to_string(),
+        ];
+        let before = filter.before.as_deref().map(|s| normalize_instant("before", s)).transpose()?;
+        if before.is_some()             { clauses.push("occurred_at < <datetime> $before".into()); }
+        if filter.kinds.is_some()       { clauses.push("kind IN $kinds".into()); }
+        if filter.ids.is_some()         { clauses.push("meta::id(id) IN $ids".into()); }
+        let text = filter.text.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        if text.is_some() {
+            clauses.push("(title @1@ $q OR summary @2@ $q OR content @3@ $q)".into());
+        }
+        let limit = filter.limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_TIMELINE_LIMIT);
+        let sql = format!("{SELECT_ENTITY} WHERE {} ORDER BY occurred_at DESC LIMIT {limit}", clauses.join(" AND "));
+        let mut q = self.db.query(sql)
+            .bind(("uid", filter.user_id))
+            .bind(("pid", filter.project_id))
+            .bind(("exclude", filter.exclude_kinds));
+        if let Some(v) = before       { q = q.bind(("before", v)); }
+        if let Some(v) = filter.kinds { q = q.bind(("kinds", v)); }
+        if let Some(v) = filter.ids   { q = q.bind(("ids", v)); }
+        if let Some(v) = text         { q = q.bind(("q", v.to_string())); }
+        let mut res = q.await.map_err(|e| storage("timeline failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("timeline deserialize", e))?;
+        Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
+    /// A project's entities whose date is unknown, newest saved first.
+    pub async fn undated(&self, user_id: &str, project_id: &str, exclude_kinds: &[String], limit: usize) -> Result<Vec<Entity>, MemoryError> {
+        let limit = limit.clamp(1, MAX_TIMELINE_LIMIT);
+        let mut res = self.db
+            .query(format!(
+                "{SELECT_ENTITY} WHERE user_id = $uid AND project_id = $pid AND occurred_at = NONE
+                   AND status != 'archived' AND kind NOT IN $exclude ORDER BY created_at DESC LIMIT {limit}"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("pid", project_id.to_string()))
+            .bind(("exclude", exclude_kinds.to_vec()))
+            .await
+            .map_err(|e| storage("undated entities failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("undated entities deserialize", e))?;
+        Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
+    /// Every current relation that starts or ends at one of `refs` (rendered references:
+    /// `entity:<id>` or `commit:<sha>`).
+    pub async fn relations_touching(&self, user_id: &str, references: &[String]) -> Result<Vec<Relation>, MemoryError> {
+        if references.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut res = self.db
+            .query(format!(
+                "{SELECT_RELATION} WHERE user_id = $uid AND ended_at = NONE
+                   AND (from_ref IN $refs OR to_ref IN $refs)"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("refs", references.to_vec()))
+            .await
+            .map_err(|e| storage("relations lookup failed", e))?;
+        let rows: Vec<RelationRow> = res.take(0).map_err(|e| storage("relations deserialize", e))?;
+        Ok(rows.into_iter().map(Relation::from).collect())
+    }
+
+    /// Every current relation with a commit at one end. Commit references keep the sha prefix
+    /// they were given, so matching them to commits is done by the caller.
+    pub async fn commit_relations(&self, user_id: &str) -> Result<Vec<Relation>, MemoryError> {
+        let mut res = self.db
+            .query(format!(
+                "{SELECT_RELATION} WHERE user_id = $uid AND ended_at = NONE
+                   AND (string::starts_with(from_ref, $c) OR string::starts_with(to_ref, $c))"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("c", COMMIT_PREFIX))
+            .await
+            .map_err(|e| storage("commit relations failed", e))?;
+        let rows: Vec<RelationRow> = res.take(0).map_err(|e| storage("commit relations deserialize", e))?;
+        Ok(rows.into_iter().map(Relation::from).collect())
     }
 
     /// Every non-archived entity of a kind, with no page limit (for small kinds such as
@@ -857,7 +976,8 @@ impl EntityStore {
         }).collect())
     }
 
-    async fn entities_by_ids(&self, user_id: &str, ids: &[String]) -> Result<Vec<Entity>, MemoryError> {
+    /// The entities with these ids (bare uuids, without the `entity:` prefix).
+    pub async fn entities_by_ids(&self, user_id: &str, ids: &[String]) -> Result<Vec<Entity>, MemoryError> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -967,6 +1087,78 @@ mod tests {
             asserted_by: "agent".into(), asserted_by_name: Some("Claude".into()),
             confirmation: Confirmation::Confirmed, note: None,
         }
+    }
+
+    async fn save_at(s: &EntityStore, kind: &str, title: &str, at: Option<&str>) -> Entity {
+        let mut n = new_entity(kind, title);
+        n.occurred_at = at.map(str::to_string);
+        match s.create(n, false).await.unwrap() {
+            CreateOutcome::Created(e) => e,
+            CreateOutcome::Similar(_) => panic!("unexpected duplicate of {title}"),
+        }
+    }
+
+    fn timeline_filter() -> TimelineFilter {
+        TimelineFilter {
+            user_id: UID.into(), project_id: PID.into(),
+            exclude_kinds: vec!["person".into(), "component".into()], ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_timeline_orders_by_when_things_happened_and_keeps_undated_apart() {
+        let (_d, s) = store().await;
+        // Saved in this order, but they happened in another one.
+        let late  = save_at(&s, "decision", "Weighted score", Some("2026-11-21T10:30:00-05:00")).await;
+        let early = save_at(&s, "source", "Kickoff", Some("2026-09-02")).await;
+        let mid   = save_at(&s, "error", "Timeout", Some("2026-11-17T14:05:00Z")).await;
+        let none  = save_at(&s, "decision", "Postgres for audit", None).await;
+        save_at(&s, "person", "Ana", Some("2026-11-30")).await;
+
+        let all = s.timeline(timeline_filter()).await.unwrap();
+        let titles: Vec<&str> = all.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, ["Weighted score", "Timeout", "Kickoff"], "people are not events");
+        assert!(early.occurred_day_only && !mid.occurred_day_only && !late.occurred_day_only);
+
+        // The cursor pages back in time.
+        let older = s.timeline(TimelineFilter { before: Some(mid.occurred_at.clone().unwrap()), ..timeline_filter() }).await.unwrap();
+        assert_eq!(older.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Kickoff"]);
+        let errors = s.timeline(TimelineFilter { kinds: Some(vec!["error".into()]), ..timeline_filter() }).await.unwrap();
+        assert_eq!(errors.len(), 1);
+        let text = s.timeline(TimelineFilter { text: Some("weighted".into()), ..timeline_filter() }).await.unwrap();
+        assert_eq!(text.len(), 1);
+
+        let undated = s.undated(UID, PID, &["person".into()], 50).await.unwrap();
+        assert_eq!(undated.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), [none.id.as_str()]);
+
+        // Giving it a time later clears the day-only flag; giving it a day sets it.
+        let dated = s.update(UID, &none.id, EntityPatch { occurred_at: Some(Some("2026-10-01T09:00:00Z".into())), ..Default::default() })
+            .await.unwrap().unwrap();
+        assert!(!dated.occurred_day_only);
+        let day = s.update(UID, &none.id, EntityPatch { occurred_at: Some(Some("2026-10-01".into())), ..Default::default() })
+            .await.unwrap().unwrap();
+        assert!(day.occurred_day_only);
+        let kept = s.update(UID, &none.id, EntityPatch { title: Some("Postgres for auditing".into()), ..Default::default() })
+            .await.unwrap().unwrap();
+        assert!(kept.occurred_day_only, "an unrelated change keeps the precision");
+        assert!(s.undated(UID, PID, &[], 50).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn relations_touching_finds_both_ends_of_a_set() {
+        let (_d, s) = store().await;
+        let meeting = save(&s, "source", "Ops meeting").await;
+        let decision = save(&s, "decision", "Zones").await;
+        let task = save(&s, "task", "Migrate queue").await;
+        s.add_relation(rel(&decision, "came_from", &meeting.id)).await.unwrap();
+        s.add_relation(rel(&task, "related_to", &decision.id)).await.unwrap();
+        s.add_relation(rel(&task, "related_to", "commit:abc1234def")).await.unwrap();
+
+        let around = s.relations_touching(UID, std::slice::from_ref(&decision.id)).await.unwrap();
+        assert_eq!(around.len(), 2);
+        let commits = s.relations_touching(UID, &["commit:abc1234def".to_string()]).await.unwrap();
+        assert_eq!(commits.len(), 1);
+        assert!(s.relations_touching(UID, &[]).await.unwrap().is_empty());
     }
 
     #[tokio::test]

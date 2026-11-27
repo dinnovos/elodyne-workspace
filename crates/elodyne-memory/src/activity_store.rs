@@ -235,6 +235,39 @@ impl ActivityStore {
         Ok(events)
     }
 
+    /// When each commit of a project since `since` happened (RFC 3339), with no page limit:
+    /// only the dates are read, for activity charts.
+    pub async fn times_since(&self, user_id: &str, project_id: &str, since: &str) -> Result<Vec<String>, MemoryError> {
+        #[derive(Deserialize)]
+        struct Row { occurred_at: SurrealDatetime }
+        let mut res = self.db
+            .query("SELECT occurred_at FROM activity_event WHERE user_id = $uid AND project_id = $pid
+                      AND occurred_at >= <datetime> $since")
+            .bind(("uid", user_id.to_string()))
+            .bind(("pid", project_id.to_string()))
+            .bind(("since", since.to_string()))
+            .await
+            .map_err(|e| storage("activity times", e))?;
+        let rows: Vec<Row> = res.take(0).map_err(|e| storage("activity times deserialize", e))?;
+        Ok(rows.into_iter().map(|r| r.occurred_at.0.to_rfc3339()).collect())
+    }
+
+    /// The commit (of any of the user's projects) whose sha starts with `prefix`.
+    pub async fn find_by_sha_prefix(&self, user_id: &str, prefix: &str) -> Result<Option<ActivityEvent>, MemoryError> {
+        let prefix = prefix.trim().to_lowercase();
+        if prefix.len() < 4 || !prefix.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let mut res = self.db
+            .query("SELECT * FROM activity_event WHERE user_id = $uid AND string::starts_with(sha, $p) LIMIT 1")
+            .bind(("uid", user_id.to_string()))
+            .bind(("p", prefix))
+            .await
+            .map_err(|e| storage("find commit", e))?;
+        let rows: Vec<EventRow> = res.take(0).map_err(|e| storage("find commit deserialize", e))?;
+        Ok(rows.into_iter().next().map(ActivityEvent::from))
+    }
+
     /// Replaces the project's branch heads with the current ones.
     pub async fn replace_branches(
         &self,

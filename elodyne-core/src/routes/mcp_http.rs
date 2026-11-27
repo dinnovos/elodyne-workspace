@@ -414,7 +414,7 @@ Rules:
 whether it is right: save it with doubt (your question for the user); it waits in the review \
 inbox. Never guess something into the memory.
 - Keep the user's words for decisions and agreements; put the reason in fields.rationale and \
-the date in occurred_at.
+when it happened (not when you save it) in occurred_at, with the time when known.
 - Never edit the project's own files to record any of this.
 - After saving, tell the user in one line per item what you saved.
 

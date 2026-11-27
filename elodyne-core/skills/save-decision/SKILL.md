@@ -16,7 +16,8 @@ description: Record a decision in Elodyne with its reason, who took it, when, an
    - `title`: the decision in one line
    - `summary`: what exactly was decided, in the user's words
    - `fields.rationale`: why; `fields.alternatives`: what was rejected and why
-   - `occurred_at`: when it was decided (today if it was just now)
+   - `occurred_at`: when it was decided, with the time if known (now, if it was just decided);
+     empty if nobody knows — never the date you save it
    - `links`: `decided_by` → the person (`"me"` for the user); `affects` → each component
      (find them with `entity_find kind=component`); `came_from` → the source, when it came
      from a meeting, email or document saved in Elodyne

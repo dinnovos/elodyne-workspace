@@ -269,7 +269,7 @@ struct EntitySaveArgs {
     content:              Option<String>,
     /// Project id, name or folder path — pass the folder you are working in. Not needed for people and global lessons.
     project:              Option<String>,
-    /// When it happened (YYYY-MM-DD): the meeting, the moment it was decided.
+    /// When it happened — not when you save it: YYYY-MM-DD, or RFC 3339 with the time and offset when known (2026-11-10T11:15:00-05:00). Leave it out if nobody knows.
     occurred_at:          Option<String>,
     /// active (default), superseded or archived.
     status:               Option<String>,
@@ -883,6 +883,11 @@ async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, Stri
         entity.id,
         project.as_ref().map(|p| format!(" in {}", p.name)).unwrap_or_default(),
     )];
+
+    // The History orders by when things happened; an undated fact waits apart.
+    if entity.occurred_at.is_none() && !crate::routes::history::NOT_EVENTS.contains(&entity.kind.as_str()) {
+        out.push("No date: it waits under «Sin fecha» in the History. If the source says when it happened, update it with occurred_at.".to_string());
+    }
 
     for link in a.links.unwrap_or_default() {
         let to = link_target(state, &link.to).await?;
