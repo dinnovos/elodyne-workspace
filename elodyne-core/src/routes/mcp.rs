@@ -151,8 +151,9 @@ const TOOL_DEFS: &[ToolDef] = &[
         name: "review_resolve",
         title: "Resolve a review item",
         description: "Accept or dismiss an inbox item, only when the user said so. Accepting confirms the \
-                      entity and connects it to the chosen components (default: the suggested ones); \
-                      dismissing archives a doubtful entity.",
+                      entity and the links it was saved with, and connects it to the chosen components \
+                      (default: the suggested ones); dismissing archives a doubtful entity and removes \
+                      those links.",
         access: Access::Write,
         always_load: false,
         schema_fn: schema::<ReviewResolveArgs>,
@@ -860,6 +861,23 @@ async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, Stri
         Some(p) if a.id.is_none() => Some(resolve_project(state, p).await?),
         _ => None,
     };
+
+    // A doubt needs room in the review inbox. Checked before anything is saved: an entity left
+    // "unconfirmed" with no inbox item could never be resolved by anyone.
+    if a.doubt.as_deref().map(str::trim).is_some_and(|q| !q.is_empty()) {
+        let project_id = match &a.id {
+            Some(id) => state.entities.get(uid, &normalize_ref(id)).await.map_err(err)?.and_then(|e| e.project_id),
+            None => project.as_ref().map(|p| p.id.clone()),
+        };
+        if let Some(pid) = project_id {
+            let open = state.reviews.count_open(uid, &pid).await.map_err(err)?;
+            if open >= elodyne_memory::MAX_OPEN_REVIEWS_PER_PROJECT {
+                return Err(format!(
+                    "the review inbox is full ({open} open items): nothing was saved. Ask the user to resolve some, or save without a doubt if it is clear."
+                ));
+            }
+        }
+    }
 
     let (entity, created) = match &a.id {
         Some(id) => (update_entity(state, &normalize_ref(id), &a).await?, false),

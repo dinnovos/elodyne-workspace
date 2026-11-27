@@ -44,7 +44,7 @@ pub use entity_store::{
     Confirmation, Connection, CreateOutcome, Direction, Entity, EntityFilter, EntityPatch, EntityStore, NewEntity,
     NewRelation, Relation, TimelineFilter,
 };
-pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore};
+pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore, MAX_OPEN_REVIEWS_PER_PROJECT};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};
 pub use surreal_db::{SurrealDb, open_surreal_connection};
 pub use error::MemoryError;

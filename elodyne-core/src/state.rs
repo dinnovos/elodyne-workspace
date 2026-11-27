@@ -36,3 +36,29 @@ pub struct AppState {
     pub settings_write_lock: Arc<Mutex<()>>,
     pub port:                u16,
 }
+
+#[cfg(test)]
+impl AppState {
+    /// A state on a throwaway database, for tests of code that spans several stores.
+    pub async fn for_tests(dir: &std::path::Path) -> Self {
+        let db = elodyne_memory::open_surreal_connection(dir).await.expect("test database");
+        Self {
+            entities: Arc::new(EntityStore::new(db.clone())),
+            app_settings: Arc::new(AppSettingsStore::new(db.clone())),
+            projects: Arc::new(ProjectStore::new(db.clone())),
+            components: Arc::new(ComponentStore::new(db.clone())),
+            people: Arc::new(PersonStore::new(db.clone())),
+            activity: Arc::new(ActivityStore::new(db.clone())),
+            reviews: Arc::new(ReviewStore::new(db.clone())),
+            users: Arc::new(UserStore::new(db.clone())),
+            db,
+            git_import_lock: Arc::new(Mutex::new(())),
+            user_id: "u".to_string(),
+            canvas_channel: crate::routes::canvas::new_canvas_channel(),
+            tool_semaphore: Arc::new(Semaphore::new(8)),
+            embedding_provider: Arc::new(RwLock::new(None)),
+            settings_write_lock: Arc::new(Mutex::new(())),
+            port: 0,
+        }
+    }
+}

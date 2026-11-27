@@ -110,7 +110,7 @@ fn names_commit(reference: &str, sha: &str) -> bool {
 }
 
 /// What the widget needs of an entity: without its full text.
-fn light(mut entity: Entity) -> Entity {
+pub(crate) fn light(mut entity: Entity) -> Entity {
     entity.content = None;
     entity.agent_context = None;
     entity

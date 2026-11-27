@@ -169,11 +169,15 @@ const SELECT_ROW: &str = "SELECT *, meta::id(id) AS rid FROM review_item";
 
 pub struct ReviewStore {
     db: SurrealDb,
+    /// Held while an item changes state. The database does not make "close it only if it is
+    /// open" atomic: two requests that both read `open` would both close it, one as accepted and
+    /// one as dismissed. Everything reaches the database through this process, so one lock does.
+    claim: tokio::sync::Mutex<()>,
 }
 
 impl ReviewStore {
     pub fn new(db: SurrealDb) -> Self {
-        Self { db }
+        Self { db, claim: tokio::sync::Mutex::new(()) }
     }
 
     /// Adds an item to a project's inbox.
@@ -261,12 +265,31 @@ impl ReviewStore {
         Ok(counts.first().map_or(0, |c| c.n))
     }
 
+    /// Puts a resolved item back among the open ones. Used when applying its decision failed, so
+    /// an item is never left closed with its decision half applied.
+    pub async fn reopen(&self, user_id: &str, id: &str) -> Result<(), MemoryError> {
+        let Ok(uuid) = Uuid::parse_str(id.trim().trim_start_matches("review_item:")) else { return Ok(()) };
+        let _claimed = self.claim.lock().await;
+        self.db
+            .query(format!(
+                "UPDATE type::thing('{TABLE}', $id) SET state = 'open', resolved_at = NONE
+                   WHERE user_id = $uid AND state != 'open' RETURN NONE"
+            ))
+            .bind(("id", uuid.to_string()))
+            .bind(("uid", user_id.to_string()))
+            .await
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| storage("review reopen failed", e))?;
+        Ok(())
+    }
+
     /// Closes an open item. `None` when it doesn't exist or was already resolved.
     pub async fn resolve(&self, user_id: &str, id: &str, state: ReviewState) -> Result<Option<ReviewItem>, MemoryError> {
         if state == ReviewState::Open {
             return Err(invalid("an item is resolved as accepted or dismissed"));
         }
         let Ok(uuid) = Uuid::parse_str(id.trim().trim_start_matches("review_item:")) else { return Ok(None) };
+        let _claimed = self.claim.lock().await;
         let mut res = self.db
             .query(format!(
                 "UPDATE type::thing('{TABLE}', $id) SET state = $state, resolved_at = time::now()
@@ -322,6 +345,43 @@ mod tests {
         assert!(store.resolve("u", &a.id, ReviewState::Dismissed).await.unwrap().is_none(), "resolved only once");
         assert_eq!(store.count_open("u", "p1").await.unwrap(), 1);
         assert_eq!(store.list("u", "p1", None).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn only_one_of_two_simultaneous_resolutions_gets_the_item() {
+        // Without the lock both read "open" and both win (found by the race test of the routes).
+        for _ in 0..12 {
+            let dir = TempDir::new().unwrap();
+            let store = std::sync::Arc::new(ReviewStore::new(open_surreal_connection(dir.path()).await.unwrap()));
+            let item = store.add(new_review("p1", "Race")).await.unwrap();
+            let (a, b) = tokio::join!(
+                store.resolve("u", &item.id, ReviewState::Accepted),
+                store.resolve("u", &item.id, ReviewState::Dismissed),
+            );
+            let (a, b) = (a.unwrap(), b.unwrap());
+            assert!(a.is_some() ^ b.is_some(), "exactly one wins: {a:?} / {b:?}");
+            let kept = store.get("u", &item.id).await.unwrap().unwrap();
+            assert_eq!(kept.state, if a.is_some() { ReviewState::Accepted } else { ReviewState::Dismissed });
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resolved_item_can_be_opened_again_and_an_open_one_is_untouched() {
+        let dir = TempDir::new().unwrap();
+        let store = ReviewStore::new(open_surreal_connection(dir.path()).await.unwrap());
+        let item = store.add(new_review("p1", "Again")).await.unwrap();
+        store.reopen("u", &item.id).await.unwrap();
+        assert_eq!(store.get("u", &item.id).await.unwrap().unwrap().state, ReviewState::Open);
+
+        store.resolve("u", &item.id, ReviewState::Dismissed).await.unwrap().unwrap();
+        store.reopen("other-user", &item.id).await.unwrap();
+        assert_eq!(store.get("u", &item.id).await.unwrap().unwrap().state, ReviewState::Dismissed, "not another user's to reopen");
+        store.reopen("u", &item.id).await.unwrap();
+        let back = store.get("u", &item.id).await.unwrap().unwrap();
+        assert_eq!(back.state, ReviewState::Open);
+        assert!(back.resolved_at.is_none());
+        assert_eq!(store.count_open("u", "p1").await.unwrap(), 1);
+        store.reopen("u", "not-an-id").await.unwrap();
     }
 
     #[tokio::test]

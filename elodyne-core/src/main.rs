@@ -126,6 +126,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/activity/refresh", post(activity::refresh))
         .route("/api/v1/projects/{id}/branches",   get(activity::branches))
         .route("/api/v1/projects/{id}/reviews",    get(reviews::list))
+        .route("/api/v1/projects/{id}/reviews/count", get(reviews::count))
         .route("/api/v1/reviews/{id}/resolve",     post(reviews::resolve))
         .route("/api/v1/people/{id}",              axum::routing::patch(people::update))
         // Events to the app
