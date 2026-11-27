@@ -251,7 +251,17 @@ folder), `canvas_open_project`,
      streams and a page ends where the older of the two ends, so neither skips anything. When more
      facts than a page holds share one instant (a bulk import with a bare day), that instant is read
      whole before moving on.
-3. The review inbox "Por revisar", needed by save policy C — next.
+3. **The review inbox "Por revisar"** (save policy C) — agreed 2026-11-27, kept deliberately small.
+   A widget with one card per doubt: Claude's question in its words, what it is about (type,
+   title, reason, date, source), the components it suggests (kept or changed, or none), and two
+   buttons. **Accept acts at once**; **Dismiss asks first** (it archives what Claude saved; Claude
+   can restore it on request). There is no undo, keyboard shortcuts, bulk actions, editing or
+   history of resolved items yet: add them when the real use asks for them. A counter in the
+   title bar ("N por revisar") opens the widget (one per desktop) and follows the inbox live.
+   Accepting confirms the entity *and the links Claude saved it with*; dismissing archives it and
+   removes those links. An item is claimed before its decision is applied (the app and an agent
+   resolving at once cannot both win) and reopened if applying fails. A doubt on a full inbox
+   (200 open) saves nothing, so no entity is left with nobody to resolve it.
 4. Later, if the real test asks for it: actions on the timeline, a whole-project graph.
 
 ### 5.1 App shell, onboarding and projects — agreed (one point open)

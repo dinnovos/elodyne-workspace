@@ -9,6 +9,7 @@ import { fetchPeople, fetchThread, type Entity, type Person, type TimelineFilter
 import { useHistory } from "./useHistory";
 import { Timeline, type Selection } from "./Timeline";
 import { Relations } from "./Relations";
+import "../semantic-colors.css";
 import "./HistoryWidget.css";
 
 const SEARCH_DEBOUNCE_MS = 300;

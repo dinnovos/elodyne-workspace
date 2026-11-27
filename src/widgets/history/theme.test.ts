@@ -1,14 +1,21 @@
-// The widget's colors, read from the real stylesheet: every text color must be readable in both
+// The widgets' colors, read from the real stylesheets: every text color must be readable in both
 // themes, and nothing may paint white text on a light surface. Found in the audit: type labels at
-// 1.4:1 on the light theme, and item titles that were white on white.
+// 1.4:1 on the light theme, and item titles that were white on white. The History widget and the
+// review widget share their colors (semantic-colors.css) and both are checked here.
 
 import { describe, expect, it } from "vitest";
-import css from "./HistoryWidget.css?raw";
+import semantic from "../semantic-colors.css?raw";
+import historyCss from "./HistoryWidget.css?raw";
+import reviewCss from "../review/ReviewWidget.css?raw";
+import badgeCss from "../review/ReviewBadge.css?raw";
 import tokens from "../../design/tokens.css?raw";
 import formatSource from "./format.ts?raw";
 import timelineSource from "./Timeline.tsx?raw";
 import relationsSource from "./Relations.tsx?raw";
 import widgetSource from "./HistoryWidget.tsx?raw";
+import reviewCardSource from "../review/ReviewCard.tsx?raw";
+import reviewWidgetSource from "../review/ReviewWidget.tsx?raw";
+import reviewBadgeSource from "../review/ReviewBadge.tsx?raw";
 
 const MIN_TEXT = 4.5;
 const MIN_GRAPHIC = 3;
@@ -34,8 +41,8 @@ function declarations(source: string, selector: string): Record<string, string> 
   return out;
 }
 
-const dark = declarations(css, ".hw-root");
-const light = declarations(css, ".theme-light .hw-root");
+const dark = declarations(semantic, ".hw-root, .rv-root");
+const light = declarations(semantic, ".theme-light .hw-root, .theme-light .rv-root");
 const accentDark = /--accent:\s*(#[0-9a-fA-F]{6})/.exec(tokens)![1];
 
 // Backgrounds a widget can have: focused and idle, in each theme.
@@ -63,7 +70,7 @@ describe("the colors that carry meaning", () => {
     }
   });
 
-  it("make white text readable where it sits on the accent (tabs, buttons, the new-items pill)", () => {
+  it("make white text readable where it sits on the accent (tabs, buttons, the new-items pill, counters)", () => {
     expect(contrast("#ffffff", accentDark)).toBeGreaterThanOrEqual(MIN_TEXT);
     expect(dark["--hw-on-accent-bg"]).toBe("var(--accent)");
     expect(contrast("#ffffff", light["--hw-on-accent-bg"])).toBeGreaterThanOrEqual(MIN_TEXT);
@@ -76,8 +83,14 @@ describe("the colors that carry meaning", () => {
   });
 });
 
-describe("the stylesheet", () => {
+const STYLESHEETS: [string, string][] = [["HistoryWidget.css", historyCss], ["ReviewWidget.css", reviewCss], ["ReviewBadge.css", badgeCss]];
+
+describe.each(STYLESHEETS)("%s", (_name, css) => {
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ selector: m[1].trim(), body: m[2] }));
+
+  it("is really read (an empty import would make every check below pass)", () => {
+    expect(rules.length).toBeGreaterThanOrEqual(2);
+  });
 
   it("never paints text white except on the accent background", () => {
     const offenders = rules
@@ -88,30 +101,30 @@ describe("the stylesheet", () => {
   });
 
   it("has no fixed text colors of its own", () => {
-    const outsideVariables = rules
-      .filter(r => !r.selector.includes(".hw-root") || r.selector.includes(" "))
-      .filter(r => /(^|[\s;])color:\s*(#|rgb)/.test(r.body))
-      .map(r => r.selector);
-    expect(outsideVariables).toEqual([]);
+    const fixed = rules.filter(r => /(^|[\s;])color:\s*(#|rgb)/.test(r.body)).map(r => r.selector);
+    expect(fixed).toEqual([]);
   });
 
-  it("only uses colors it defines", () => {
+  it("only uses colors the shared sheet defines", () => {
     const used = new Set([...css.matchAll(/var\((--hw-[\w-]+)\)/g)].map(m => m[1]));
     for (const name of used) expect(Object.keys(dark), name).toContain(name);
   });
 });
 
 describe("the code", () => {
+  const SOURCES: [string, string][] = [
+    ["format.ts", formatSource], ["Timeline.tsx", timelineSource], ["Relations.tsx", relationsSource], ["HistoryWidget.tsx", widgetSource],
+    ["ReviewCard.tsx", reviewCardSource], ["ReviewWidget.tsx", reviewWidgetSource], ["ReviewBadge.tsx", reviewBadgeSource],
+  ];
+
   it("has no fixed colors: they come from the variables", () => {
-    for (const [file, source] of [["format.ts", formatSource], ["Timeline.tsx", timelineSource], ["Relations.tsx", relationsSource], ["HistoryWidget.tsx", widgetSource]]) {
+    for (const [file, source] of SOURCES) {
       expect(source.match(/#[0-9a-fA-F]{6}\b/g), `${file} has fixed colors`).toBeNull();
     }
   });
 
   it("only names variables that exist in both themes", () => {
-    const used = new Set(
-      [formatSource, timelineSource, relationsSource].flatMap(s => [...s.matchAll(/var\((--hw-[\w-]+)\)/g)].map(m => m[1])),
-    );
+    const used = new Set(SOURCES.flatMap(([, s]) => [...s.matchAll(/var\((--hw-[\w-]+)\)/g)].map(m => m[1])));
     expect(used.size).toBeGreaterThan(10);
     for (const name of used) {
       expect(Object.keys(dark), `${name} (dark)`).toContain(name);

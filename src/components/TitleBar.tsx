@@ -3,6 +3,7 @@ import { useTitleBar } from "./useTitleBar";
 import { useAgentPresence } from "../canvas/sync/agentPresenceStore";
 import type { AgentSlot } from "../canvas/sync/agentPresenceStore";
 import { ClaudeStatusBadge } from "./ClaudeStatus";
+import { ReviewBadge } from "../widgets/review/ReviewBadge";
 import "./TitleBar.css";
 
 /** Milliseconds after last activity during which the agent is shown as active. */
@@ -90,6 +91,7 @@ export function TitleBar() {
       </div>
 
       <AgentIndicatorGroup />
+      <ReviewBadge />
       <ClaudeStatusBadge />
 
       <div className="app-titlebar-controls">

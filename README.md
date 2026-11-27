@@ -209,7 +209,7 @@ port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://loc
 | **Projects** | `/api/v1/projects` (+ `/resolve`, `/{id}`, `/{id}/roots`, `/{id}/roots/{root_id}`) |
 | **History** | `GET /api/v1/projects/{id}/timeline` (by when things happened, commits grouped by person and day) · `/timeline/summary` (commits per week, milestones, undated) · `GET /api/v1/thread` · `GET /api/v1/entities/{id}/connections` · `PATCH /api/v1/entities/{id}` (date or status) |
 | **Activity (git)** | `/api/v1/projects/{id}/activity` · `/activity/refresh` · `/branches` |
-| **Review inbox** | `/api/v1/projects/{id}/reviews` · `POST /api/v1/reviews/{id}/resolve` |
+| **Review inbox** | `GET /api/v1/projects/{id}/reviews` (items with their entity, the suggested components and the project's components) · `/reviews/count` · `POST /api/v1/reviews/{id}/resolve` |
 | **People** | `/api/v1/people` · `/api/v1/people/{id}` |
 | **User / settings** | `/api/v1/user` · `/api/v1/settings` |
 | **Claude Code** | `GET /api/v1/claude/status` · `POST /api/v1/claude/connect` |
@@ -454,7 +454,7 @@ src/                      — React + Vite frontend
     renderer/             — Backgrounds, world renderer
   components/             — Desktop tabs, new-project dialog, onboarding, dock, toast
   hooks/                  — Theme, opacity, SFX, click-outside, toast
-  widgets/                — terminal, history, note, settings
+  widgets/                — terminal, history, review (Por revisar), note, settings
 
 src-tauri/                — Tauri shell (sidecar launch, tray icon, updater)
 docs/                     — Requirements draft and design notes

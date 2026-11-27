@@ -1,0 +1,20 @@
+/* The title bar's "N por revisar" pill. Colors from ../semantic-colors.css. */
+
+.rv-badge {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  border: 1px solid var(--hw-warn-line);
+  border-radius: var(--radius-full);
+  background: var(--hw-warn-wash);
+  color: var(--hw-warn);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.rv-badge:hover { border-color: var(--hw-warn); }
+.rv-badge-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
