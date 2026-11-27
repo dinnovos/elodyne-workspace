@@ -132,26 +132,34 @@ const PROJECT_DESKTOP_BOTTOM = 110;
 const PROJECT_DESKTOP_GAP = 16;
 
 /**
- * A new project desktop: one terminal that fills it. The terminal reads the project from the
- * desktop and opens in the project's folder, so it needs no config of its own.
+ * A new project desktop: a terminal in the project's folder and, beside it, the project's
+ * History. Both read the project from the desktop, so they need no config of their own.
  */
 function makeProjectCanvas(id: string, projectId: string, projectName: string): CanvasTab {
   const width = typeof window !== "undefined" ? window.innerWidth : 1440;
   const height = typeof window !== "undefined" ? window.innerHeight : 900;
   const usableH = Math.max(320, height - PROJECT_DESKTOP_TOP - PROJECT_DESKTOP_BOTTOM);
+  const usableW = width - PROJECT_DESKTOP_GAP * 3;
+  const terminalW = Math.round(usableW * 0.56);
   const terminal: WidgetRecord = {
     id: uid(), type: "terminal",
     pos: [PROJECT_DESKTOP_GAP, PROJECT_DESKTOP_TOP],
-    size: [width - PROJECT_DESKTOP_GAP * 2, usableH],
+    size: [terminalW, usableH],
     zIndex: 11, minimized: false, maximized: false, savedRect: null, config: {},
+  };
+  const history: WidgetRecord = {
+    id: uid(), type: "history",
+    pos: [PROJECT_DESKTOP_GAP * 2 + terminalW, PROJECT_DESKTOP_TOP],
+    size: [usableW - terminalW, usableH],
+    zIndex: 12, minimized: false, maximized: false, savedRect: null, config: {},
   };
   return {
     id,
     label: projectName,
     projectId,
-    widgets: [terminal],
+    widgets: [terminal, history],
     viewport: { x: 0, y: 0, zoom: 1 },
-    maxZ: 11,
+    maxZ: 12,
   };
 }
 

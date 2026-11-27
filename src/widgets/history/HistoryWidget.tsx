@@ -1,0 +1,154 @@
+// History widget: what happened in the project, in the order it happened (Timeline), and how
+// one thing connects to the rest (Relations). It follows the desktop's project and updates
+// by itself when Claude saves something or new commits are read.
+
+import { useEffect, useState } from "react";
+import type { WidgetProps } from "../../canvas/registry/types";
+import { useDesktopProjectId } from "../../canvas/layout/store";
+import { fetchPeople, fetchThread, type Entity, type Person, type TimelineFilters } from "./api";
+import { useHistory } from "./useHistory";
+import { Timeline, type Selection } from "./Timeline";
+import { Relations } from "./Relations";
+import "./HistoryWidget.css";
+
+const SEARCH_DEBOUNCE_MS = 300;
+
+export function HistoryWidget(_props: WidgetProps) {
+  const projectId = useDesktopProjectId();
+  const [mode, setMode] = useState<"timeline" | "relations">("timeline");
+  const [filters, setFilters] = useState<TimelineFilters>({ kinds: null, person: null, q: "" });
+  const [search, setSearch] = useState("");
+  const [people, setPeople] = useState<Person[]>([]);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [thread, setThread] = useState<Set<string> | null>(null);
+  const [center, setCenter] = useState<string | null>(null);
+  const [trail, setTrail] = useState<string[]>([]);
+  const data = useHistory(projectId, filters);
+
+  // Typing settles before searching.
+  useEffect(() => {
+    const t = window.setTimeout(() => setFilters(f => (f.q === search ? f : { ...f, q: search })), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(t);
+  }, [search]);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => fetchPeople().then(p => { if (alive) setPeople(p); }).catch(() => {});
+    void load();
+    const onChange = (e: Event) => {
+      const r = (e as CustomEvent<{ resource?: string }>).detail?.resource;
+      if (r === "people" || r === "*") void load();
+    };
+    window.addEventListener("elodyne:data-changed", onChange);
+    return () => { alive = false; window.removeEventListener("elodyne:data-changed", onChange); };
+  }, []);
+
+  // A new project starts clean.
+  useEffect(() => {
+    setSelection(null);
+    setCenter(null);
+    setTrail([]);
+    setMode("timeline");
+  }, [projectId]);
+
+  // The thread of the selection; read again when the memory changes, so new links light up.
+  useEffect(() => {
+    if (!selection) { setThread(null); return; }
+    let alive = true;
+    const load = () => fetchThread(selection.key)
+      .then(r => { if (alive) setThread(new Set([selection.id, ...r.refs])); })
+      .catch(() => { if (alive) setThread(new Set([selection.id])); });
+    setThread(null);
+    void load();
+    const onChange = (e: Event) => {
+      const r = (e as CustomEvent<{ resource?: string }>).detail?.resource;
+      if (r === "memory" || r === "*") void load();
+    };
+    window.addEventListener("elodyne:data-changed", onChange);
+    return () => { alive = false; window.removeEventListener("elodyne:data-changed", onChange); };
+  }, [selection]);
+
+  const openRelations = (id: string) => {
+    setTrail([]);
+    setCenter(id);
+    setMode("relations");
+  };
+
+  const showRelationsTab = () => {
+    if (selection && "ref" in selection.key) openRelations(selection.id);
+    else setMode("relations");
+  };
+
+  const recenter = (id: string) => {
+    if (id === center) return;
+    if (center) setTrail(t => [...t, center]);
+    setCenter(id);
+  };
+
+  const back = () => {
+    if (trail.length === 0) { setMode("timeline"); return; }
+    setCenter(trail[trail.length - 1]);
+    setTrail(t => t.slice(0, -1));
+  };
+
+  const showInTimeline = (entity: Entity) => {
+    setFilters({ kinds: null, person: null, q: "" });
+    setSearch("");
+    setSelection({ id: entity.id, key: { ref: entity.id }, title: entity.title });
+    setMode("timeline");
+  };
+
+  if (!projectId) {
+    return (
+      <div className="hw-root">
+        <div className="hw-empty">La historia es de un proyecto: abre este widget en el escritorio de un proyecto.</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="hw-root">
+      <div className="hw-toolbar">
+        <div className="hw-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={mode === "timeline"} className={mode === "timeline" ? "on" : ""} onClick={() => setMode("timeline")}>
+            Línea de tiempo
+          </button>
+          <button type="button" role="tab" aria-selected={mode === "relations"} className={mode === "relations" ? "on" : ""} onClick={showRelationsTab}>
+            Relaciones
+          </button>
+        </div>
+        {mode === "timeline" && (
+          <label className="hw-search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
+            </svg>
+            <span className="hw-sr">Buscar en la historia</span>
+            <input
+              type="search"
+              value={search}
+              placeholder="Buscar decisiones, reuniones, commits…"
+              onChange={e => setSearch(e.target.value)}
+            />
+          </label>
+        )}
+      </div>
+
+      {mode === "timeline" ? (
+        <Timeline
+          data={data}
+          people={people}
+          filters={filters}
+          setFilters={setFilters}
+          selection={selection}
+          thread={thread}
+          onSelect={setSelection}
+          onOpenRelations={openRelations}
+        />
+      ) : center ? (
+        <Relations centerId={center} trail={trail} onOpen={recenter} onBack={back} onShowInTimeline={showInTimeline} />
+      ) : (
+        <div className="hw-empty">Elige algo en la línea de tiempo y pulsa "Ver relaciones" para ver cómo se conecta con el resto.</div>
+      )}
+    </div>
+  );
+}
