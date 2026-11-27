@@ -1,22 +1,28 @@
-// PersonStore — people and attribution.
+// PersonStore — people and their identities.
 //
-// A person is a knowledge_node with node_type='person' and no project (the same person
-// appears across projects). Any node or task records who DECIDED or DID it in `author_id`;
-// `created_by` / `created_by_name` keep meaning who RECORDED it (the user or an agent).
-// Ongoing responsibility is a `maintains` link from a person to a module or node.
+// A person is an entity of kind `person` with no project (the same person appears across
+// projects). How a person is recognised — their emails and their aliases — lives in
+// `person_identity`, one row per identity:
+//   - an email belongs to exactly one person: it is how a git commit is tied to its author;
+//   - an alias may be shared, and then resolving it is ambiguous, never a guess.
+// Identities move from one person to another instead of people being merged: moving an email
+// back undoes it, and every commit follows because authorship is computed from the email at
+// query time, never stored.
 //
-// Exactly one person per user has `properties.is_self = true`: the Elodyne user.
+// Exactly one person per user has `fields.is_self = true`: the Elodyne user.
 //
-// Design: docs/design/phase-1-project-foundations.md §4.2.
+// Design: docs/requirements-draft.md §4.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
-use uuid::Uuid;
+use serde_json::json;
 
-use crate::surreal_db::SurrealDb;
+use crate::entity_store::{
+    Confirmation, CreateOutcome, Entity, EntityPatch, EntityStore, NewEntity,
+};
 use crate::error::MemoryError;
+use crate::surreal_db::SurrealDb;
 
 pub const MAX_PERSON_NAME_LEN: usize = 120;
 pub const MAX_PERSON_ALIASES: usize = 50;
@@ -28,17 +34,19 @@ const SELF_REFS: &[&str] = &["self", "me", "user"];
 /// Name given to the self person when the user profile has none.
 pub const DEFAULT_SELF_NAME: &str = "Me";
 
-const NODE_TABLE: &str = "knowledge_node";
+const PERSON_KIND: &str = "person";
+pub const IDENTITY_EMAIL: &str = "email";
+pub const IDENTITY_ALIAS: &str = "alias";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Person {
-    /// `knowledge_node:<uuid>` — the value stored in `author_id`.
+    /// `entity:<uuid>` — the reference other records use.
     pub id:           String,
     pub name:         String,
     pub aliases:      Vec<String>,
     pub emails:       Vec<String>,
     pub is_self:      bool,
-    /// Created implicitly from an unknown author name.
+    /// Created implicitly from an unknown author (a git email, a name nobody knew).
     pub auto_created: bool,
     pub created_at:   String,
     pub updated_at:   String,
@@ -53,69 +61,11 @@ pub struct PersonUpsert {
     pub emails:  Option<Vec<String>>,
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct PersonProps {
-    #[serde(default)]
-    emails:       Vec<String>,
-    #[serde(default)]
-    is_self:      bool,
-    #[serde(default)]
-    auto_created: bool,
-}
-
 #[derive(Debug, Deserialize)]
-struct PersonRow {
-    id:         Thing,
-    title:      String,
-    #[serde(default)]
-    aliases:    Vec<String>,
-    #[serde(default)]
-    properties: serde_json::Value,
-    created_at: SurrealDatetime,
-    updated_at: SurrealDatetime,
-}
-
-impl PersonRow {
-    fn into_person(self) -> Person {
-        let props: PersonProps = serde_json::from_value(self.properties).unwrap_or_default();
-        Person {
-            id:           node_id_string(&self.id),
-            name:         self.title,
-            aliases:      self.aliases,
-            emails:       props.emails,
-            is_self:      props.is_self,
-            auto_created: props.auto_created,
-            created_at:   self.created_at.0.to_rfc3339(),
-            updated_at:   self.updated_at.0.to_rfc3339(),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct LinkRow {
-    id:            Thing,
-    #[serde(rename = "in")]
-    from:          Thing,
-    #[serde(rename = "out")]
-    to:            Thing,
-    relation_type: String,
-    #[serde(default)]
-    metadata:      serde_json::Value,
-}
-
-fn node_id_string(thing: &Thing) -> String {
-    format!("{}:{}", thing.tb, thing.id.to_string().trim_matches('`'))
-}
-
-/// Parses `knowledge_node:<uuid>` or a bare `<uuid>` into the bare UUID string.
-fn parse_node_uuid(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let bare = trimmed.strip_prefix("knowledge_node:").unwrap_or(trimmed).trim_matches('`');
-    Uuid::parse_str(bare).ok().map(|u| u.to_string())
-}
-
-fn node_thing(uuid: &str) -> Thing {
-    Thing::from((NODE_TABLE, uuid))
+struct IdentityRow {
+    person: String,
+    kind:   String,
+    value:  String,
 }
 
 fn invalid(msg: impl Into<String>) -> MemoryError {
@@ -184,70 +134,112 @@ fn looks_like_email(s: &str) -> bool {
     s.contains('@') && !s.chars().any(char::is_whitespace)
 }
 
+fn is_entity_ref(s: &str) -> bool {
+    let bare = s.trim().strip_prefix("entity:").unwrap_or(s.trim());
+    uuid::Uuid::parse_str(bare).is_ok()
+}
+
 pub struct PersonStore {
-    db: SurrealDb,
+    db:       SurrealDb,
+    entities: EntityStore,
 }
 
 impl PersonStore {
     pub fn new(db: SurrealDb) -> Self {
-        Self { db }
+        Self { entities: EntityStore::new(db.clone()), db }
+    }
+
+    // ── Assembly ──────────────────────────────────────────────────────────────
+
+    async fn identities(&self, user_id: &str) -> Result<HashMap<String, (Vec<String>, Vec<String>)>, MemoryError> {
+        let mut res = self.db
+            .query("SELECT person, kind, value, created_at FROM person_identity WHERE user_id = $uid ORDER BY created_at ASC")
+            .bind(("uid", user_id.to_string()))
+            .await
+            .map_err(|e| storage("person identities failed", e))?;
+        let rows: Vec<IdentityRow> = res.take(0).map_err(|e| storage("person identities deserialize", e))?;
+        let mut by_person: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
+        for r in rows {
+            let entry = by_person.entry(r.person).or_default();
+            if r.kind == IDENTITY_EMAIL { entry.1.push(r.value); } else { entry.0.push(r.value); }
+        }
+        Ok(by_person)
+    }
+
+    fn assemble(entity: Entity, identities: &HashMap<String, (Vec<String>, Vec<String>)>) -> Person {
+        let (aliases, emails) = identities.get(&entity.id).cloned().unwrap_or_default();
+        Person {
+            is_self: entity.fields.get("is_self").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            auto_created: entity.fields.get("auto_created").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            id: entity.id,
+            name: entity.title,
+            aliases,
+            emails,
+            created_at: entity.created_at,
+            updated_at: entity.updated_at,
+        }
     }
 
     // ── Queries ───────────────────────────────────────────────────────────────
 
     pub async fn get(&self, user_id: &str, id: &str) -> Result<Option<Person>, MemoryError> {
-        let Some(uuid) = parse_node_uuid(id) else { return Ok(None) };
-        let mut res = self.db
-            .query(
-                "SELECT * OMIT embedding FROM type::thing($tb, $id)
-                 WHERE user_id = $uid AND node_type = 'person' AND status != 'archived'",
-            )
-            .bind(("tb", NODE_TABLE))
-            .bind(("id", uuid))
-            .bind(("uid", user_id.to_string()))
-            .await
-            .map_err(|e| storage("person get failed", e))?;
-        let rows: Vec<PersonRow> = res.take(0).map_err(|e| storage("person get deserialize", e))?;
-        Ok(rows.into_iter().next().map(PersonRow::into_person))
+        if !is_entity_ref(id) {
+            return Ok(None);
+        }
+        let Some(entity) = self.entities.get(user_id, id).await? else { return Ok(None) };
+        if entity.kind != PERSON_KIND || entity.status == "archived" {
+            return Ok(None);
+        }
+        Ok(Some(Self::assemble(entity, &self.identities(user_id).await?)))
     }
 
     /// Every person of the user, alphabetically.
     pub async fn list(&self, user_id: &str) -> Result<Vec<Person>, MemoryError> {
-        let mut res = self.db
-            .query(
-                "SELECT * OMIT embedding FROM knowledge_node
-                 WHERE user_id = $uid AND node_type = 'person' AND status != 'archived'
-                 ORDER BY title ASC",
-            )
-            .bind(("uid", user_id.to_string()))
-            .await
-            .map_err(|e| storage("person list failed", e))?;
-        let rows: Vec<PersonRow> = res.take(0).map_err(|e| storage("person list deserialize", e))?;
-        Ok(rows.into_iter().map(PersonRow::into_person).collect())
+        let identities = self.identities(user_id).await?;
+        let mut people: Vec<Person> = self.entities.list_kind(user_id, PERSON_KIND).await?
+            .into_iter()
+            .map(|e| Self::assemble(e, &identities))
+            .collect();
+        people.sort_by_cached_key(|p| p.name.to_lowercase());
+        Ok(people)
     }
 
-    /// People who participate in a project: they authored something in it or maintain
-    /// one of its nodes. Derived on every call, so it can't go stale.
+    /// Email → person, for computing who wrote each commit.
+    pub async fn by_email(&self, user_id: &str) -> Result<HashMap<String, Person>, MemoryError> {
+        let mut map = HashMap::new();
+        for p in self.list(user_id).await? {
+            for e in &p.emails {
+                map.insert(e.clone(), p.clone());
+            }
+        }
+        Ok(map)
+    }
+
+    /// People who take part in a project: they wrote one of its commits, or something of the
+    /// project is related to them. Derived on every call, so it can't go stale.
     pub async fn list_for_project(&self, user_id: &str, project_id: &str) -> Result<Vec<Person>, MemoryError> {
+        #[derive(Deserialize)]
+        struct Email {
+            author_email: String,
+        }
         let mut res = self.db
             .query(
-                "SELECT VALUE author_id FROM knowledge_node
-                 WHERE user_id = $uid AND project_id = $pid AND author_id != NONE;
-                 SELECT VALUE in FROM links
-                 WHERE relation_type = 'maintains'
-                   AND out IN (SELECT VALUE id FROM knowledge_node WHERE user_id = $uid AND project_id = $pid);",
+                "SELECT author_email FROM activity_event WHERE user_id = $uid AND project_id = $pid GROUP BY author_email;
+                 SELECT VALUE from_ref FROM entity_relation WHERE user_id = $uid AND project_id = $pid;
+                 SELECT VALUE to_ref FROM entity_relation WHERE user_id = $uid AND project_id = $pid;",
             )
             .bind(("uid", user_id.to_string()))
             .bind(("pid", project_id.to_string()))
             .await
             .map_err(|e| storage("person participation failed", e))?;
-        let authors: Vec<String> = res.take(0).map_err(|e| storage("person authors deserialize", e))?;
-        let maintainers: Vec<Thing> = res.take(1).map_err(|e| storage("person maintainers deserialize", e))?;
-
-        let ids: HashSet<String> = authors.into_iter()
-            .chain(maintainers.iter().map(node_id_string))
-            .collect();
-        Ok(self.list(user_id).await?.into_iter().filter(|p| ids.contains(&p.id)).collect())
+        let emails: Vec<Email> = res.take(0).map_err(|e| storage("person participation emails", e))?;
+        let from: Vec<String> = res.take(1).map_err(|e| storage("person participation relations", e))?;
+        let to: Vec<String> = res.take(2).map_err(|e| storage("person participation relations", e))?;
+        let emails: HashSet<String> = emails.into_iter().map(|e| e.author_email.to_lowercase()).collect();
+        let refs: HashSet<String> = from.into_iter().chain(to).collect();
+        Ok(self.list(user_id).await?.into_iter()
+            .filter(|p| refs.contains(&p.id) || p.emails.iter().any(|e| emails.contains(e)))
+            .collect())
     }
 
     /// The Elodyne user's own person, if it exists.
@@ -255,22 +247,13 @@ impl PersonStore {
         Ok(self.list(user_id).await?.into_iter().find(|p| p.is_self))
     }
 
-    /// Returns the self person, creating it (named `name`) on first use. An existing person
-    /// with the user's name — typically the root node onboarding creates — is adopted
-    /// instead, so the user never appears twice. The oldest one wins if there are several.
+    /// Returns the self person, creating it (named `name`) on first use.
     pub async fn ensure_self(&self, user_id: &str, name: &str) -> Result<Person, MemoryError> {
         if let Some(me) = self.get_self(user_id).await? {
             return Ok(me);
         }
         let name = clean_name(name).unwrap_or_else(|_| DEFAULT_SELF_NAME.to_string());
-        let lower = name.to_lowercase();
-        let existing = self.list(user_id).await?.into_iter()
-            .filter(|p| p.name.to_lowercase() == lower)
-            .min_by(|a, b| a.created_at.cmp(&b.created_at));
-        match existing {
-            Some(p) => self.write(&p.id, &p.name, &p.aliases, &p.emails, true, false).await,
-            None => self.insert(user_id, &name, &[], &[], true, false).await,
-        }
+        self.insert(user_id, &name, &[], &[], true, false).await
     }
 
     // ── Mutations ─────────────────────────────────────────────────────────────
@@ -284,34 +267,57 @@ impl PersonStore {
         is_self:      bool,
         auto_created: bool,
     ) -> Result<Person, MemoryError> {
-        let uuid = Uuid::new_v4().to_string();
-        let mut res = self.db
+        let new = NewEntity {
+            user_id: user_id.to_string(),
+            project_id: None,
+            kind: PERSON_KIND.to_string(),
+            subtype: None,
+            title: name.to_string(),
+            summary: String::new(),
+            content: None,
+            status: None,
+            confirmation: Confirmation::Confirmed,
+            occurred_at: None,
+            origin: json!({}),
+            fields: json!({ "is_self": is_self, "auto_created": auto_created }),
+            created_by: if auto_created { "auto".into() } else { "user".into() },
+            created_by_name: None,
+            agent_context: None,
+        };
+        // Two people may share a name; their identities tell them apart.
+        let CreateOutcome::Created(entity) = self.entities.create(new, true).await? else {
+            return Err(MemoryError::Storage("person create returned no entity".into()));
+        };
+        self.write_identities(user_id, &entity.id, aliases, emails).await?;
+        self.get(user_id, &entity.id).await?
+            .ok_or_else(|| MemoryError::Storage("person create could not be read back".into()))
+    }
+
+    /// Replaces all the identities of a person.
+    async fn write_identities(&self, user_id: &str, person: &str, aliases: &[String], emails: &[String]) -> Result<(), MemoryError> {
+        let rows: Vec<serde_json::Value> = aliases.iter()
+            .map(|a| json!({ "kind": IDENTITY_ALIAS, "value": a, "key": a.to_lowercase() }))
+            .chain(emails.iter().map(|e| json!({ "kind": IDENTITY_EMAIL, "value": e, "key": e.to_lowercase() })))
+            .collect();
+        self.db
             .query(
-                "CREATE type::thing($tb, $id) CONTENT {
-                    title: $name, content: '', node_type: 'person', status: 'active',
-                    tags: [], aliases: $aliases,
-                    properties: { emails: $emails, is_self: $is_self, auto_created: $auto },
-                    user_id: $uid, project_id: NONE, parent_id: NONE, module_ids: [],
-                    created_by: 'user', created_at: time::now(), updated_at: time::now()
-                 } RETURN AFTER",
+                "DELETE person_identity WHERE user_id = $uid AND person = $person;
+                 FOR $r IN $rows {
+                    CREATE person_identity SET user_id = $uid, person = $person, kind = $r.kind,
+                        value = $r.value, value_key = $r.key, created_at = time::now();
+                 };",
             )
-            .bind(("tb", NODE_TABLE))
-            .bind(("id", uuid))
-            .bind(("name", name.to_string()))
-            .bind(("aliases", aliases.to_vec()))
-            .bind(("emails", emails.to_vec()))
-            .bind(("is_self", is_self))
-            .bind(("auto", auto_created))
             .bind(("uid", user_id.to_string()))
+            .bind(("person", person.to_string()))
+            .bind(("rows", rows))
             .await
-            .map_err(|e| storage("person create failed", e))?;
-        let rows: Vec<PersonRow> = res.take(0).map_err(|e| storage("person create deserialize", e))?;
-        rows.into_iter().next().map(PersonRow::into_person)
-            .ok_or_else(|| MemoryError::Storage("person create returned no row".into()))
+            .and_then(surrealdb::Response::check)
+            .map_err(|e| storage("person identities write failed", e))?;
+        Ok(())
     }
 
     /// Fails when one of `emails` already belongs to another person: an email identifies
-    /// exactly one person (it is how git authors are matched in phase 2).
+    /// exactly one person (it is how git authors are matched).
     async fn ensure_emails_free(&self, user_id: &str, emails: &[String], except: Option<&str>) -> Result<(), MemoryError> {
         for p in self.list(user_id).await? {
             if Some(p.id.as_str()) == except {
@@ -319,7 +325,7 @@ impl PersonStore {
             }
             if let Some(taken) = emails.iter().find(|e| p.emails.contains(e)) {
                 return Err(invalid(format!(
-                    "email '{taken}' already belongs to '{}' ({})",
+                    "email '{taken}' already belongs to '{}' ({}) — move it with the identity tools instead",
                     p.name, p.id
                 )));
             }
@@ -349,166 +355,57 @@ impl PersonStore {
         let emails = emails.unwrap_or(current.emails);
         self.ensure_emails_free(user_id, &emails, Some(&current.id)).await?;
         let aliases = aliases.unwrap_or(current.aliases);
-        self.write(&current.id, &name, &aliases, &emails, current.is_self, false).await
-    }
-
-    /// Updates a person's identity fields only. Other `properties` of the node (a person may
-    /// be an older knowledge note, e.g. the graph's root node) are left untouched.
-    async fn write(
-        &self,
-        id:           &str,
-        name:         &str,
-        aliases:      &[String],
-        emails:       &[String],
-        is_self:      bool,
-        auto_created: bool,
-    ) -> Result<Person, MemoryError> {
-        let uuid = parse_node_uuid(id).ok_or_else(|| invalid(format!("invalid person id '{id}'")))?;
-        let mut res = self.db
-            .query(
-                "UPDATE type::thing($tb, $id) SET
-                    title = $name, aliases = $aliases,
-                    properties.emails = $emails,
-                    properties.is_self = $is_self,
-                    properties.auto_created = $auto,
-                    updated_at = time::now()
-                 RETURN AFTER",
-            )
-            .bind(("tb", NODE_TABLE))
-            .bind(("id", uuid))
-            .bind(("name", name.to_string()))
-            .bind(("aliases", aliases.to_vec()))
-            .bind(("emails", emails.to_vec()))
-            .bind(("is_self", is_self))
-            .bind(("auto", auto_created))
-            .await
-            .map_err(|e| storage("person update failed", e))?;
-        let rows: Vec<PersonRow> = res.take(0).map_err(|e| storage("person update deserialize", e))?;
-        rows.into_iter().next().map(PersonRow::into_person)
+        self.entities.update(user_id, &current.id, EntityPatch {
+            title: Some(name),
+            fields: Some(json!({ "auto_created": false })),
+            ..Default::default()
+        }).await?;
+        self.write_identities(user_id, &current.id, &aliases, &emails).await?;
+        self.get(user_id, &current.id).await?
             .ok_or_else(|| MemoryError::NotFound(format!("person '{id}'")))
     }
 
-    /// Merges `from` into `into`: every `author_id`, link and child node (`parent_id`) is
-    /// re-pointed, the source's content is appended to the target's under a heading, names,
-    /// aliases and emails are unioned, then `from` is deleted — nothing it held is lost.
-    /// The self person can absorb others but can't be merged away.
-    async fn merge(&self, user_id: &str, from: &str, into: &str) -> Result<Person, MemoryError> {
-        let source = self.get(user_id, from).await?
-            .ok_or_else(|| MemoryError::NotFound(format!("person '{from}'")))?;
-        let target = self.get(user_id, into).await?
-            .ok_or_else(|| MemoryError::NotFound(format!("person '{into}'")))?;
-        if source.id == target.id {
-            return Err(invalid("cannot merge a person into itself"));
+    /// Moves an identity (an email or an alias) to another person. This is how two records
+    /// of the same human are reconciled: nothing is deleted, and moving it back undoes it.
+    /// The person left without identities is kept unless it was auto-created and nothing
+    /// refers to it, in which case it was only a placeholder and goes away.
+    pub async fn move_identity(&self, user_id: &str, kind: &str, value: &str, to_person: &str) -> Result<Person, MemoryError> {
+        if kind != IDENTITY_EMAIL && kind != IDENTITY_ALIAS {
+            return Err(invalid(format!("identity kind must be '{IDENTITY_EMAIL}' or '{IDENTITY_ALIAS}'")));
         }
-        if source.is_self {
-            return Err(invalid("your own person can't be merged away — merge the other person into it instead"));
-        }
-
-        let source_uuid = parse_node_uuid(&source.id).ok_or_else(|| invalid("invalid person id"))?;
-        let target_uuid = parse_node_uuid(&target.id).ok_or_else(|| invalid("invalid person id"))?;
-        self.repoint_links(&source_uuid, &target_uuid).await?;
-
-        // The source may be an older person note with content of its own: keep it.
-        let source_content = self.content_of(&source_uuid).await?;
-        let content_suffix = if source_content.trim().is_empty() {
-            String::new()
-        } else {
-            format!("\n\n## {}\n\n{}", source.name, source_content.trim())
+        let target = self.get(user_id, to_person).await?
+            .ok_or_else(|| MemoryError::NotFound(format!("person '{to_person}'")))?;
+        let key = value.trim().to_lowercase();
+        let people = self.list(user_id).await?;
+        let owner = people.iter().find(|p| {
+            if kind == IDENTITY_EMAIL { p.emails.contains(&key) } else { p.aliases.iter().any(|a| a.to_lowercase() == key) }
+        });
+        let Some(owner) = owner else {
+            return Err(MemoryError::NotFound(format!("no person has the {kind} '{value}'")));
         };
-
-        self.db
-            .query(
-                "UPDATE knowledge_node SET author_id = $into WHERE user_id = $uid AND author_id = $from RETURN NONE;
-                 UPDATE knowledge_node SET parent_id = $into
-                   WHERE user_id = $uid AND (parent_id = $from OR parent_id = $from_uuid) RETURN NONE;
-                 UPDATE users SET root_node_id = $into WHERE root_node_id = $from RETURN NONE;
-                 UPDATE activity_event SET person_id = $into WHERE user_id = $uid AND person_id = $from RETURN NONE;
-                 UPDATE git_branch SET person_id = $into WHERE user_id = $uid AND person_id = $from RETURN NONE;
-                 UPDATE type::thing($tb, $into_uuid) SET content = string::concat(content ?? '', $suffix) RETURN NONE;
-                 DELETE type::thing($tb, $from_uuid);",
-            )
-            .bind(("into", target.id.clone()))
-            .bind(("from", source.id.clone()))
-            .bind(("uid", user_id.to_string()))
-            .bind(("tb", NODE_TABLE))
-            .bind(("into_uuid", target_uuid))
-            .bind(("suffix", content_suffix))
-            .bind(("from_uuid", source_uuid))
-            .await
-            .and_then(surrealdb::Response::check)
-            .map_err(|e| storage("person merge failed", e))?;
-
-        let mut aliases = target.aliases.clone();
-        aliases.push(source.name.clone());
-        aliases.extend(source.aliases.iter().cloned());
-        aliases.retain(|a| !a.eq_ignore_ascii_case(&target.name));
-        let aliases = clean_aliases(&aliases)?;
-        let mut emails = target.emails.clone();
-        emails.extend(source.emails.iter().cloned());
-        let emails = clean_emails(&emails)?;
-        self.write(&target.id, &target.name, &aliases, &emails, target.is_self, target.auto_created).await
-    }
-
-    async fn content_of(&self, uuid: &str) -> Result<String, MemoryError> {
-        let mut res = self.db
-            .query("SELECT VALUE content FROM type::thing($tb, $id)")
-            .bind(("tb", NODE_TABLE))
-            .bind(("id", uuid.to_string()))
-            .await
-            .map_err(|e| storage("person content lookup failed", e))?;
-        let content: Vec<Option<String>> = res.take(0).map_err(|e| storage("person content deserialize", e))?;
-        Ok(content.into_iter().flatten().next().unwrap_or_default())
-    }
-
-    /// Re-creates every link touching `from` with `into` in its place (`SurrealDB` relation
-    /// endpoints are immutable), skipping links that would become self-loops or duplicate
-    /// an existing link, then deletes the originals.
-    async fn repoint_links(&self, from_uuid: &str, into_uuid: &str) -> Result<(), MemoryError> {
-        let from = node_thing(from_uuid);
-        let into = node_thing(into_uuid);
-        let mut res = self.db
-            .query("SELECT * FROM links WHERE in = $node OR out = $node")
-            .bind(("node", from.clone()))
-            .await
-            .map_err(|e| storage("person merge links failed", e))?;
-        let links: Vec<LinkRow> = res.take(0).map_err(|e| storage("person merge links deserialize", e))?;
-
-        for link in links {
-            let new_in = if link.from == from { into.clone() } else { link.from.clone() };
-            let new_out = if link.to == from { into.clone() } else { link.to.clone() };
-            let keep = new_in != new_out && !self.link_exists(&new_in, &new_out, &link.relation_type).await?;
-            let mut q = self.db.query("DELETE $link;").bind(("link", link.id.clone()));
-            if keep {
-                q = self.db
-                    .query(
-                        "DELETE $link;
-                         RELATE $in->links->$out CONTENT {
-                             relation_type: $rel, created_at: time::now(), metadata: $meta
-                         };",
-                    )
-                    .bind(("link", link.id.clone()))
-                    .bind(("in", new_in))
-                    .bind(("out", new_out))
-                    .bind(("rel", link.relation_type.clone()))
-                    .bind(("meta", link.metadata.clone()));
-            }
-            q.await
-                .and_then(surrealdb::Response::check)
-                .map_err(|e| storage("person merge relink failed", e))?;
+        if owner.id == target.id {
+            return Ok(target);
         }
-        Ok(())
-    }
 
-    async fn link_exists(&self, from: &Thing, to: &Thing, relation: &str) -> Result<bool, MemoryError> {
-        let mut res = self.db
-            .query("SELECT VALUE id FROM links WHERE in = $in AND out = $out AND relation_type = $rel LIMIT 1")
-            .bind(("in", from.clone()))
-            .bind(("out", to.clone()))
-            .bind(("rel", relation.to_string()))
-            .await
-            .map_err(|e| storage("person merge link check failed", e))?;
-        let found: Vec<Thing> = res.take(0).map_err(|e| storage("person merge link check deserialize", e))?;
-        Ok(!found.is_empty())
+        let (mut t_aliases, mut t_emails) = (target.aliases.clone(), target.emails.clone());
+        let (mut o_aliases, mut o_emails) = (owner.aliases.clone(), owner.emails.clone());
+        if kind == IDENTITY_EMAIL {
+            o_emails.retain(|e| *e != key);
+            t_emails.push(key.clone());
+        } else {
+            let moved = o_aliases.iter().find(|a| a.to_lowercase() == key).cloned().unwrap_or_else(|| value.trim().to_string());
+            o_aliases.retain(|a| a.to_lowercase() != key);
+            t_aliases.push(moved);
+        }
+        self.write_identities(user_id, &owner.id, &clean_aliases(&o_aliases)?, &o_emails).await?;
+        self.write_identities(user_id, &target.id, &clean_aliases(&t_aliases)?, &clean_emails(&t_emails)?).await?;
+
+        let owner_is_empty = o_aliases.is_empty() && o_emails.is_empty();
+        if owner.auto_created && owner_is_empty && self.entities.relations_of(user_id, &owner.id).await?.is_empty() {
+            self.entities.delete(user_id, &owner.id).await?;
+        }
+        self.get(user_id, &target.id).await?
+            .ok_or_else(|| MemoryError::NotFound(format!("person '{to_person}'")))
     }
 
     // ── Git identities ────────────────────────────────────────────────────────
@@ -516,7 +413,7 @@ impl PersonStore {
     /// Maps a git author to a person: by email first; else a person whose name or alias is
     /// exactly the author name (and who has no email yet) gets this email; else a new
     /// `auto_created` person. Unknown commit authors are real collaborators, so they are
-    /// created rather than dropped — duplicates are fixed with `merge`.
+    /// created rather than dropped; a wrong match is fixed by moving the email.
     pub async fn resolve_git_author(&self, user_id: &str, name: &str, email: &str) -> Result<String, MemoryError> {
         let email = email.trim().to_lowercase();
         let people = self.list(user_id).await?;
@@ -534,7 +431,7 @@ impl PersonStore {
             .collect();
         if let [one] = by_name.as_slice() {
             if !emails.is_empty() {
-                self.write(&one.id, &one.name, &one.aliases, &emails, one.is_self, one.auto_created).await?;
+                self.write_identities(user_id, &one.id, &one.aliases, &emails).await?;
             }
             return Ok(one.id.clone());
         }
@@ -544,9 +441,9 @@ impl PersonStore {
     }
 
     /// The repository's configured `user.email` is the Elodyne user: attach it to the self
-    /// person. If an auto-created person already holds it (created from an earlier import),
-    /// that person is merged into the self person. A reviewed person holding it is left
-    /// alone — that is a decision for the user.
+    /// person. If an auto-created person holds it (from an earlier import), the email moves
+    /// to the self person. A reviewed person holding it is left alone — that is the user's
+    /// call.
     pub async fn link_self_email(&self, user_id: &str, email: &str, self_name: &str) -> Result<(), MemoryError> {
         let Ok(emails) = clean_emails(&[email.to_string()]) else { return Ok(()) };
         let Some(email) = emails.into_iter().next() else { return Ok(()) };
@@ -557,13 +454,13 @@ impl PersonStore {
         let owner = self.list(user_id).await?.into_iter().find(|p| p.emails.contains(&email));
         match owner {
             Some(p) if p.auto_created => {
-                self.merge(user_id, &p.id, &me.id).await?;
+                self.move_identity(user_id, IDENTITY_EMAIL, &email, &me.id).await?;
             }
             Some(_) => {}
             None => {
                 let mut all = me.emails.clone();
                 all.push(email);
-                self.write(&me.id, &me.name, &me.aliases, &all, true, false).await?;
+                self.write_identities(user_id, &me.id, &me.aliases, &all).await?;
             }
         }
         Ok(())
@@ -573,15 +470,14 @@ impl PersonStore {
 
     /// Resolves an author reference to a person id, in order: `self`/`me`/`user` → the
     /// Elodyne user; a person id; an email; a name or alias (case-insensitive). Unknown
-    /// references create an `auto_created` person so an attribution is never lost —
-    /// duplicates are fixed later with `merge`. Two people sharing a name or alias is an
-    /// error listing both, never a guess.
+    /// references create an `auto_created` person so an attribution is never lost. Two
+    /// people sharing a name or alias is an error listing both, never a guess.
     pub async fn resolve_author(&self, user_id: &str, reference: &str, self_name: &str) -> Result<String, MemoryError> {
         if let Some(person) = self.find(user_id, reference, self_name).await? {
             return Ok(person.id);
         }
         let wanted = reference.trim();
-        if parse_node_uuid(wanted).is_some() {
+        if is_entity_ref(wanted) {
             return Err(invalid(format!("no person with id '{wanted}'")));
         }
         let created = if looks_like_email(wanted) {
@@ -603,7 +499,7 @@ impl PersonStore {
         if SELF_REFS.iter().any(|r| r.eq_ignore_ascii_case(wanted)) {
             return self.ensure_self(user_id, self_name).await.map(Some);
         }
-        if parse_node_uuid(wanted).is_some() {
+        if is_entity_ref(wanted) {
             return self.get(user_id, wanted).await;
         }
 
@@ -634,217 +530,151 @@ impl PersonStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::knowledge_store::{KnowledgeStore, NewKnowledgeNode, NodeType, RelationType};
+    use crate::entity_store::NewRelation;
     use crate::surreal_db::open_surreal_connection;
     use tempfile::TempDir;
 
-    const UID: &str = "test-user";
+    const UID: &str = "u";
 
-    async fn stores() -> (TempDir, PersonStore, KnowledgeStore) {
+    async fn store() -> (TempDir, PersonStore) {
         let dir = TempDir::new().unwrap();
         let db = open_surreal_connection(dir.path()).await.unwrap();
-        (dir, PersonStore::new(db.clone()), KnowledgeStore::new(db))
+        (dir, PersonStore::new(db))
     }
 
-    fn decision(title: &str, author_id: Option<String>) -> NewKnowledgeNode {
-        NewKnowledgeNode {
-            title: title.into(), content: String::new(), node_type: NodeType::Decision,
-            tags: vec![], aliases: vec![], properties: serde_json::json!({}), embedding: None,
-            user_id: UID.into(), project_id: Some("p1".into()), parent_id: None, module_ids: vec![],
-            author_id, created_by: Some("agent".into()), created_by_name: Some("Claude".into()),
-            agent_context: None,
+    fn upsert(name: &str, aliases: &[&str], emails: &[&str]) -> PersonUpsert {
+        PersonUpsert {
+            id: None,
+            name: Some(name.into()),
+            aliases: Some(aliases.iter().map(|s| (*s).to_string()).collect()),
+            emails: Some(emails.iter().map(|s| (*s).to_string()).collect()),
         }
     }
 
     #[tokio::test]
     async fn self_person_is_created_once() {
-        let (_d, people, _) = stores().await;
-        let a = people.ensure_self(UID, "Jorge").await.unwrap();
-        let b = people.ensure_self(UID, "Other name").await.unwrap();
+        let (_d, s) = store().await;
+        let a = s.ensure_self(UID, "Jorge").await.unwrap();
+        let b = s.ensure_self(UID, "Someone else").await.unwrap();
         assert_eq!(a.id, b.id);
-        assert!(a.is_self);
-        assert_eq!(people.resolve_author(UID, "ME", "x").await.unwrap(), a.id);
+        assert!(a.is_self && a.id.starts_with("entity:"));
+        assert_eq!(s.list(UID).await.unwrap().len(), 1);
+        assert_eq!(s.resolve_author(UID, "me", "Jorge").await.unwrap(), a.id);
     }
 
     #[tokio::test]
     async fn resolution_order_id_email_name_then_auto_create() {
-        let (_d, people, _) = stores().await;
-        let ana = people.upsert(UID, PersonUpsert {
-            name: Some("Ana Pérez".into()), aliases: Some(vec!["anap".into()]),
-            emails: Some(vec!["Ana@Example.com".into()]), ..Default::default()
-        }).await.unwrap();
-        assert_eq!(ana.emails, vec!["ana@example.com".to_string()], "emails are lower-cased");
+        let (_d, s) = store().await;
+        let ana = s.upsert(UID, upsert("Ana Pérez", &["Anita"], &["Ana@X.io"])).await.unwrap();
+        assert_eq!(ana.emails, vec!["ana@x.io".to_string()], "emails are lower-cased");
 
-        assert_eq!(people.resolve_author(UID, &ana.id, "x").await.unwrap(), ana.id);
-        assert_eq!(people.resolve_author(UID, "ANA@example.com", "x").await.unwrap(), ana.id);
-        assert_eq!(people.resolve_author(UID, " ana pérez ", "x").await.unwrap(), ana.id);
-        assert_eq!(people.resolve_author(UID, "AnaP", "x").await.unwrap(), ana.id);
+        assert_eq!(s.resolve_author(UID, &ana.id, "Me").await.unwrap(), ana.id);
+        assert_eq!(s.resolve_author(UID, "ANA@x.io", "Me").await.unwrap(), ana.id);
+        assert_eq!(s.resolve_author(UID, "anita", "Me").await.unwrap(), ana.id);
+        assert!(s.find(UID, "Bruno", "Me").await.unwrap().is_none(), "find never creates");
 
-        let pedro = people.resolve_author(UID, "Pedro", "x").await.unwrap();
-        let pedro = people.get(UID, &pedro).await.unwrap().unwrap();
-        assert!(pedro.auto_created, "unknown names never lose the attribution");
-        assert_eq!(people.resolve_author(UID, "pedro", "x").await.unwrap(), pedro.id, "no duplicate on reuse");
-
-        let unknown_id = people.resolve_author(UID, "knowledge_node:00000000-0000-0000-0000-000000000000", "x").await;
-        assert!(matches!(unknown_id, Err(MemoryError::Invalid(_))));
+        let bruno = s.resolve_author(UID, "Bruno", "Me").await.unwrap();
+        let b = s.get(UID, &bruno).await.unwrap().unwrap();
+        assert!(b.auto_created);
+        assert!(s.resolve_author(UID, "entity:00000000-0000-0000-0000-000000000000", "Me").await.is_err());
     }
 
     #[tokio::test]
     async fn shared_alias_is_ambiguous_and_emails_are_unique() {
-        let (_d, people, _) = stores().await;
-        for name in ["Ana López", "Ana Ruiz"] {
-            people.upsert(UID, PersonUpsert {
-                name: Some(name.into()), aliases: Some(vec!["Ana".into()]), ..Default::default()
-            }).await.unwrap();
-        }
-        let err = people.resolve_author(UID, "ana", "x").await.unwrap_err().to_string();
-        assert!(err.contains("ambiguous") && err.contains("Ana López") && err.contains("Ana Ruiz"));
+        let (_d, s) = store().await;
+        s.upsert(UID, upsert("Ana Pérez", &["Ana"], &["ana@x.io"])).await.unwrap();
+        s.upsert(UID, upsert("Ana Gómez", &["Ana"], &[])).await.unwrap();
+        let err = s.find(UID, "ana", "Me").await.unwrap_err().to_string();
+        assert!(err.contains("ambiguous"), "{err}");
+        let taken = s.upsert(UID, upsert("Impostor", &[], &["ANA@x.io"])).await.unwrap_err().to_string();
+        assert!(taken.contains("already belongs"), "{taken}");
+        assert!(s.upsert(UID, upsert("Bad", &[], &["not-an-email"])).await.is_err());
+    }
 
-        people.upsert(UID, PersonUpsert {
-            name: Some("Bob".into()), emails: Some(vec!["bob@x.io".into()]), ..Default::default()
+    #[tokio::test]
+    async fn editing_a_person_replaces_identities_and_marks_it_reviewed() {
+        let (_d, s) = store().await;
+        let auto = s.resolve_author(UID, "nahi@corp.io", "Me").await.unwrap();
+        let edited = s.upsert(UID, PersonUpsert {
+            id: Some(auto.clone()), name: Some("Nahiara".into()),
+            aliases: Some(vec!["Nahi".into()]), emails: None,
         }).await.unwrap();
-        let dup = people.upsert(UID, PersonUpsert {
-            name: Some("Robert".into()), emails: Some(vec!["BOB@x.io".into()]), ..Default::default()
-        }).await;
-        assert!(matches!(dup, Err(MemoryError::Invalid(_))));
-        let bad = people.upsert(UID, PersonUpsert {
-            name: Some("Bad".into()), emails: Some(vec!["not-an-email".into()]), ..Default::default()
-        }).await;
-        assert!(matches!(bad, Err(MemoryError::Invalid(_))));
-    }
-
-    #[tokio::test]
-    async fn merge_repoints_authorship_and_links_and_unions_identity() {
-        let (_d, people, knowledge) = stores().await;
-        let ana = people.upsert(UID, PersonUpsert {
-            name: Some("Ana".into()), emails: Some(vec!["ana@x.io".into()]), ..Default::default()
-        }).await.unwrap();
-        let dup = people.resolve_author(UID, "ana.perez@corp.io", "x").await.unwrap();
-
-        let d1 = knowledge.create_node(decision("Use Postgres", Some(dup.clone()))).await.unwrap();
-        let helper = knowledge.create_node(decision("Currency helper", None)).await.unwrap();
-        knowledge.create_link(&dup, &helper.id, RelationType::Maintains, None).await.unwrap();
-        knowledge.create_link(&ana.id, &helper.id, RelationType::Maintains, None).await.unwrap();
-
-        let merged = people.merge(UID, &dup, &ana.id).await.unwrap();
-        assert_eq!(merged.emails, vec!["ana@x.io".to_string(), "ana.perez@corp.io".to_string()]);
-        assert!(merged.aliases.contains(&"ana.perez@corp.io".to_string()));
-        assert!(people.get(UID, &dup).await.unwrap().is_none(), "source deleted");
-
-        let node = knowledge.get_node(&d1.id).await.unwrap().unwrap();
-        assert_eq!(node.author_id.as_deref(), Some(ana.id.as_str()));
-        let backlinks = knowledge.get_backlinks(&helper.id).await.unwrap();
-        assert_eq!(backlinks.len(), 1, "duplicate maintains link collapsed");
-        assert_eq!(backlinks[0].from_id, ana.id);
-    }
-
-    #[tokio::test]
-    async fn self_cannot_be_merged_away_and_participation_is_derived() {
-        let (_d, people, knowledge) = stores().await;
-        let me = people.ensure_self(UID, "Jorge").await.unwrap();
-        let ana = people.resolve_author(UID, "Ana", "x").await.unwrap();
-        assert!(people.merge(UID, &me.id, &ana).await.is_err());
-        assert!(people.merge(UID, &ana, &ana).await.is_err());
-
-        knowledge.create_node(decision("D1", Some(ana.clone()))).await.unwrap();
-        let in_p1: Vec<String> = people.list_for_project(UID, "p1").await.unwrap().into_iter().map(|p| p.id).collect();
-        assert_eq!(in_p1, vec![ana.clone()]);
-        assert!(people.list_for_project(UID, "p2").await.unwrap().is_empty());
-    }
-
-    /// A person node written before people existed (e.g. the root node onboarding creates).
-    async fn legacy_person(knowledge: &KnowledgeStore, title: &str, content: &str) -> String {
-        let mut node = decision(title, None);
-        node.node_type = NodeType::Person;
-        node.project_id = None;
-        node.content = content.into();
-        node.created_by = Some("user".into());
-        node.properties = serde_json::json!({ "role": "founder" });
-        knowledge.create_node(node).await.unwrap().id
-    }
-
-    #[tokio::test]
-    async fn self_adopts_an_existing_person_with_the_users_name() {
-        let (_d, people, knowledge) = stores().await;
-        let root = legacy_person(&knowledge, "Jorge", "Mi grafo personal").await;
-
-        let me = people.ensure_self(UID, "jorge").await.unwrap();
-        assert_eq!(me.id, root, "no duplicate 'Jorge'");
-        assert!(me.is_self);
-        assert_eq!(people.list(UID).await.unwrap().len(), 1);
-
-        let node = knowledge.get_node(&root).await.unwrap().unwrap();
-        assert_eq!(node.content, "Mi grafo personal", "content kept");
-        assert_eq!(node.properties["role"], "founder", "other properties kept");
-    }
-
-    #[tokio::test]
-    async fn editing_a_person_keeps_unrelated_properties() {
-        let (_d, people, knowledge) = stores().await;
-        let id = legacy_person(&knowledge, "Ana", "").await;
-        people.upsert(UID, PersonUpsert {
-            id: Some(id.clone()), emails: Some(vec!["ana@x.io".into()]), ..Default::default()
-        }).await.unwrap();
-        let node = knowledge.get_node(&id).await.unwrap().unwrap();
-        assert_eq!(node.properties["role"], "founder");
-        assert_eq!(node.properties["emails"], serde_json::json!(["ana@x.io"]));
-    }
-
-    #[tokio::test]
-    async fn merge_keeps_the_sources_content_and_children() {
-        let (_d, people, knowledge) = stores().await;
-        let ana = people.upsert(UID, PersonUpsert { name: Some("Ana".into()), ..Default::default() }).await.unwrap();
-        let old = legacy_person(&knowledge, "Ana P.", "Prefiere reuniones cortas").await;
-        let mut child = decision("Nota sobre Ana", None);
-        child.parent_id = Some(old.clone());
-        let child = knowledge.create_node(child).await.unwrap();
-
-        people.merge(UID, &old, &ana.id).await.unwrap();
-
-        let target = knowledge.get_node(&ana.id).await.unwrap().unwrap();
-        assert!(target.content.contains("## Ana P.") && target.content.contains("Prefiere reuniones cortas"));
-        let child = knowledge.get_node(&child.id).await.unwrap().unwrap();
-        assert_eq!(child.parent_id.as_deref(), Some(ana.id.as_str()), "child re-parented, not orphaned");
+        assert_eq!(edited.name, "Nahiara");
+        assert_eq!(edited.aliases, vec!["Nahi".to_string()]);
+        assert_eq!(edited.emails, vec!["nahi@corp.io".to_string()], "emails kept when not given");
+        assert!(!edited.auto_created);
     }
 
     #[tokio::test]
     async fn git_authors_map_by_email_then_name_then_create() {
-        let (_d, people, _) = stores().await;
-        let ana = people.upsert(UID, PersonUpsert { name: Some("Ana Pérez".into()), ..Default::default() }).await.unwrap();
-
-        // Exact name, no email yet → the email is attached to her.
-        let id = people.resolve_git_author(UID, "Ana Pérez", "Ana@Corp.io").await.unwrap();
-        assert_eq!(id, ana.id);
-        assert_eq!(people.get(UID, &ana.id).await.unwrap().unwrap().emails, vec!["ana@corp.io".to_string()]);
-        // Same email again → same person, whatever the name.
-        assert_eq!(people.resolve_git_author(UID, "ana", "ana@corp.io").await.unwrap(), ana.id);
-
-        let bob = people.resolve_git_author(UID, "Bob", "bob@corp.io").await.unwrap();
-        let bob = people.get(UID, &bob).await.unwrap().unwrap();
-        assert!(bob.auto_created);
-        assert_eq!(bob.emails, vec!["bob@corp.io".to_string()]);
+        let (_d, s) = store().await;
+        let ana = s.upsert(UID, upsert("Ana", &[], &[])).await.unwrap();
+        // A person known by name and without an email gets the commit's email.
+        assert_eq!(s.resolve_git_author(UID, "Ana", "ana@corp.io").await.unwrap(), ana.id);
+        assert_eq!(s.get(UID, &ana.id).await.unwrap().unwrap().emails, vec!["ana@corp.io".to_string()]);
+        // Same email again: same person, whatever the name.
+        assert_eq!(s.resolve_git_author(UID, "A. P.", "ANA@corp.io").await.unwrap(), ana.id);
+        // Unknown author: a new auto-created person.
+        let luis = s.resolve_git_author(UID, "Luis", "luis@corp.io").await.unwrap();
+        assert!(s.get(UID, &luis).await.unwrap().unwrap().auto_created);
+        let map = s.by_email(UID).await.unwrap();
+        assert_eq!(map["luis@corp.io"].id, luis);
     }
 
     #[tokio::test]
-    async fn the_repos_email_becomes_the_users_and_absorbs_an_imported_duplicate() {
-        let (_d, people, _) = stores().await;
-        // An earlier import created "Jorge Gaitan" from a commit before we knew it was the user.
-        let dup = people.resolve_git_author(UID, "Jorge Gaitan", "jorge@corp.io").await.unwrap();
-        people.link_self_email(UID, "jorge@corp.io", "Jorge").await.unwrap();
+    async fn moving_an_email_reconciles_two_records_and_can_be_undone() {
+        let (_d, s) = store().await;
+        let ana = s.upsert(UID, upsert("Ana", &[], &["ana@x.io"])).await.unwrap();
+        let other = s.upsert(UID, upsert("Ana P.", &["Anita"], &["ana.p@corp.io"])).await.unwrap();
 
-        let me = people.get_self(UID).await.unwrap().unwrap();
-        assert!(me.emails.contains(&"jorge@corp.io".to_string()));
-        assert!(people.get(UID, &dup).await.unwrap().is_none(), "duplicate merged into the user");
-        assert_eq!(people.resolve_git_author(UID, "whatever", "jorge@corp.io").await.unwrap(), me.id);
+        let moved = s.move_identity(UID, IDENTITY_EMAIL, "ana.p@corp.io", &ana.id).await.unwrap();
+        assert_eq!(moved.emails, vec!["ana@x.io".to_string(), "ana.p@corp.io".to_string()]);
+        let rest = s.get(UID, &other.id).await.unwrap().unwrap();
+        assert!(rest.emails.is_empty() && rest.aliases == vec!["Anita".to_string()], "a reviewed person is kept");
+
+        s.move_identity(UID, IDENTITY_EMAIL, "ana.p@corp.io", &other.id).await.unwrap();
+        assert_eq!(s.get(UID, &other.id).await.unwrap().unwrap().emails, vec!["ana.p@corp.io".to_string()], "undone");
+        assert!(s.move_identity(UID, IDENTITY_EMAIL, "nobody@x.io", &ana.id).await.is_err());
+        assert!(s.move_identity(UID, "phone", "1", &ana.id).await.is_err());
     }
 
     #[tokio::test]
-    async fn maintains_must_start_at_a_person() {
-        let (_d, people, knowledge) = stores().await;
-        let ana = people.resolve_author(UID, "Ana", "x").await.unwrap();
-        let a = knowledge.create_node(decision("A", None)).await.unwrap();
-        let b = knowledge.create_node(decision("B", None)).await.unwrap();
-        assert!(knowledge.create_link(&a.id, &b.id, RelationType::Maintains, None).await.is_err());
-        knowledge.create_link(&ana, &b.id, RelationType::Maintains, None).await.unwrap();
+    async fn the_repos_email_becomes_the_users_and_an_empty_placeholder_goes_away() {
+        let (_d, s) = store().await;
+        let placeholder = s.resolve_git_author(UID, "jorge-laptop", "jorge@corp.io").await.unwrap();
+        s.link_self_email(UID, "jorge@corp.io", "Jorge").await.unwrap();
+        let me = s.get_self(UID).await.unwrap().unwrap();
+        assert_eq!(me.emails, vec!["jorge@corp.io".to_string()]);
+        assert!(s.get(UID, &placeholder).await.unwrap().is_none(), "the empty auto-created person is gone");
+
+        // A reviewed person holding the email is the user's decision: left alone.
+        let ana = s.upsert(UID, upsert("Ana", &[], &["ana@corp.io"])).await.unwrap();
+        s.link_self_email(UID, "ana@corp.io", "Jorge").await.unwrap();
+        assert_eq!(s.get(UID, &ana.id).await.unwrap().unwrap().emails, vec!["ana@corp.io".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn an_auto_created_person_someone_points_at_is_kept_when_it_loses_its_email() {
+        let (_d, s) = store().await;
+        let me = s.ensure_self(UID, "Jorge").await.unwrap();
+        let placeholder = s.resolve_git_author(UID, "jorge-laptop", "jorge@corp.io").await.unwrap();
+        let decision = match s.entities.create(NewEntity {
+            user_id: UID.into(), project_id: Some("p1".into()), kind: "decision".into(), subtype: None,
+            title: "Use weighted score".into(), summary: String::new(), content: None, status: None,
+            confirmation: Confirmation::Confirmed, occurred_at: None, origin: json!({}), fields: json!({}),
+            created_by: "agent".into(), created_by_name: None, agent_context: None,
+        }, false).await.unwrap() {
+            CreateOutcome::Created(e) => e,
+            CreateOutcome::Similar(_) => unreachable!(),
+        };
+        s.entities.add_relation(NewRelation {
+            user_id: UID.into(), from: decision.id.clone(), to: placeholder.clone(), relation: "decided_by".into(),
+            asserted_by: "agent".into(), asserted_by_name: None, confirmation: Confirmation::Confirmed, note: None,
+        }).await.unwrap();
+
+        s.move_identity(UID, IDENTITY_EMAIL, "jorge@corp.io", &me.id).await.unwrap();
+        assert!(s.get(UID, &placeholder).await.unwrap().is_some(), "a decision points at it: kept for the user to review");
+        let people = s.list_for_project(UID, "p1").await.unwrap();
+        assert_eq!(people.len(), 1, "taking part through a relation counts");
     }
 }

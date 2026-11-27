@@ -134,7 +134,6 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/knowledge/graph",                 get(knowledge::get_full_graph))
         .route("/api/v1/knowledge/graph/{id}/local",       get(knowledge::get_local_graph))
         .route("/api/v1/knowledge/stats",                 get(knowledge::get_stats))
-        .route("/api/v1/knowledge/tree",                  get(knowledge::get_tree))
         // Projects (master)
         .route("/api/v1/projects",                 get(projects::list).post(projects::create))
         .route("/api/v1/projects/resolve",         post(projects::resolve))

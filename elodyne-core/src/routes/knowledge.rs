@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use elodyne_memory::{
     KnowledgeNode, MemoryError, NewKnowledgeNode, NodeFilter, NodePatch, NodeType, RelationType,
-    SearchScope, TreeNode,
+    SearchScope,
 };
 
 use crate::state::AppState;
@@ -614,43 +614,3 @@ pub async fn get_stats(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tree
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Deserialize)]
-pub struct TreeQuery {
-    pub depth:   Option<u8>,
-    /// If provided, use this node as tree root instead of the user's root node.
-    pub root_id: Option<String>,
-}
-
-/// GET /api/v1/knowledge/tree
-/// Returns a hierarchical tree. If `root_id` is given, starts from that node;
-/// otherwise starts from the user's root node.
-pub async fn get_tree(
-    State(state): State<AppState>,
-    Query(q): Query<TreeQuery>,
-) -> impl IntoResponse {
-    let root_id = if let Some(id) = q.root_id {
-        id
-    } else {
-        let user = match state.users.get().await {
-            Ok(Some(u)) => u,
-            Ok(None)    => return not_found("user not found").into_response(),
-            Err(e)      => return internal_error(e).into_response(),
-        };
-        match user.root_node_id {
-            Some(id) => id,
-            None     => return not_found("user has no root node").into_response(),
-        }
-    };
-    let depth = q.depth.unwrap_or(3).min(5);
-    match state.store.get_tree(&root_id, depth).await {
-        Ok(tree) => Json(tree).into_response(),
-        Err(e)   => internal_error(e).into_response(),
-    }
-}
-
-// Suppress unused import warning — TreeNode is used via the get_tree return type.
-const _: fn() = || { let _: TreeNode; };

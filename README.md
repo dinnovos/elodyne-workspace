@@ -166,11 +166,11 @@ Opacity of glass panels is adjustable (0–100 %) via the QuickBar settings.
 
 ## MCP tools
 
-Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 44 tools:
+Served at `/api/v1/mcp/sse` (and listed at `GET /api/v1/mcp/tools`). 43 tools:
 
 | Group | Tools |
 |-------|-------|
-| **Knowledge graph** | `knowledge_get_tree` · `knowledge_search` · `knowledge_read` · `knowledge_save` · `knowledge_update` · `knowledge_link` · `knowledge_unlink` · `knowledge_edges` · `knowledge_list` · `knowledge_delete` |
+| **Knowledge graph** | `knowledge_search` · `knowledge_read` · `knowledge_save` · `knowledge_update` · `knowledge_link` · `knowledge_unlink` · `knowledge_edges` · `knowledge_list` · `knowledge_delete` |
 | **Projects** | `project_list` · `project_create` · `project_update` · `project_delete` · `project_resolve` · `project_get_claude_md` · `project_setup_agents` · `project_folder_add` · `project_folder_update` · `project_folder_remove` |
 | **Modules** | `module_list` · `module_create` · `module_update` · `module_delete` |
 | **Activity from git** | `project_activity` · `project_git_refresh` |

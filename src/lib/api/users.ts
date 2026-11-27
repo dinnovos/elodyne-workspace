@@ -2,7 +2,6 @@ import { apiPost, apiPatch, SERVER_URL } from "./client";
 
 export interface User {
   name: string;
-  root_node_id: string | null;
   onboarding_completed: boolean;
   created_at: string;
   updated_at: string;
@@ -14,7 +13,6 @@ export interface CreateUserPayload {
 
 export interface UpdateUserPayload {
   name?: string;
-  root_node_id?: string;
   onboarding_completed?: boolean;
 }
 

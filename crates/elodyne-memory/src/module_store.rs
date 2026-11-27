@@ -496,7 +496,6 @@ mod tests {
 
     struct Fixture {
         _dir:      TempDir,
-        db:        SurrealDb,
         knowledge: KnowledgeStore,
         modules:   ModuleStore,
         project:   String,
@@ -507,12 +506,11 @@ mod tests {
         let db = open_surreal_connection(dir.path()).await.unwrap();
         let knowledge = KnowledgeStore::new(db.clone());
         let modules = ModuleStore::new(db.clone(), knowledge.clone());
-        let db_handle = db.clone();
         let project = ProjectStore::new(db).create(NewProject {
             user_id: UID.into(), name: "Shop".into(), color: None,
             path: Some("D:/work/shop".into()), description: None, stack: None, conventions: None,
         }).await.unwrap();
-        Fixture { _dir: dir, db: db_handle, knowledge, modules, project: project.id }
+        Fixture { _dir: dir, knowledge, modules, project: project.id }
     }
 
     fn new_module(project: &str, title: &str, paths: Vec<ModulePath>) -> NewModule {
@@ -597,15 +595,10 @@ mod tests {
         // `uses` has no hierarchy semantics, so mutual use is fine.
         f.knowledge.create_link(&payments.id, &discounts.id, RelationType::Uses, None).await.unwrap();
 
-        let ana = crate::person_store::PersonStore::new(f.db.clone())
-            .resolve_author(UID, "Ana", "Me").await.unwrap();
-        f.knowledge.create_link(&ana, &payments.id, RelationType::Maintains, None).await.unwrap();
 
         let overview = f.modules.overview(UID, &f.project).await.unwrap();
         assert_eq!(overview.modules.len(), 3);
-        assert_eq!(overview.relations.len(), 3, "maintains is not a module-to-module relation");
-        assert_eq!(overview.maintainers.len(), 1);
-        assert_eq!(overview.maintainers[0].from_id, ana);
+        assert_eq!(overview.relations.len(), 3);
     }
 
     #[tokio::test]

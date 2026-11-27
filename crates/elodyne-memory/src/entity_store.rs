@@ -658,6 +658,19 @@ impl EntityStore {
         Ok(rows.into_iter().map(Entity::from).collect())
     }
 
+    /// Every non-archived entity of a kind, with no page limit (for small kinds such as
+    /// people, whose list is assembled in full).
+    pub async fn list_kind(&self, user_id: &str, kind: &str) -> Result<Vec<Entity>, MemoryError> {
+        let mut res = self.db
+            .query(format!("{SELECT_ENTITY} WHERE user_id = $uid AND kind = $kind AND status != 'archived'"))
+            .bind(("uid", user_id.to_string()))
+            .bind(("kind", kind.to_string()))
+            .await
+            .map_err(|e| storage("list entities of a kind failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("list entities of a kind deserialize", e))?;
+        Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
     // ── Relations ────────────────────────────────────────────────────────────
 
     /// Connects two things. Returns the relation and whether it was created now (`false` when

@@ -1,19 +1,15 @@
 import { useState, useRef } from "react";
 import "./OnboardingWizard.css";
 import { createUser, updateUser } from "../lib/api/users";
-import { apiPost } from "../lib/api/client";
-
-interface KnowledgeNode {
-  id: string;
-}
 
 interface Props {
   onComplete: () => void;
 }
 
 /**
- * First run: it only asks for the person's name. Projects are created later from the "+"
- * menu of the desktop tabs, and Claude Code is connected the first time a project is created.
+ * First run: it only asks for the person's name. The server creates the user's own person on
+ * first use; projects are created later from the "+" menu of the desktop tabs, and Claude Code
+ * is connected the first time a project is created.
  */
 export function OnboardingWizard({ onComplete }: Props) {
   const [name, setName] = useState("");
@@ -22,7 +18,6 @@ export function OnboardingWizard({ onComplete }: Props) {
 
   // What already succeeded, so a retry after a failure does not repeat it.
   const userCreated = useRef(false);
-  const rootNodeId = useRef<string | null>(null);
 
   const canContinue = name.trim().length >= 2;
 
@@ -35,21 +30,8 @@ export function OnboardingWizard({ onComplete }: Props) {
         await createUser({ name: name.trim() });
         userCreated.current = true;
       }
-
-      // The person is the root of their own graph.
-      if (!rootNodeId.current) {
-        const node = await apiPost<KnowledgeNode>("/api/v1/knowledge/nodes", {
-          title:     name.trim(),
-          content:   "Nodo raíz de mi segundo cerebro.",
-          node_type: "person",
-          tags:      ["persona", "raíz"],
-          user_id:   "local-user",
-        });
-        rootNodeId.current = node.id;
-      }
-
       // Onboarding counts as done only once everything above worked.
-      await updateUser({ root_node_id: rootNodeId.current, onboarding_completed: true });
+      await updateUser({ onboarding_completed: true });
       onComplete();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Error al crear el usuario");

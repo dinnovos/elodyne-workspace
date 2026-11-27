@@ -90,7 +90,7 @@ struct SaveArgs {
     #[schemars(default)]
     agent_context: Option<String>,
     /// ID of the parent node to attach this node to (creates a child link automatically).
-    /// Get valid IDs from knowledge_get_tree or knowledge_search.
+    /// Get valid IDs from knowledge_search.
     /// If unsure where it belongs, use review_add instead of guessing.
     #[schemars(default)]
     parent_id: Option<String>,
@@ -786,14 +786,6 @@ fn check_command_blocked(cmd: &str) -> Option<&'static str> {
 const TOOL_DEFS: &[ToolDef] = &[
     // ── Knowledge graph ───────────────────────────────────────────────────────
     ToolDef {
-        name: "knowledge_get_tree",
-        description: "Get the top-level structure of the knowledge graph as a tree (max 3 levels). \
-                      Call at session start and before creating nodes to know where to place them. \
-                      Strategy: small graph → pick parent from tree; large graph (100+ nodes) → \
-                      use knowledge_search to find the closest existing node; unsure → use review_add.",
-        schema_fn: || schema::<EmptyArgs>(),
-    },
-    ToolDef {
         name: "knowledge_search",
         description: "Search the knowledge graph: keyword (BM25) plus, when a local embedding model \
                       is configured, semantic similarity (finds notes phrased differently). Returns \
@@ -814,7 +806,7 @@ const TOOL_DEFS: &[ToolDef] = &[
         name: "knowledge_save",
         description: "Create a node in the knowledge graph. Call knowledge_search first (dedup). \
                       node_type (required): decision|idea|task|person \
-                      Always set parent_id (use knowledge_get_tree or knowledge_search to choose). \
+                      Set parent_id when the node belongs under another (use knowledge_search to find it). \
                       If unsure where to place the node, use review_add. \
                       Set created_by_name (your model) and agent_context (why). \
                       For session learnings (conventions, errors, patterns, gotchas), use learning_save instead. \
@@ -1568,15 +1560,6 @@ async fn dispatch(
             }
         }
 
-        "knowledge_get_tree" => {
-            let user = state.users.get().await.map_err(|e| e.to_string())?;
-            let root_id = user
-                .and_then(|u| u.root_node_id)
-                .ok_or("user has no root node — complete onboarding first")?;
-            let tree = state.store.get_tree(&root_id, 3).await.map_err(|e| e.to_string())?;
-            Ok(serde_json::to_string_pretty(&tree).unwrap_or_default())
-        }
-
         "knowledge_save" => {
             let title: String = get(&args, "title").ok_or("missing 'title'")?;
             let content: String = get(&args, "content").ok_or("missing 'content'")?;
@@ -2004,14 +1987,18 @@ async fn dispatch(
 
             let days = get::<u32>(&args, "days").unwrap_or(DEFAULT_DAYS).max(1);
             let since = (chrono::Utc::now() - chrono::Duration::days(i64::from(days))).to_rfc3339();
-            let person_id = author_filter_arg(&args, state).await?;
+            let author_emails = match author_filter_arg(&args, state).await? {
+                Some(pid) => Some(crate::routes::activity::person_emails(state, &pid).await?),
+                None => None,
+            };
             let module_id = resolve_module_filter(&args, state, Some(&project_id)).await?;
             let limit = get::<u32>(&args, "limit").unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
             let filter = elodyne_memory::ActivityFilter {
-                since: Some(since), until: None, person_id, module_id, limit: Some(limit),
+                since: Some(since), until: None, author_emails, module_id, limit: Some(limit),
             };
-            let events = state.activity.list(user_id, &project_id, filter).await.map_err(|e| e.to_string())?;
-            let branches = state.activity.list_branches(user_id, &project_id).await.map_err(|e| e.to_string())?;
+            let mut events = state.activity.list(user_id, &project_id, filter).await.map_err(|e| e.to_string())?;
+            let mut branches = state.activity.list_branches(user_id, &project_id).await.map_err(|e| e.to_string())?;
+            crate::routes::activity::attach_people(state, &mut events, &mut branches).await;
             let people = state.people.list(user_id).await.map_err(|e| e.to_string())?;
             let modules = state.modules.list(user_id, &project_id).await.map_err(|e| e.to_string())?;
             let who = |pid: &Option<String>, fallback: &str| pid.as_deref()

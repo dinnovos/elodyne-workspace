@@ -10,8 +10,7 @@ use serde_json::json;
 use crate::state::AppState;
 
 // NOTE: "users" is intentionally excluded from full wipe — deleting it triggers
-// the onboarding wizard on reload, which immediately recreates all the nodes we just
-// cleared. Instead we reset only root_node_id so the wizard re-runs cleanly.
+// the onboarding wizard on reload. Instead we reset the onboarding flag so it runs again.
 const TABLES: &[&str] = &[
     "work_session_logs",
     "work_sessions",
@@ -44,9 +43,9 @@ pub async fn reset(State(state): State<AppState>) -> impl IntoResponse {
         }
     }
 
-    // Reset root_node_id and onboarding_completed so the wizard re-runs cleanly.
+    // Reset onboarding_completed so the wizard runs again.
     let _ = state.db.query(
-        "UPDATE users:local SET root_node_id = NONE, onboarding_completed = false, updated_at = time::now()"
+        "UPDATE users:local SET onboarding_completed = false, updated_at = time::now()"
     ).await;
 
     // Reset canvas state in memory too (layout will be gone after frontend refresh).

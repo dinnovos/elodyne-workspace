@@ -2,7 +2,8 @@
 //
 // Activity events are dated facts (a commit, a merge) imported read-only from the project's
 // primary folder. They are high-volume and append-only, so they live in their own table and
-// link to people (`person_id`) and modules (`module_ids`) instead of being knowledge nodes.
+// link to modules (`module_ids`). Who wrote a commit is not stored: it is computed from the
+// author email through the people's identities, so moving an email fixes every commit.
 // A commit's record id is `[project_id, sha]`, so re-importing is idempotent.
 //
 // Also keeps the current branch heads (who is working on what right now) and the import
@@ -32,7 +33,6 @@ pub struct NewActivityEvent {
     pub kind:         String,
     pub author_name:  String,
     pub author_email: String,
-    pub person_id:    Option<String>,
     /// RFC 3339.
     pub occurred_at:  String,
     pub title:        String,
@@ -65,8 +65,6 @@ struct EventRow {
     kind:         String,
     author_name:  String,
     author_email: String,
-    #[serde(default)]
-    person_id:    Option<String>,
     occurred_at:  SurrealDatetime,
     title:        String,
     #[serde(default)]
@@ -83,7 +81,7 @@ impl From<EventRow> for ActivityEvent {
     fn from(r: EventRow) -> Self {
         Self {
             sha: r.sha, kind: r.kind, author_name: r.author_name, author_email: r.author_email,
-            person_id: r.person_id, occurred_at: r.occurred_at.0.to_rfc3339(), title: r.title,
+            person_id: None, occurred_at: r.occurred_at.0.to_rfc3339(), title: r.title,
             body: r.body, files: r.files, files_total: r.files_total, module_ids: r.module_ids,
         }
     }
@@ -96,7 +94,8 @@ pub struct ActivityFilter {
     pub since:     Option<String>,
     /// RFC 3339, exclusive.
     pub until:     Option<String>,
-    pub person_id: Option<String>,
+    /// Only commits by these emails (a person's identities).
+    pub author_emails: Option<Vec<String>>,
     pub module_id: Option<String>,
     pub limit:     Option<usize>,
 }
@@ -123,8 +122,6 @@ struct BranchRow {
     last_commit_at: SurrealDatetime,
     author_name:    String,
     author_email:   String,
-    #[serde(default)]
-    person_id:      Option<String>,
     title:          String,
 }
 
@@ -132,7 +129,7 @@ impl From<BranchRow> for GitBranch {
     fn from(r: BranchRow) -> Self {
         Self {
             name: r.name, remote: r.remote, sha: r.sha, last_commit_at: r.last_commit_at.0.to_rfc3339(),
-            author_name: r.author_name, author_email: r.author_email, person_id: r.person_id, title: r.title,
+            author_name: r.author_name, author_email: r.author_email, person_id: None, title: r.title,
         }
     }
 }
@@ -187,7 +184,6 @@ impl ActivityStore {
                             user_id = $uid, project_id = $pid, source = 'git',
                             sha = $e.sha, kind = $e.kind,
                             author_name = $e.author_name, author_email = $e.author_email,
-                            person_id = $e.person_id,
                             occurred_at = <datetime> $e.occurred_at,
                             title = $e.title, body = $e.body,
                             files = $e.files, files_total = $e.files_total,
@@ -215,7 +211,7 @@ impl ActivityStore {
         let mut clauses = vec!["user_id = $uid", "project_id = $pid"];
         if filter.since.is_some()     { clauses.push("occurred_at >= <datetime> $since"); }
         if filter.until.is_some()     { clauses.push("occurred_at < <datetime> $until"); }
-        if filter.person_id.is_some() { clauses.push("person_id = $person"); }
+        if filter.author_emails.is_some() { clauses.push("string::lowercase(author_email) INSIDE $emails"); }
         if filter.module_id.is_some() { clauses.push("module_ids CONTAINS $module"); }
         let limit = filter.limit.unwrap_or(DEFAULT_ACTIVITY_LIMIT).clamp(1, MAX_ACTIVITY_LIMIT);
         let sql = format!(
@@ -228,7 +224,7 @@ impl ActivityStore {
             .bind(("pid", project_id.to_string()));
         if let Some(v) = filter.since     { q = q.bind(("since", v)); }
         if let Some(v) = filter.until     { q = q.bind(("until", v)); }
-        if let Some(v) = filter.person_id { q = q.bind(("person", v)); }
+        if let Some(v) = filter.author_emails { q = q.bind(("emails", v.iter().map(|e| e.to_lowercase()).collect::<Vec<_>>())); }
         if let Some(v) = filter.module_id { q = q.bind(("module", v)); }
         let mut res = q.await.map_err(|e| storage("list activity", e))?;
         let rows: Vec<EventRow> = res.take(0).map_err(|e| storage("list activity deserialize", e))?;
@@ -252,7 +248,7 @@ impl ActivityStore {
                         name: $b.name, remote: $b.remote, sha: $b.sha,
                         last_commit_at: <datetime> $b.last_commit_at,
                         author_name: $b.author_name, author_email: $b.author_email,
-                        person_id: $b.person_id, title: $b.title
+                        title: $b.title
                     };
                  };",
             )
@@ -332,10 +328,10 @@ mod tests {
     const UID: &str = "u";
     const PID: &str = "p1";
 
-    fn event(sha: &str, at: &str, person: Option<&str>, modules: &[&str]) -> NewActivityEvent {
+    fn event(sha: &str, at: &str, email: &str, modules: &[&str]) -> NewActivityEvent {
         NewActivityEvent {
             sha: sha.into(), kind: ACTIVITY_KIND_COMMIT.into(), author_name: "Ana".into(),
-            author_email: "ana@x.io".into(), person_id: person.map(Into::into), occurred_at: at.into(),
+            author_email: email.into(), occurred_at: at.into(),
             title: format!("commit {sha}"), body: String::new(), files: vec!["src/a.rs".into()],
             files_total: 1, module_ids: modules.iter().map(|m| (*m).to_string()).collect(),
         }
@@ -351,8 +347,8 @@ mod tests {
     async fn import_is_idempotent_and_lists_newest_first() {
         let (_d, s) = store().await;
         let batch = vec![
-            event("aaa", "2026-11-01T10:00:00+00:00", Some("person:ana"), &["m1"]),
-            event("bbb", "2026-11-03T10:00:00-03:00", None, &[]),
+            event("aaa", "2026-11-01T10:00:00+00:00", "ana@x.io", &["m1"]),
+            event("bbb", "2026-11-03T10:00:00-03:00", "bob@x.io", &[]),
         ];
         s.upsert_events(UID, PID, &batch).await.unwrap();
         s.upsert_events(UID, PID, &batch).await.unwrap();
@@ -366,15 +362,16 @@ mod tests {
     async fn filters_by_time_person_and_module() {
         let (_d, s) = store().await;
         s.upsert_events(UID, PID, &[
-            event("a", "2026-10-01T00:00:00Z", Some("ana"), &["m1"]),
-            event("b", "2026-11-01T00:00:00Z", Some("bob"), &["m2"]),
-            event("c", "2026-11-10T00:00:00Z", Some("ana"), &["m1", "m2"]),
+            event("a", "2026-10-01T00:00:00Z", "ana@x.io", &["m1"]),
+            event("b", "2026-11-01T00:00:00Z", "bob@x.io", &["m2"]),
+            event("c", "2026-11-10T00:00:00Z", "Ana@Corp.io", &["m1", "m2"]),
         ]).await.unwrap();
 
         let shas = |v: Vec<ActivityEvent>| v.into_iter().map(|e| e.sha).collect::<Vec<_>>();
         let since = ActivityFilter { since: Some("2026-10-15T00:00:00Z".into()), ..Default::default() };
         assert_eq!(shas(s.list(UID, PID, since).await.unwrap()), vec!["c", "b"]);
-        let ana = ActivityFilter { person_id: Some("ana".into()), ..Default::default() };
+        // A person is all of their emails, whatever their case.
+        let ana = ActivityFilter { author_emails: Some(vec!["ana@x.io".into(), "ana@corp.io".into()]), ..Default::default() };
         assert_eq!(shas(s.list(UID, PID, ana).await.unwrap()), vec!["c", "a"]);
         let m2 = ActivityFilter { module_id: Some("m2".into()), limit: Some(1), ..Default::default() };
         assert_eq!(shas(s.list(UID, PID, m2).await.unwrap()), vec!["c"]);

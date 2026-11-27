@@ -131,13 +131,14 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
 
     let mut events = Vec::with_capacity(commits.len());
     for c in &commits {
-        let person_id = person_for(&c.author_name, &c.author_email).await?;
+        // Every author becomes a person (or is recognised as one); who wrote the commit is
+        // computed from the email when it is read, never stored.
+        person_for(&c.author_name, &c.author_email).await?;
         events.push(NewActivityEvent {
             sha:          c.sha.clone(),
             kind:         if c.parents > 1 { ACTIVITY_KIND_MERGE } else { ACTIVITY_KIND_COMMIT }.to_string(),
             author_name:  c.author_name.clone(),
             author_email: c.author_email.to_lowercase(),
-            person_id:    Some(person_id),
             occurred_at:  c.authored_at.clone(),
             title:        truncate_chars(&c.subject, MAX_BODY_CHARS),
             body:         truncate_chars(&c.body, MAX_BODY_CHARS),
@@ -154,11 +155,11 @@ async fn import_locked(state: &AppState, project_id: &str, fetch: bool) -> Resul
     for r in refs.into_iter().filter(|r| {
         DateTime::parse_from_rfc3339(&r.committed_at).is_ok_and(|d| d.with_timezone(&Utc) >= since)
     }) {
-        let person_id = person_for(&r.author_name, &r.author_email).await?;
+        person_for(&r.author_name, &r.author_email).await?;
         branches.push(GitBranch {
             name: r.name, remote: r.remote, sha: r.sha, last_commit_at: r.committed_at,
             author_name: r.author_name, author_email: r.author_email.to_lowercase(),
-            person_id: Some(person_id), title: truncate_chars(&r.subject, MAX_BODY_CHARS),
+            person_id: None, title: truncate_chars(&r.subject, MAX_BODY_CHARS),
         });
     }
     state.activity.replace_branches(uid, project_id, &branches).await.map_err(|e| e.to_string())?;
@@ -311,19 +312,49 @@ async fn ensure_project(state: &AppState, id: &str) -> Option<Response> {
     }
 }
 
+/// The emails of a person, to filter commits by who wrote them.
+pub(crate) async fn person_emails(state: &AppState, person_id: &str) -> Result<Vec<String>, String> {
+    let person = state.people.get(&state.user_id, person_id).await.map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("person '{person_id}' not found"))?;
+    Ok(person.emails)
+}
+
+/// Fills in who wrote each commit and who owns each branch, from the people's emails.
+pub(crate) async fn attach_people(
+    state:    &AppState,
+    events:   &mut [elodyne_memory::ActivityEvent],
+    branches: &mut [GitBranch],
+) {
+    let Ok(by_email) = state.people.by_email(&state.user_id).await else { return };
+    for e in events.iter_mut() {
+        e.person_id = by_email.get(&e.author_email.to_lowercase()).map(|p| p.id.clone());
+    }
+    for b in branches.iter_mut() {
+        b.person_id = by_email.get(&b.author_email.to_lowercase()).map(|p| p.id.clone());
+    }
+}
+
 /// GET /api/v1/projects/{id}/activity
 pub async fn list(State(state): State<AppState>, Path(id): Path<String>, Query(q): Query<ActivityQuery>) -> impl IntoResponse {
     if let Some(resp) = ensure_project(&state, &id).await {
         return resp;
     }
     let refresh = refresh_if_stale(&state, &id).await;
-    let filter = ActivityFilter {
-        since: q.since, until: q.until, person_id: q.person_id, module_id: q.module_id, limit: q.limit,
+    let author_emails = match q.person_id.as_deref() {
+        Some(pid) => match person_emails(&state, pid).await {
+            Ok(emails) => Some(emails),
+            Err(e) => return error(StatusCode::NOT_FOUND, &e),
+        },
+        None => None,
     };
-    let events = match state.activity.list(&state.user_id, &id, filter).await {
+    let filter = ActivityFilter {
+        since: q.since, until: q.until, author_emails, module_id: q.module_id, limit: q.limit,
+    };
+    let mut events = match state.activity.list(&state.user_id, &id, filter).await {
         Ok(v) => v,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, &e),
     };
+    attach_people(&state, &mut events, &mut []).await;
     let import = state.activity.import_state(&id).await.unwrap_or_default();
     Json(serde_json::json!({
         "events": events, "import": import, "import_error": refresh.error, "importing": refresh.importing,
@@ -349,9 +380,12 @@ pub async fn branches(State(state): State<AppState>, Path(id): Path<String>) -> 
     }
     let refresh = refresh_if_stale(&state, &id).await;
     match state.activity.list_branches(&state.user_id, &id).await {
-        Ok(b) => Json(serde_json::json!({
+        Ok(mut b) => {
+            attach_people(&state, &mut [], &mut b).await;
+            Json(serde_json::json!({
             "branches": b, "import_error": refresh.error, "importing": refresh.importing,
-        })).into_response(),
+            })).into_response()
+        }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, &e),
     }
 }

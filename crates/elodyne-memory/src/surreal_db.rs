@@ -59,7 +59,6 @@ DEFINE FIELD kind         ON TABLE activity_event TYPE string;
 DEFINE FIELD sha          ON TABLE activity_event TYPE string;
 DEFINE FIELD author_name  ON TABLE activity_event TYPE string;
 DEFINE FIELD author_email ON TABLE activity_event TYPE string;
-DEFINE FIELD person_id    ON TABLE activity_event TYPE option<string>;
 DEFINE FIELD occurred_at  ON TABLE activity_event TYPE datetime;
 DEFINE FIELD title        ON TABLE activity_event TYPE string;
 DEFINE FIELD body         ON TABLE activity_event TYPE string DEFAULT '';
@@ -67,8 +66,8 @@ DEFINE FIELD files        ON TABLE activity_event TYPE array<string> DEFAULT [];
 DEFINE FIELD files_total  ON TABLE activity_event TYPE int DEFAULT 0;
 DEFINE FIELD module_ids   ON TABLE activity_event TYPE array<string> DEFAULT [];
 DEFINE FIELD imported_at  ON TABLE activity_event TYPE datetime;
+DEFINE INDEX ae_author_idx       ON TABLE activity_event FIELDS project_id, author_email;
 DEFINE INDEX ae_project_time_idx ON TABLE activity_event FIELDS project_id, occurred_at;
-DEFINE INDEX ae_person_idx       ON TABLE activity_event FIELDS person_id;
 DEFINE INDEX ae_module_idx       ON TABLE activity_event FIELDS module_ids;
 
 DEFINE TABLE git_branch SCHEMAFULL;
@@ -80,7 +79,6 @@ DEFINE FIELD sha            ON TABLE git_branch TYPE string;
 DEFINE FIELD last_commit_at ON TABLE git_branch TYPE datetime;
 DEFINE FIELD author_name    ON TABLE git_branch TYPE string;
 DEFINE FIELD author_email   ON TABLE git_branch TYPE string;
-DEFINE FIELD person_id      ON TABLE git_branch TYPE option<string>;
 DEFINE FIELD title          ON TABLE git_branch TYPE string;
 DEFINE INDEX gb_project_idx ON TABLE git_branch FIELDS project_id;
 
@@ -237,7 +235,19 @@ DEFINE FIELD note              ON TABLE entity_relation TYPE option<string>;
 DEFINE FIELD created_at        ON TABLE entity_relation TYPE datetime;
 DEFINE FIELD ended_at          ON TABLE entity_relation TYPE option<datetime>;
 DEFINE INDEX er_from_idx ON TABLE entity_relation FIELDS user_id, from_ref;
+DEFINE INDEX er_project_idx ON TABLE entity_relation FIELDS project_id;
 DEFINE INDEX er_to_idx   ON TABLE entity_relation FIELDS user_id, to_ref;
+
+-- How a person is recognised: an email (unique per user) or an alias (may be shared).
+DEFINE TABLE person_identity SCHEMAFULL;
+DEFINE FIELD user_id    ON TABLE person_identity TYPE string;
+DEFINE FIELD person     ON TABLE person_identity TYPE string;
+DEFINE FIELD kind       ON TABLE person_identity TYPE string;
+DEFINE FIELD value      ON TABLE person_identity TYPE string;
+DEFINE FIELD value_key  ON TABLE person_identity TYPE string;
+DEFINE FIELD created_at ON TABLE person_identity TYPE datetime;
+DEFINE INDEX pi_person_idx ON TABLE person_identity FIELDS user_id, person;
+DEFINE INDEX pi_value_idx  ON TABLE person_identity FIELDS user_id, kind, value_key;
 ";
 
 // ---------------------------------------------------------------------------
@@ -351,7 +361,6 @@ DEFINE INDEX wsl_user_idx         ON TABLE work_session_logs FIELDS user_id;
 const USERS_SCHEMA: &str = "
 DEFINE TABLE users SCHEMAFULL;
 DEFINE FIELD name                 ON TABLE users TYPE string;
-DEFINE FIELD root_node_id         ON TABLE users TYPE option<string>;
 DEFINE FIELD onboarding_completed ON TABLE users TYPE bool DEFAULT false;
 DEFINE FIELD created_at           ON TABLE users TYPE datetime;
 DEFINE FIELD updated_at           ON TABLE users TYPE datetime;
@@ -415,9 +424,12 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         })?;
     }
 
-    tracing::info!(path = %path.display(), "SurrealDB connection opened");
+    let db = Arc::new(db);
+    // The built-in entity and relation types are part of the schema: every store relies on them.
+    crate::catalog::CatalogStore::new(db.clone()).seed().await?;
 
-    Ok(Arc::new(db))
+    tracing::info!(path = %path.display(), "SurrealDB connection opened");
+    Ok(db)
 }
 
 // ---------------------------------------------------------------------------
