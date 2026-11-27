@@ -23,6 +23,8 @@ pub const DEFAULT_ACTIVITY_LIMIT: usize = 200;
 pub const MAX_ACTIVITY_LIMIT: usize = 1000;
 /// Commits read when filtering by files, which is done after reading.
 const MAX_FILE_FILTER_SCAN: usize = 5000;
+/// Shortest sha prefix that identifies a commit when resolving references.
+pub const MIN_SHA_PREFIX: usize = 7;
 /// Rows written per query when storing a batch.
 const WRITE_CHUNK: usize = 250;
 
@@ -252,20 +254,36 @@ impl ActivityStore {
         Ok(rows.into_iter().map(|r| r.occurred_at.0.to_rfc3339()).collect())
     }
 
-    /// The commit (of any of the user's projects) whose sha starts with `prefix`.
-    pub async fn find_by_sha_prefix(&self, user_id: &str, prefix: &str) -> Result<Option<ActivityEvent>, MemoryError> {
-        let prefix = prefix.trim().to_lowercase();
-        if prefix.len() < 4 || !prefix.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Ok(None);
+    /// The commits of a project whose sha starts with one of `prefixes` (7 or more hex digits; a
+    /// shorter or non-hex prefix names nothing). One read for all of them, not one per prefix. A
+    /// prefix that several commits share is the caller's to treat as ambiguous.
+    pub async fn commits_by_prefixes(
+        &self,
+        user_id:    &str,
+        project_id: &str,
+        prefixes:   &[String],
+    ) -> Result<Vec<ActivityEvent>, MemoryError> {
+        let prefixes: Vec<String> = prefixes.iter()
+            .map(|p| p.trim().to_lowercase())
+            .filter(|p| p.len() >= MIN_SHA_PREFIX && p.chars().all(|c| c.is_ascii_hexdigit()))
+            .collect();
+        if prefixes.is_empty() {
+            return Ok(Vec::new());
         }
-        let mut res = self.db
-            .query("SELECT * FROM activity_event WHERE user_id = $uid AND string::starts_with(sha, $p) LIMIT 1")
+        let conditions: Vec<String> = (0..prefixes.len()).map(|i| format!("string::starts_with(sha, $p{i})")).collect();
+        let sql = format!(
+            "SELECT * FROM activity_event WHERE user_id = $uid AND project_id = $pid AND ({})",
+            conditions.join(" OR ")
+        );
+        let mut q = self.db.query(sql)
             .bind(("uid", user_id.to_string()))
-            .bind(("p", prefix))
-            .await
-            .map_err(|e| storage("find commit", e))?;
-        let rows: Vec<EventRow> = res.take(0).map_err(|e| storage("find commit deserialize", e))?;
-        Ok(rows.into_iter().next().map(ActivityEvent::from))
+            .bind(("pid", project_id.to_string()));
+        for (i, p) in prefixes.into_iter().enumerate() {
+            q = q.bind((format!("p{i}"), p));
+        }
+        let mut res = q.await.map_err(|e| storage("find commits", e))?;
+        let rows: Vec<EventRow> = res.take(0).map_err(|e| storage("find commits deserialize", e))?;
+        Ok(rows.into_iter().map(ActivityEvent::from).collect())
     }
 
     /// Replaces the project's branch heads with the current ones.
@@ -378,6 +396,25 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let db = open_surreal_connection(dir.path()).await.unwrap();
         (dir, ActivityStore::new(db))
+    }
+
+    #[tokio::test]
+    async fn commits_resolve_by_prefix_within_one_project_and_ambiguity_shows() {
+        let (_d, s) = store().await;
+        s.upsert_events(UID, PID, &[
+            event("abcdef1230000", "2026-11-01T10:00:00+00:00", "ana@x.io", &[]),
+            event("abcdef1239999", "2026-11-02T10:00:00+00:00", "ana@x.io", &[]),
+            event("1111111aaaaaa", "2026-11-03T10:00:00+00:00", "ana@x.io", &[]),
+        ]).await.unwrap();
+        s.upsert_events(UID, "p2", &[event("2222222bbbbbb", "2026-11-04T10:00:00+00:00", "ana@x.io", &[])]).await.unwrap();
+
+        let found = s.commits_by_prefixes(UID, PID, &["1111111".into(), "ABCDEF123".into(), "2222222".into(), "abc".into(), "zzzzzzz".into()]).await.unwrap();
+        let mut shas: Vec<&str> = found.iter().map(|e| e.sha.as_str()).collect();
+        shas.sort_unstable();
+        // The shared prefix returns both commits (ambiguous); another project's commit, a prefix
+        // under 7 digits and a non-hex prefix return nothing.
+        assert_eq!(shas, ["1111111aaaaaa", "abcdef1230000", "abcdef1239999"]);
+        assert!(s.commits_by_prefixes(UID, PID, &[]).await.unwrap().is_empty());
     }
 
     #[tokio::test]

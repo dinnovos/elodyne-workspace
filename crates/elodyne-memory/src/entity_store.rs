@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use chrono::{DateTime, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use surrealdb::sql::Datetime as SurrealDatetime;
+use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
 use uuid::Uuid;
 
 use crate::catalog::{CatalogStore, KIND_COMMIT};
@@ -33,7 +33,7 @@ pub const MAX_NOTE_LEN: usize = 500;
 pub const DEFAULT_LIST_LIMIT: usize = 50;
 pub const MAX_LIST_LIMIT: usize = 200;
 /// Largest page of `timeline` and `undated`.
-pub const MAX_TIMELINE_LIMIT: usize = 500;
+pub const MAX_TIMELINE_LIMIT: usize = 2000;
 /// Hops followed when checking that `part_of` stays acyclic.
 const MAX_PART_OF_DEPTH: usize = 64;
 
@@ -87,7 +87,8 @@ pub struct Entity {
     pub confirmation:    String,
     /// When the thing happened (RFC 3339): the date of a meeting, of a decision.
     pub occurred_at:     Option<String>,
-    /// Only the day of `occurred_at` is known (it was given as `YYYY-MM-DD`, stored at 00:00 UTC).
+    /// Only the day of `occurred_at` is known (it was given as `YYYY-MM-DD`, stored at 12:00 UTC,
+    /// which is the same calendar day in every time zone from UTC-12 to UTC+11).
     pub occurred_day_only: bool,
     /// Where it comes from: `{ "kind": "file" | "commit" | "url" | ..., "ref": "..." }`.
     pub origin:          Value,
@@ -171,6 +172,8 @@ pub struct TimelineFilter {
     pub project_id:    String,
     /// RFC 3339 or `YYYY-MM-DD`: only facts that happened before it (the page cursor).
     pub before:        Option<String>,
+    /// RFC 3339 or `YYYY-MM-DD`: only facts that happened at or after it.
+    pub from:          Option<String>,
     /// Only these kinds.
     pub kinds:         Option<Vec<String>>,
     /// Never these kinds (people and components are not events).
@@ -259,6 +262,11 @@ impl Ref {
     }
 }
 
+/// Record ids of entities, to read them by key instead of scanning the table.
+fn entity_things(ids: &[String]) -> Vec<Thing> {
+    ids.iter().map(|id| Thing::from(("entity".to_string(), id.clone()))).collect()
+}
+
 fn invalid(msg: impl Into<String>) -> MemoryError {
     MemoryError::Invalid(msg.into())
 }
@@ -284,11 +292,14 @@ fn normalize_instant(what: &str, raw: &str) -> Result<String, MemoryError> {
     Err(invalid(format!("{what} '{raw}' is not a date; use YYYY-MM-DD or RFC 3339")))
 }
 
-/// A date given as `YYYY-MM-DD` has no time of day: it is stored at 00:00 UTC and flagged, so
-/// views show the day without inventing an hour (and without shifting it to another time zone).
+/// A date given as `YYYY-MM-DD` has no time of day: it is stored at 12:00 UTC and flagged, so
+/// views show the day without inventing an hour. Noon, not midnight: in the Americas midnight UTC
+/// is the evening of the day before, which would sort and group the fact under the wrong day.
 fn normalize_occurred(raw: &str) -> Result<(String, bool), MemoryError> {
-    let day_only = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").is_ok();
-    Ok((normalize_instant("occurred_at", raw)?, day_only))
+    if let Ok(day) = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d") {
+        return Ok((format!("{day}T12:00:00+00:00"), true));
+    }
+    Ok((normalize_instant("occurred_at", raw)?, false))
 }
 
 fn object_or_empty(what: &str, v: Value) -> Result<Value, MemoryError> {
@@ -391,6 +402,12 @@ impl From<EntityRow> for Entity {
             updated_at: r.updated_at.0.to_rfc3339(),
         }
     }
+}
+
+/// Relations without repeats (a relation between two refs of the same set is found from both ends).
+fn unique_relations(rows: impl Iterator<Item = RelationRow>) -> Vec<Relation> {
+    let mut seen = HashSet::new();
+    rows.filter(|r| seen.insert(r.rid.clone())).map(Relation::from).collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -742,9 +759,11 @@ impl EntityStore {
             "kind NOT IN $exclude".to_string(),
         ];
         let before = filter.before.as_deref().map(|s| normalize_instant("before", s)).transpose()?;
+        let from = filter.from.as_deref().map(|s| normalize_instant("from", s)).transpose()?;
         if before.is_some()             { clauses.push("occurred_at < <datetime> $before".into()); }
+        if from.is_some()               { clauses.push("occurred_at >= <datetime> $from".into()); }
         if filter.kinds.is_some()       { clauses.push("kind IN $kinds".into()); }
-        if filter.ids.is_some()         { clauses.push("meta::id(id) IN $ids".into()); }
+        if filter.ids.is_some()         { clauses.push("id IN $things".into()); }
         let text = filter.text.as_deref().map(str::trim).filter(|t| !t.is_empty());
         if text.is_some() {
             clauses.push("(title @1@ $q OR summary @2@ $q OR content @3@ $q)".into());
@@ -756,8 +775,9 @@ impl EntityStore {
             .bind(("pid", filter.project_id))
             .bind(("exclude", filter.exclude_kinds));
         if let Some(v) = before       { q = q.bind(("before", v)); }
+        if let Some(v) = from         { q = q.bind(("from", v)); }
         if let Some(v) = filter.kinds { q = q.bind(("kinds", v)); }
-        if let Some(v) = filter.ids   { q = q.bind(("ids", v)); }
+        if let Some(v) = filter.ids   { q = q.bind(("things", entity_things(&v))); }
         if let Some(v) = text         { q = q.bind(("q", v.to_string())); }
         let mut res = q.await.map_err(|e| storage("timeline failed", e))?;
         let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("timeline deserialize", e))?;
@@ -787,33 +807,38 @@ impl EntityStore {
         if references.is_empty() {
             return Ok(Vec::new());
         }
+        // Two queries instead of `from_ref IN .. OR to_ref IN ..`: an OR defeats the indexes.
         let mut res = self.db
             .query(format!(
-                "{SELECT_RELATION} WHERE user_id = $uid AND ended_at = NONE
-                   AND (from_ref IN $refs OR to_ref IN $refs)"
+                "{SELECT_RELATION} WHERE user_id = $uid AND from_ref IN $refs AND ended_at = NONE;
+                 {SELECT_RELATION} WHERE user_id = $uid AND to_ref IN $refs AND ended_at = NONE;"
             ))
             .bind(("uid", user_id.to_string()))
             .bind(("refs", references.to_vec()))
             .await
             .map_err(|e| storage("relations lookup failed", e))?;
-        let rows: Vec<RelationRow> = res.take(0).map_err(|e| storage("relations deserialize", e))?;
-        Ok(rows.into_iter().map(Relation::from).collect())
+        let outgoing: Vec<RelationRow> = res.take(0).map_err(|e| storage("relations deserialize", e))?;
+        let incoming: Vec<RelationRow> = res.take(1).map_err(|e| storage("relations deserialize", e))?;
+        Ok(unique_relations(outgoing.into_iter().chain(incoming)))
     }
 
     /// Every current relation with a commit at one end. Commit references keep the sha prefix
     /// they were given, so matching them to commits is done by the caller.
     pub async fn commit_relations(&self, user_id: &str) -> Result<Vec<Relation>, MemoryError> {
+        // References starting with "commit:" are the range ["commit:", "commit;"): ';' follows ':'.
         let mut res = self.db
             .query(format!(
-                "{SELECT_RELATION} WHERE user_id = $uid AND ended_at = NONE
-                   AND (string::starts_with(from_ref, $c) OR string::starts_with(to_ref, $c))"
+                "{SELECT_RELATION} WHERE user_id = $uid AND from_ref >= $lo AND from_ref < $hi AND ended_at = NONE;
+                 {SELECT_RELATION} WHERE user_id = $uid AND to_ref >= $lo AND to_ref < $hi AND ended_at = NONE;"
             ))
             .bind(("uid", user_id.to_string()))
-            .bind(("c", COMMIT_PREFIX))
+            .bind(("lo", COMMIT_PREFIX))
+            .bind(("hi", "commit;"))
             .await
             .map_err(|e| storage("commit relations failed", e))?;
-        let rows: Vec<RelationRow> = res.take(0).map_err(|e| storage("commit relations deserialize", e))?;
-        Ok(rows.into_iter().map(Relation::from).collect())
+        let outgoing: Vec<RelationRow> = res.take(0).map_err(|e| storage("commit relations deserialize", e))?;
+        let incoming: Vec<RelationRow> = res.take(1).map_err(|e| storage("commit relations deserialize", e))?;
+        Ok(unique_relations(outgoing.into_iter().chain(incoming)))
     }
 
     /// Every non-archived entity of a kind, with no page limit (for small kinds such as
@@ -981,10 +1006,11 @@ impl EntityStore {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
+        // Read by record key: a lookup per id, not a scan of every entity of the user.
         let mut res = self.db
-            .query(format!("{SELECT_ENTITY} WHERE user_id = $uid AND meta::id(id) IN $ids"))
+            .query("SELECT *, meta::id(id) AS rid OMIT embedding FROM $things WHERE user_id = $uid")
             .bind(("uid", user_id.to_string()))
-            .bind(("ids", ids.to_vec()))
+            .bind(("things", entity_things(ids)))
             .await
             .map_err(|e| storage("entities by id failed", e))?;
         let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("entities by id deserialize", e))?;

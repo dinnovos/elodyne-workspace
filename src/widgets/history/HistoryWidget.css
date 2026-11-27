@@ -398,3 +398,10 @@ button.hw-node:hover { border-color: var(--accent-border); background: var(--bg-
   .hw-col.right .hw-section-title, .hw-col.right .hw-group-label, .hw-col.right > .hw-muted { padding-left: 0; }
 }
 .hw-root { container-type: inline-size; }
+
+/* Reduced motion: no pulse for what is new, no smooth scrolling. */
+@media (prefers-reduced-motion: reduce) {
+  .hw-item.fresh { animation: none; background: rgba(78, 201, 176, 0.12); box-shadow: inset 2px 0 0 var(--success); }
+  .hw-item { transition: none; }
+  .hw-feed, .hw-relations { scroll-behavior: auto; }
+}

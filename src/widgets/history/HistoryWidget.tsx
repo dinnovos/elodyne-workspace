@@ -2,7 +2,7 @@
 // one thing connects to the rest (Relations). It follows the desktop's project and updates
 // by itself when Claude saves something or new commits are read.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopProjectId } from "../../canvas/layout/store";
 import { fetchPeople, fetchThread, type Entity, type Person, type TimelineFilters } from "./api";
@@ -12,15 +12,19 @@ import { Relations } from "./Relations";
 import "./HistoryWidget.css";
 
 const SEARCH_DEBOUNCE_MS = 300;
+/** What Claude links while a thread is lit shows up after this long without more changes. */
+const THREAD_REFRESH_MS = 800;
+const NO_FILTERS: TimelineFilters = { kinds: null, person: null, q: "" };
 
 export function HistoryWidget(_props: WidgetProps) {
   const projectId = useDesktopProjectId();
   const [mode, setMode] = useState<"timeline" | "relations">("timeline");
-  const [filters, setFilters] = useState<TimelineFilters>({ kinds: null, person: null, q: "" });
+  const [filters, setFilters] = useState<TimelineFilters>(NO_FILTERS);
   const [search, setSearch] = useState("");
   const [people, setPeople] = useState<Person[]>([]);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [thread, setThread] = useState<Set<string> | null>(null);
+  const [reveal, setReveal] = useState<string | null>(null);
   const [center, setCenter] = useState<string | null>(null);
   const [trail, setTrail] = useState<string[]>([]);
   const data = useHistory(projectId, filters);
@@ -46,35 +50,49 @@ export function HistoryWidget(_props: WidgetProps) {
   // A new project starts clean.
   useEffect(() => {
     setSelection(null);
+    setReveal(null);
     setCenter(null);
     setTrail([]);
     setMode("timeline");
   }, [projectId]);
 
-  // The thread of the selection; read again when the memory changes, so new links light up.
+  // The thread of the selection. It is read once when something is selected and again, after a
+  // pause, when the memory changes, so new links light up; a failed re-read keeps what was lit.
   useEffect(() => {
     if (!selection) { setThread(null); return; }
     let alive = true;
-    const load = () => fetchThread(selection.key)
-      .then(r => { if (alive) setThread(new Set([selection.id, ...r.refs])); })
-      .catch(() => { if (alive) setThread(new Set([selection.id])); });
+    let timer: number | undefined;
+    let sequence = 0;
+    const load = () => {
+      const mine = ++sequence;
+      fetchThread(selection.key)
+        .then(r => { if (alive && mine === sequence) setThread(new Set([selection.id, ...r.refs])); })
+        .catch(() => { if (alive && mine === sequence) setThread(prev => prev ?? new Set([selection.id])); });
+    };
     setThread(null);
-    void load();
+    load();
     const onChange = (e: Event) => {
       const r = (e as CustomEvent<{ resource?: string }>).detail?.resource;
-      if (r === "memory" || r === "*") void load();
+      if (r !== "memory" && r !== "*") return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(load, THREAD_REFRESH_MS);
     };
     window.addEventListener("elodyne:data-changed", onChange);
-    return () => { alive = false; window.removeEventListener("elodyne:data-changed", onChange); };
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      window.removeEventListener("elodyne:data-changed", onChange);
+    };
   }, [selection]);
 
-  const openRelations = (id: string) => {
+  const openRelations = useCallback((id: string) => {
     setTrail([]);
     setCenter(id);
     setMode("relations");
-  };
+  }, []);
 
   const showRelationsTab = () => {
+    if (mode === "relations") return;
     if (selection && "ref" in selection.key) openRelations(selection.id);
     else setMode("relations");
   };
@@ -92,9 +110,10 @@ export function HistoryWidget(_props: WidgetProps) {
   };
 
   const showInTimeline = (entity: Entity) => {
-    setFilters({ kinds: null, person: null, q: "" });
+    setFilters(NO_FILTERS);
     setSearch("");
     setSelection({ id: entity.id, key: { ref: entity.id }, title: entity.title });
+    setReveal(entity.id);
     setMode("timeline");
   };
 
@@ -109,11 +128,11 @@ export function HistoryWidget(_props: WidgetProps) {
   return (
     <div className="hw-root">
       <div className="hw-toolbar">
-        <div className="hw-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={mode === "timeline"} className={mode === "timeline" ? "on" : ""} onClick={() => setMode("timeline")}>
+        <div className="hw-tabs" role="group" aria-label="Vista de la historia">
+          <button type="button" aria-pressed={mode === "timeline"} className={mode === "timeline" ? "on" : ""} onClick={() => setMode("timeline")}>
             Línea de tiempo
           </button>
-          <button type="button" role="tab" aria-selected={mode === "relations"} className={mode === "relations" ? "on" : ""} onClick={showRelationsTab}>
+          <button type="button" aria-pressed={mode === "relations"} className={mode === "relations" ? "on" : ""} onClick={showRelationsTab}>
             Relaciones
           </button>
         </div>
@@ -141,6 +160,8 @@ export function HistoryWidget(_props: WidgetProps) {
           setFilters={setFilters}
           selection={selection}
           thread={thread}
+          reveal={reveal}
+          onRevealed={() => setReveal(null)}
           onSelect={setSelection}
           onOpenRelations={openRelations}
         />

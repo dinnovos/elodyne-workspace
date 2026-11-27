@@ -37,13 +37,18 @@ export const KIND_COLOR: Record<string, string> = {
   commits: "#9a9a9a",
 };
 
+/** A value of a table by a key that comes from the server: only the table's own entries, never
+ *  something inherited by every object (`constructor`, `toString`). */
+export function own<T>(table: Record<string, T>, key: string | null | undefined): T | undefined {
+  return key !== null && key !== undefined && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+}
+
 export function kindLabel(kind: string | null | undefined, subtype?: string | null): string {
-  if (subtype && SUBTYPE_LABEL[subtype]) return SUBTYPE_LABEL[subtype];
-  return (kind && KIND_LABEL[kind]) || kind || "";
+  return own(SUBTYPE_LABEL, subtype) ?? own(KIND_LABEL, kind) ?? kind ?? "";
 }
 
 export function kindColor(kind: string | null | undefined): string {
-  return (kind && KIND_COLOR[kind]) || "#a3a3a3";
+  return own(KIND_COLOR, kind) ?? "#a3a3a3";
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -56,7 +61,7 @@ export function statusLabel(entity: Entity): string | null {
   const state = entity.fields?.state;
   if (typeof state === "string" && state) return state;
   if (entity.status === "active" && entity.kind !== "decision") return null;
-  return STATUS_LABEL[entity.status] ?? entity.status;
+  return own(STATUS_LABEL, entity.status) ?? entity.status;
 }
 
 export function statusColor(label: string): string {
@@ -70,6 +75,7 @@ const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "
 
 /** The viewer's calendar day of an instant, as YYYY-MM-DD. A day-only date stays its own day. */
 export function localDay(iso: string, dayOnly = false): string {
+  if (!iso) return "";
   if (dayOnly) return iso.slice(0, 10);
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -77,13 +83,14 @@ export function localDay(iso: string, dayOnly = false): string {
 }
 
 export function localTime(iso: string, dayOnly = false): string {
-  if (dayOnly) return "—";
+  if (!iso || dayOnly) return "—";
   const d = new Date(iso);
   return d.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
 /** "lun 10 nov" (and the year when it is not this year). */
 export function dayLabel(day: string): string {
+  if (!day) return "sin fecha";
   const [y, m, d] = day.split("-").map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
   const thisYear = new Date().getFullYear();
@@ -115,9 +122,18 @@ export function shortSha(sha: string): string {
   return sha.slice(0, 7);
 }
 
-/** Does a stored commit reference (`commit:<prefix>`) name this sha? */
+/** Shortest sha prefix that identifies a commit (the server uses the same). */
+export const MIN_SHA_PREFIX = 7;
+
+/** The sha of a commit reference: `commit:<sha>` or `commit:<repo>:<sha>`. */
+export function commitShaPart(ref: string): string | null {
+  if (!ref.startsWith("commit:")) return null;
+  const rest = ref.slice(7);
+  return rest.slice(rest.lastIndexOf(":") + 1).toLowerCase();
+}
+
+/** Does a stored commit reference name this sha? */
 export function refNamesCommit(ref: string, sha: string): boolean {
-  if (!ref.startsWith("commit:")) return false;
-  const prefix = ref.slice(7).toLowerCase();
-  return prefix.length >= 4 && sha.toLowerCase().startsWith(prefix);
+  const prefix = commitShaPart(ref);
+  return prefix !== null && prefix.length >= MIN_SHA_PREFIX && sha.toLowerCase().startsWith(prefix);
 }

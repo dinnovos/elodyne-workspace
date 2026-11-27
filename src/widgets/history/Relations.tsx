@@ -3,8 +3,8 @@
 // anything connected makes it the centre; "Atrás" retraces the steps.
 
 import { useEffect, useState } from "react";
-import { fetchConnections, type Connection, type Entity } from "./api";
-import { entityDate, kindColor, kindLabel, shortSha, statusColor, statusLabel } from "./format";
+import { fetchConnections, type Connection, type Connections, type Entity } from "./api";
+import { entityDate, kindColor, kindLabel, own, shortSha, statusColor, statusLabel } from "./format";
 
 type Side = "left" | "right" | "chain";
 
@@ -40,6 +40,9 @@ const INCOMING: Record<string, [Side, string]> = {
   replaces: ["chain", "Reemplazada por"],
 };
 
+/** Waits for a pause in the changes before reading again. */
+const REFRESH_MS = 800;
+
 interface Node {
   key: string;
   entity: Entity | null;
@@ -57,7 +60,9 @@ function arrange(connections: Connection[]): Record<Side, Group[]> {
   const sides: Record<Side, Map<string, Node[]>> = { left: new Map(), right: new Map(), chain: new Map() };
   for (const c of connections) {
     const table = c.direction === "outgoing" ? OUTGOING : INCOMING;
-    let [side, label] = table[c.relation] ?? ["right", c.relation.replace(/_/g, " ")];
+    const known = own(table, c.relation);
+    const side: Side = known?.[0] ?? "right";
+    let label = known?.[1] ?? c.relation.replace(/_/g, " ");
     if (c.commit || c.ref.startsWith("commit:")) label = "Commits";
     const list = sides[side].get(label) ?? [];
     list.push({ key: `${c.relation}-${c.direction}-${c.ref}`, entity: c.other, commit: c.commit, ref: c.ref, suggested: c.confirmation === "suggested" });
@@ -76,39 +81,44 @@ interface Props {
 }
 
 export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline }: Props) {
-  const [data, setData] = useState<{ entity: Entity; connections: Connection[] } | null>(null);
+  const [data, setData] = useState<Connections | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [titles, setTitles] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let alive = true;
-    const load = () => fetchConnections(centerId)
-      .then(d => {
-        if (!alive) return;
-        setData(d);
-        setError(null);
-        setTitles(t => ({ ...t, [d.entity.id]: d.entity.title }));
-      })
-      .catch(e => { if (alive) setError(e instanceof Error ? e.message : String(e)); });
-    void load();
-    // Live: what Claude links while this is open shows up.
+    let timer: number | undefined;
+    let sequence = 0;
+    const load = () => {
+      const mine = ++sequence;
+      fetchConnections(centerId)
+        .then(d => {
+          if (!alive || mine !== sequence) return;
+          setData(d);
+          setError(null);
+          setTitles(t => ({ ...t, [d.entity.id]: d.entity.title }));
+        })
+        .catch(e => { if (alive && mine === sequence) setError(e instanceof Error ? e.message : String(e)); });
+    };
+    setError(null);
+    load();
+    // Live: what Claude links while this is open shows up, once the changes pause.
     const onChange = (e: Event) => {
       const r = (e as CustomEvent<{ resource?: string }>).detail?.resource;
-      if (r === "memory" || r === "*") void load();
+      if (r !== "memory" && r !== "*") return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(load, REFRESH_MS);
     };
     window.addEventListener("elodyne:data-changed", onChange);
-    return () => { alive = false; window.removeEventListener("elodyne:data-changed", onChange); };
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      window.removeEventListener("elodyne:data-changed", onChange);
+    };
   }, [centerId]);
 
-  if (error) return <div className="hw-note hw-error">No pude leer sus relaciones: {error}</div>;
-  if (!data || data.entity.id !== centerId) return <div className="hw-empty">Cargando…</div>;
-
-  const e = data.entity;
-  const sides = arrange(data.connections);
-  const status = statusLabel(e);
-  const rationale = typeof e.fields?.rationale === "string" ? e.fields.rationale : null;
-  const why = rationale ?? (e.summary || null);
-  const whyLabel = e.kind === "decision" && rationale ? "Por qué:" : "Resumen:";
+  const e = data && data.entity.id === centerId ? data.entity : null;
+  const sides = data && e ? arrange(data.connections) : null;
 
   return (
     <div className="hw-relations">
@@ -120,39 +130,55 @@ export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline }:
             {titles[id] ?? "…"}
           </span>
         ))}
-        {e.occurred_at && (
+        {e?.occurred_at && (
           <button type="button" className="hw-link-button" onClick={() => onShowInTimeline(e)}>Ver su hilo en la línea de tiempo</button>
         )}
       </div>
 
-      <div className="hw-rel-grid">
-        <Column title="De dónde viene" groups={sides.left} side="left" empty="Sin origen registrado" onOpen={onOpen} />
+      {error && <div className="hw-note hw-error">No pude leer sus relaciones: {error}</div>}
+      {!e && !error && <div className="hw-empty">Cargando…</div>}
+      {data?.truncated && <div className="hw-note">Tiene muchas conexiones: se muestran las primeras {data.connections.length}.</div>}
 
-        <div className="hw-center">
-          <div className="hw-center-head">
-            <span className="hw-kind" style={{ color: kindColor(e.kind) }}>{kindLabel(e.kind, e.subtype)}</span>
-            {status && <span className="hw-status" style={{ color: statusColor(status), borderColor: statusColor(status) }}>{status}</span>}
+      {e && sides && (
+        <>
+          <div className="hw-rel-grid">
+            <Column title="De dónde viene" groups={sides.left} side="left" empty="Sin origen registrado" onOpen={onOpen} />
+            <Center entity={e} />
+            <Column title="A qué llevó / qué toca" groups={sides.right} side="right" empty="Nada conectado todavía" onOpen={onOpen} />
           </div>
-          <div className="hw-center-title">{e.title}</div>
-          <div className="hw-muted">{entityDate(e)}</div>
-          {why && <div className="hw-center-why"><span className="hw-muted">{whyLabel} </span>{why}</div>}
-          {e.confirmation === "suggested" && <div className="hw-center-flag">Guardado con una duda: está en "Por revisar".</div>}
-        </div>
 
-        <Column title="A qué llevó / qué toca" groups={sides.right} side="right" empty="Nada conectado todavía" onOpen={onOpen} />
-      </div>
-
-      {sides.chain.length > 0 && (
-        <div className="hw-chain">
-          <div className="hw-section-title">Cómo evolucionó</div>
-          {sides.chain.map(g => (
-            <div key={g.label} className="hw-chain-row">
-              <span className="hw-muted">{g.label}:</span>
-              {g.nodes.map(n => <NodeCard key={n.key} node={n} onOpen={onOpen} inline />)}
+          {sides.chain.length > 0 && (
+            <div className="hw-chain">
+              <div className="hw-section-title">Cómo evolucionó</div>
+              {sides.chain.map(g => (
+                <div key={g.label} className="hw-chain-row">
+                  <span className="hw-muted">{g.label}:</span>
+                  {g.nodes.map(n => <NodeCard key={n.key} node={n} onOpen={onOpen} inline />)}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
+    </div>
+  );
+}
+
+function Center({ entity: e }: { entity: Entity }) {
+  const status = statusLabel(e);
+  const rationale = typeof e.fields?.rationale === "string" ? e.fields.rationale : null;
+  const why = rationale ?? (e.summary || null);
+  const whyLabel = e.kind === "decision" && rationale ? "Por qué:" : "Resumen:";
+  return (
+    <div className="hw-center">
+      <div className="hw-center-head">
+        <span className="hw-kind" style={{ color: kindColor(e.kind) }}>{kindLabel(e.kind, e.subtype)}</span>
+        {status && <span className="hw-status" style={{ color: statusColor(status), borderColor: statusColor(status) }}>{status}</span>}
+      </div>
+      <div className="hw-center-title">{e.title}</div>
+      <div className="hw-muted">{entityDate(e)}</div>
+      {why && <div className="hw-center-why"><span className="hw-muted">{whyLabel} </span>{why}</div>}
+      {e.confirmation === "suggested" && <div className="hw-center-flag">Guardado con una duda: está en "Por revisar".</div>}
     </div>
   );
 }
@@ -181,19 +207,28 @@ function Column({ title, groups, side, empty, onOpen }: {
 }
 
 function NodeCard({ node, onOpen, inline = false }: { node: Node; onOpen: (id: string) => void; inline?: boolean }) {
-  if (node.commit || !node.entity) {
+  const cls = inline ? " inline" : "";
+  if (node.ref.startsWith("commit:")) {
     const c = node.commit;
     return (
-      <div className={`hw-node static${inline ? " inline" : ""}`}>
+      <div className={`hw-node static${cls}`}>
         <span className="hw-kind" style={{ color: kindColor("commits") }}>Commit</span>
         <span className="hw-node-title">{c ? c.title : node.ref}</span>
         {c && <span className="hw-muted"><span className="hw-sha">{shortSha(c.sha)}</span> · {c.author}</span>}
       </div>
     );
   }
+  if (!node.entity) {
+    // Deleted or archived since it was linked.
+    return (
+      <div className={`hw-node static${cls}`}>
+        <span className="hw-node-title hw-muted hw-italic">Ya no está disponible</span>
+      </div>
+    );
+  }
   const e = node.entity;
   return (
-    <button type="button" className={`hw-node${inline ? " inline" : ""}${node.suggested ? " suggested" : ""}`} onClick={() => onOpen(e.id)}>
+    <button type="button" className={`hw-node${cls}${node.suggested ? " suggested" : ""}`} onClick={() => onOpen(e.id)}>
       <span className="hw-kind" style={{ color: kindColor(e.kind) }}>{kindLabel(e.kind, e.subtype)}</span>
       <span className="hw-node-title">{e.title}</span>
       <span className="hw-muted">{e.occurred_at ? entityDate(e) : e.kind === "person" || e.kind === "component" ? (e.summary || "") : "sin fecha"}</span>

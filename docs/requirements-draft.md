@@ -244,7 +244,13 @@ folder), `canvas_open_project`,
      seconds) and new commits are read every few minutes.
    - New project desktops open with the Terminal and the History side by side.
    - Entities record whether only the day is known (`occurred_day_only`), so the views never
-     invent an hour or move the day to another time zone.
+     invent an hour. A bare day is stored at **12:00 UTC**, which is the same calendar day in every
+     time zone from UTC-12 to UTC+11 (midnight UTC is the evening before in the Americas and would
+     sort a fact under the wrong day); facts saved before the flag existed are fixed on start.
+   - Paging is by instant (`before`, exclusive); the entities and the commits are read as two
+     streams and a page ends where the older of the two ends, so neither skips anything. When more
+     facts than a page holds share one instant (a bulk import with a bare day), that instant is read
+     whole before moving on.
 3. The review inbox "Por revisar", needed by save policy C — next.
 4. Later, if the real test asks for it: actions on the timeline, a whole-project graph.
 

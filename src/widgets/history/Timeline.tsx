@@ -1,14 +1,16 @@
 // Timeline mode: the undated band, the activity strip and the day-by-day feed, newest first.
 // Selecting an item lights up its thread (what is connected to it) and dims the rest.
 
-import { useMemo, useRef, useState, type UIEvent } from "react";
-import { setOccurredAt, type Entity, type Person, type Summary, type TimelineFilters, type TimelineItem } from "./api";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import {
+  itemId, setOccurredAt,
+  type Entity, type Person, type Summary, type TimelineFilters, type TimelineItem,
+} from "./api";
 import type { HistoryData } from "./useHistory";
 import {
-  KIND_COLOR, itemDay, kindColor, kindLabel, localTime, refNamesCommit,
+  KIND_COLOR, MIN_SHA_PREFIX, commitShaPart, itemDay, kindColor, kindLabel, localTime, own,
   relativeDayLabel, shortSha, statusColor, statusLabel,
 } from "./format";
-import { itemId } from "./api";
 
 const TYPE_CHIPS: { key: string | null; label: string; kinds: string[] | null }[] = [
   { key: null, label: "Todo", kinds: null },
@@ -20,8 +22,11 @@ const TYPE_CHIPS: { key: string | null; label: string; kinds: string[] | null }[
   { key: "commits", label: "Commits", kinds: ["commits"] },
 ];
 
-/** What links say about an item: who, which components, and where it came from. */
+/** What links say about an item: where it came from. */
 const HINTS: Record<string, string> = { came_from: "Salió de", replaces: "Reemplaza a", answers: "Responde a", born_from: "Nació de" };
+
+/** Pages asked for, at most, to reach an item the user wants to see. */
+const MAX_REVEAL_PAGES = 15;
 
 export interface Selection {
   id: string;
@@ -37,26 +42,41 @@ interface Props {
   setFilters: (f: TimelineFilters) => void;
   selection: Selection | null;
   thread: Set<string> | null;
+  /** An item to scroll to (loading older pages if it is not there yet). */
+  reveal: string | null;
+  onRevealed: () => void;
   onSelect: (s: Selection | null) => void;
   onOpenRelations: (entityId: string) => void;
 }
 
-export function inThread(item: TimelineItem, thread: Set<string> | null): boolean {
+/** The sha prefixes of the commits in a thread: a commit group is in it when one of its commits is. */
+function threadCommitPrefixes(thread: Set<string> | null): string[] {
+  if (!thread) return [];
+  const out: string[] = [];
+  for (const ref of thread) {
+    const part = commitShaPart(ref);
+    if (part && part.length >= MIN_SHA_PREFIX) out.push(part);
+  }
+  return out;
+}
+
+function inThread(item: TimelineItem, thread: Set<string> | null, commitPrefixes: string[]): boolean {
   if (!thread) return true;
   if (item.type === "entity") return thread.has(item.entity.id);
   if (thread.has(item.id)) return true;
-  return item.commits.some(c => [...thread].some(r => refNamesCommit(r, c.sha)));
+  return commitPrefixes.length > 0 && item.commits.some(c => commitPrefixes.some(p => c.sha.toLowerCase().startsWith(p)));
 }
 
-export function selectionOf(item: TimelineItem): Selection {
+function selectionOf(item: TimelineItem): Selection {
   return item.type === "entity"
     ? { id: item.entity.id, key: { ref: item.entity.id }, title: item.entity.title }
     : { id: item.id, key: { shas: item.commits.map(c => c.sha) }, title: `${item.commits.length} commits de ${item.author}` };
 }
 
-export function Timeline({ data, people, filters, setFilters, selection, thread, onSelect, onOpenRelations }: Props) {
+export function Timeline({ data, people, filters, setFilters, selection, thread, reveal, onRevealed, onSelect, onOpenRelations }: Props) {
   const feedRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
+  const revealPages = useRef(0);
   const activeChip = TYPE_CHIPS.find(c => JSON.stringify(c.kinds) === JSON.stringify(filters.kinds))?.key ?? null;
 
   const days = useMemo(() => {
@@ -70,7 +90,12 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
     return out;
   }, [data.items]);
 
-  const freshAbove = scrolled ? [...data.fresh].length : 0;
+  const commitPrefixes = useMemo(() => threadCommitPrefixes(thread), [thread]);
+  const selectedId = selection?.id ?? null;
+  const pickItem = useCallback((item: TimelineItem) => onSelect(selectionOf(item)), [onSelect]);
+
+  const freshAbove = scrolled ? data.fresh.size : 0;
+  const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -78,17 +103,45 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 300) data.loadMore();
   };
 
+  // A page that does not fill the feed has nothing to scroll: ask for the next one until it does.
+  useEffect(() => {
+    const el = feedRef.current;
+    if (!el || reveal) return;
+    if (data.hasMore && !data.loading && !data.loadingMore && !data.moreError && el.scrollHeight <= el.clientHeight + 40) {
+      data.loadMore();
+    }
+    // loadMore changes with the cursor, which is already in the dependencies below.
+  }, [data.items, data.hasMore, data.loading, data.loadingMore, data.moreError]);
+
+  // Scroll to an item asked for from outside; older pages are loaded until it is there.
+  useEffect(() => {
+    if (!reveal) { revealPages.current = 0; return; }
+    const node = feedRef.current?.querySelector(`[data-item-id="${CSS.escape(reveal)}"]`);
+    if (node) {
+      node.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+      onRevealed();
+    } else if (data.hasMore && revealPages.current < MAX_REVEAL_PAGES) {
+      if (!data.loadingMore && !data.moreError) {
+        revealPages.current += 1;
+        data.loadMore();
+      }
+    } else if (!data.loading && !data.loadingMore) {
+      onRevealed();
+    }
+  }, [reveal, data.items, data.hasMore, data.loading, data.loadingMore, data.moreError]);
+
   return (
     <div className="hw-timeline">
-      <div className="hw-filters">
+      <div className="hw-filters" role="group" aria-label="Filtrar la línea de tiempo">
         {TYPE_CHIPS.map(c => (
           <button
             key={c.label}
             type="button"
+            aria-pressed={activeChip === c.key}
             className={`hw-chip${activeChip === c.key ? " on" : ""}`}
             onClick={() => setFilters({ ...filters, kinds: c.kinds })}
           >
-            <span className="hw-dot" style={{ background: c.key ? KIND_COLOR[c.key] : "var(--text-primary)" }} />
+            <span className="hw-dot" style={{ background: c.key ? own(KIND_COLOR, c.key) : "var(--text-primary)" }} />
             {c.label}
           </button>
         ))}
@@ -96,6 +149,7 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
         {people.length > 0 && (
           <button
             type="button"
+            aria-pressed={filters.person === null}
             className={`hw-chip${filters.person === null ? " on" : ""}`}
             onClick={() => setFilters({ ...filters, person: null })}
           >
@@ -106,6 +160,7 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
           <button
             key={p.id}
             type="button"
+            aria-pressed={filters.person === p.id}
             className={`hw-chip${filters.person === p.id ? " on" : ""}`}
             onClick={() => setFilters({ ...filters, person: p.id })}
           >
@@ -115,7 +170,7 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
       </div>
 
       {data.summary && data.summary.undated.length > 0 && <UndatedBand undated={data.summary.undated} />}
-      {data.summary && <ActivityStrip summary={data.summary} thread={thread} selectionId={selection?.id ?? null} onSelect={onSelect} />}
+      {data.summary && <ActivityStrip summary={data.summary} thread={thread} selectionId={selectedId} onSelect={onSelect} />}
 
       {selection && (
         <div className="hw-thread">
@@ -131,24 +186,32 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
       {data.importError && <div className="hw-note">Git: {data.importError}</div>}
       {data.error && <div className="hw-note hw-error">No pude leer la historia: {data.error}</div>}
 
+      <div className="hw-sr" role="status" aria-live="polite">
+        {data.fresh.size > 0 ? `${data.fresh.size} ${data.fresh.size === 1 ? "novedad" : "novedades"} en la historia` : ""}
+      </div>
+
       <div className="hw-feed" ref={feedRef} onScroll={onScroll}>
         {freshAbove > 0 && (
-          <button type="button" className="hw-fresh-pill" onClick={() => feedRef.current?.scrollTo({ top: 0, behavior: "smooth" })}>
+          <button
+            type="button"
+            className="hw-fresh-pill"
+            onClick={() => feedRef.current?.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" })}
+          >
             ↑ {freshAbove} {freshAbove === 1 ? "novedad" : "novedades"}
           </button>
         )}
-        {days.map(group => (
-          <div key={group.day} className="hw-day">
+        {days.map((group, i) => (
+          <div key={`${group.day}-${i}`} className="hw-day">
             <div className="hw-day-label">{relativeDayLabel(group.day)}</div>
             <div className="hw-day-items">
               {group.items.map(item => (
                 <FeedItem
                   key={itemId(item)}
                   item={item}
-                  dim={!inThread(item, thread)}
-                  selected={selection?.id === itemId(item)}
+                  dim={!inThread(item, thread, commitPrefixes)}
+                  selected={selectedId === itemId(item)}
                   fresh={data.fresh.has(itemId(item))}
-                  onSelect={() => onSelect(selectionOf(item))}
+                  onSelect={pickItem}
                 />
               ))}
             </div>
@@ -162,21 +225,27 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
           </div>
         )}
         {(data.loading || data.loadingMore) && <div className="hw-empty">Cargando…</div>}
+        {data.moreError && (
+          <div className="hw-note hw-error">
+            No pude cargar más: {data.moreError}{" "}
+            <button type="button" className="hw-small" onClick={data.retryMore}>Reintentar</button>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function FeedItem({ item, dim, selected, fresh, onSelect }: {
-  item: TimelineItem; dim: boolean; selected: boolean; fresh: boolean; onSelect: () => void;
+const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, onSelect }: {
+  item: TimelineItem; dim: boolean; selected: boolean; fresh: boolean; onSelect: (item: TimelineItem) => void;
 }) {
   const [open, setOpen] = useState(false);
   const cls = `hw-item${dim ? " dim" : ""}${selected ? " selected" : ""}${fresh ? " fresh" : ""}`;
 
   if (item.type === "commits") {
     return (
-      <div className={cls}>
-        <button type="button" className="hw-row" onClick={onSelect}>
+      <div className={cls} data-item-id={item.id}>
+        <button type="button" className="hw-row" aria-pressed={selected} onClick={() => onSelect(item)}>
           <span className="hw-time">{localTime(item.occurred_at)}</span>
           <span className="hw-kind" style={{ color: KIND_COLOR.commits }}><span className="hw-square" style={{ background: KIND_COLOR.commits }} />Commits</span>
           <span className="hw-body">
@@ -199,14 +268,14 @@ function FeedItem({ item, dim, selected, fresh, onSelect }: {
   const e = item.entity;
   const people = item.links.filter(l => l.kind === "person" && l.title).map(l => l.title as string);
   const components = item.links.filter(l => l.kind === "component" && l.title).map(l => l.title as string);
-  const hint = item.links.find(l => l.direction === "outgoing" && HINTS[l.relation] && l.title);
+  const hint = item.links.find(l => l.direction === "outgoing" && own(HINTS, l.relation) && l.title);
   // A decision another one replaced reads as replaced even if nobody changed its status.
   const replaced = item.links.some(l => l.relation === "replaces" && l.direction === "incoming");
   const status = replaced && e.kind === "decision" ? "reemplazada" : statusLabel(e);
   const meta = [...new Set(people), ...new Set(components)].join(" · ");
   return (
-    <div className={cls}>
-      <button type="button" className="hw-row" onClick={onSelect}>
+    <div className={cls} data-item-id={e.id}>
+      <button type="button" className="hw-row" aria-pressed={selected} onClick={() => onSelect(item)}>
         <span className="hw-time">{localTime(e.occurred_at ?? "", e.occurred_day_only)}</span>
         <span className="hw-kind" style={{ color: kindColor(e.kind) }}><span className="hw-square" style={{ background: kindColor(e.kind) }} />{kindLabel(e.kind, e.subtype)}</span>
         <span className="hw-body">
@@ -216,18 +285,18 @@ function FeedItem({ item, dim, selected, fresh, onSelect }: {
             {e.confirmation === "suggested" && <span className="hw-status" style={{ color: "#dcdcaa", borderColor: "#dcdcaa" }}>por revisar</span>}
           </span>
           {meta && <span className="hw-meta">{meta}</span>}
-          {hint && <span className="hw-hint">{HINTS[hint.relation]}: {hint.title}</span>}
+          {hint && <span className="hw-hint">{own(HINTS, hint.relation)}: {hint.title}</span>}
         </span>
       </button>
     </div>
   );
-}
+});
 
 function UndatedBand({ undated }: { undated: Entity[] }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="hw-undated">
-      <button type="button" className="hw-undated-head" onClick={() => setOpen(o => !o)}>
+      <button type="button" className="hw-undated-head" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <strong>{undated.length} sin fecha</strong>
         <span className="hw-muted">— no aparecen en la línea hasta que se sepa cuándo ocurrieron</span>
         <span className="hw-muted hw-push">{open ? "Ocultar" : "Mostrar"}</span>
@@ -322,12 +391,17 @@ function ActivityStrip({ summary, thread, selectionId, onSelect }: {
               style={{ left: `${left}%`, background: kindColor(m.kind), opacity: dim ? 0.2 : 1 }}
               title={`${kindLabel(m.kind, m.subtype)}: ${m.title}`}
               aria-label={`${kindLabel(m.kind, m.subtype)}: ${m.title}`}
+              aria-pressed={selectionId === m.id}
               onClick={() => onSelect({ id: m.id, key: { ref: m.id }, title: m.title })}
             />
           );
         })}
       </div>
-      <div className="hw-bars">
+      <div
+        className="hw-bars"
+        role="img"
+        aria-label={`Commits por semana, las últimas ${weeks.length} semanas: ${weeks.map(w => w.commits).join(", ")}`}
+      >
         {weeks.map(w => (
           <div
             key={w.start}
@@ -337,10 +411,9 @@ function ActivityStrip({ summary, thread, selectionId, onSelect }: {
           />
         ))}
       </div>
-      <div className="hw-months">
+      <div className="hw-months" aria-hidden="true">
         {months.map(m => <span key={`${m.label}-${m.left}`} style={{ left: `${m.left}%` }}>{m.label}</span>)}
       </div>
     </div>
   );
 }
-

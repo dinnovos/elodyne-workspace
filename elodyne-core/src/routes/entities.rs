@@ -49,7 +49,10 @@ fn error_response(e: &MemoryError) -> Response {
     let status = match e {
         MemoryError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
         MemoryError::NotFound(_) => StatusCode::NOT_FOUND,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
+        _ => {
+            tracing::error!(error = %e, "entity request failed");
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": "internal error" }))).into_response();
+        }
     };
     (status, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
 }

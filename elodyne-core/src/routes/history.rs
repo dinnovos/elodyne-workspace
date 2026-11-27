@@ -8,9 +8,17 @@
 //   GET /api/v1/entities/{id}/connections        one entity and what it connects to
 //
 // The timeline orders by when a fact happened (`occurred_at`), never by when it was saved;
-// entities with no date are listed apart by the summary. People and components are not
+// entities with no date are listed apart by the summary. People, components and lessons are not
 // events: they appear through their links. Read-only; the app refreshes it when the canvas
 // channel says the memory or the activity changed.
+//
+// Paging: `before` is an exclusive upper bound on the instant. Each page reads the entities
+// and the commits separately, newest first, each with its own page size, and keeps only what is
+// newer than the older of the two streams' last items (so neither stream skips anything between
+// pages). When more facts than a page holds share one instant (a bulk import of dated facts),
+// that instant is read whole before moving on.
+//
+// Responses leave out what the widget never shows (the full text of an entity).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -20,7 +28,9 @@ use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
-use elodyne_memory::{ActivityEvent, ActivityFilter, Entity, Relation, RootRole, TimelineFilter};
+use elodyne_memory::activity_store::{MAX_ACTIVITY_LIMIT, MIN_SHA_PREFIX};
+use elodyne_memory::entity_store::MAX_TIMELINE_LIMIT;
+use elodyne_memory::{ActivityEvent, ActivityFilter, Entity, MemoryError, Relation, RootRole, TimelineFilter};
 
 use crate::state::AppState;
 
@@ -36,15 +46,30 @@ const ENTITY_PAGE: usize = 100;
 const COMMIT_PAGE: usize = 400;
 const THREAD_DEPTH: usize = 3;
 const MAX_THREAD: usize = 400;
+/// Commits accepted to start a thread from.
+const MAX_THREAD_SHAS: usize = 50;
+/// Connections returned for one entity (a person or a component can have thousands).
+const MAX_CONNECTIONS: usize = 200;
 const DEFAULT_WEEKS: i64 = 26;
 const UNDATED_LIMIT: usize = 100;
+const MILESTONE_LIMIT: usize = 500;
 
 fn error(status: StatusCode, msg: &dyn std::fmt::Display) -> Response {
     (status, Json(serde_json::json!({ "error": msg.to_string() }))).into_response()
 }
 
+/// An unexpected failure: the detail goes to the log, not to whoever asked.
 fn internal(e: &dyn std::fmt::Display) -> Response {
-    error(StatusCode::INTERNAL_SERVER_ERROR, e)
+    tracing::error!(error = %e, "history request failed");
+    error(StatusCode::INTERNAL_SERVER_ERROR, &"internal error")
+}
+
+fn memory_error(e: &MemoryError) -> Response {
+    match e {
+        MemoryError::Invalid(_) => error(StatusCode::BAD_REQUEST, e),
+        MemoryError::NotFound(_) => error(StatusCode::NOT_FOUND, e),
+        _ => internal(e),
+    }
 }
 
 /// The viewer's offset from UTC in minutes (JavaScript's `-getTimezoneOffset()`), so commits
@@ -68,6 +93,29 @@ fn bare_id(reference: &str) -> Option<&str> {
     reference.strip_prefix("entity:")
 }
 
+/// `entity:` and a UUID, as every entity reference is.
+fn is_entity_ref(reference: &str) -> bool {
+    bare_id(reference).is_some_and(|id| id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+}
+
+/// The sha part of a commit reference: `commit:<sha>` or `commit:<repo>:<sha>`.
+fn commit_sha_part(reference: &str) -> Option<&str> {
+    let rest = reference.strip_prefix("commit:")?;
+    Some(rest.rsplit(':').next().unwrap_or(rest))
+}
+
+/// Does a stored commit reference name this (lowercase) sha? Short prefixes name nothing.
+fn names_commit(reference: &str, sha: &str) -> bool {
+    commit_sha_part(reference).is_some_and(|p| p.len() >= MIN_SHA_PREFIX && sha.starts_with(&p.to_lowercase()))
+}
+
+/// What the widget needs of an entity: without its full text.
+fn light(mut entity: Entity) -> Entity {
+    entity.content = None;
+    entity.agent_context = None;
+    entity
+}
+
 // ---------------------------------------------------------------------------
 // Timeline
 // ---------------------------------------------------------------------------
@@ -76,7 +124,7 @@ fn bare_id(reference: &str) -> Option<&str> {
 pub struct TimelineQuery {
     /// Page cursor: only what happened before it (the previous page's `next_before`).
     pub before: Option<String>,
-    /// Comma-separated kinds; `commits` asks for commits. Everything when absent.
+    /// Comma-separated kinds; `commits` asks for commits. Everything when absent or empty.
     pub kinds:  Option<String>,
     /// Only what this person took part in (entity id).
     pub person: Option<String>,
@@ -89,13 +137,14 @@ pub struct TimelineQuery {
 /// A link from a timeline entity to something else.
 #[derive(Debug, Serialize)]
 struct Link {
-    relation:  String,
+    relation:     String,
     /// `outgoing` when the entity is the subject (a decision `came_from` a meeting).
-    direction: &'static str,
+    direction:    &'static str,
     #[serde(rename = "ref")]
-    reference: String,
-    title:     Option<String>,
-    kind:      Option<String>,
+    reference:    String,
+    confirmation: String,
+    title:        Option<String>,
+    kind:         Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -133,34 +182,58 @@ impl Item {
             Self::Commits { occurred_at, .. } => occurred_at,
         }
     }
+
+    fn id(&self) -> &str {
+        match self {
+            Self::Entity { entity, .. } => &entity.id,
+            Self::Commits { id, .. } => id,
+        }
+    }
 }
 
 /// Where a page stops: the later of the two streams' oldest item, for whichever stream was
-/// cut by its page size. Everything after it is complete in both streams.
-fn page_cutoff(entities: &[Entity], commits: &[ActivityEvent]) -> Option<String> {
-    let entity_cut = (entities.len() == ENTITY_PAGE)
-        .then(|| entities.last().and_then(|e| e.occurred_at.clone())).flatten();
-    let commit_cut = (commits.len() == COMMIT_PAGE).then(|| commits.last().map(|c| c.occurred_at.clone())).flatten();
+/// cut by its page size. Everything newer is complete in both streams.
+fn page_cutoff(entities: &[Entity], commits: &[ActivityEvent]) -> Option<DateTime<Utc>> {
+    let entity_cut = if entities.len() == ENTITY_PAGE {
+        entities.last().and_then(|e| e.occurred_at.as_deref()).and_then(parse_instant)
+    } else {
+        None
+    };
+    let commit_cut = if commits.len() == COMMIT_PAGE {
+        commits.last().and_then(|c| parse_instant(&c.occurred_at))
+    } else {
+        None
+    };
     match (entity_cut, commit_cut) {
-        (Some(a), Some(b)) => Some(if parse_instant(&a) >= parse_instant(&b) { a } else { b }),
+        (Some(a), Some(b)) => Some(a.max(b)),
         (a, b) => a.or(b),
     }
 }
 
-/// Keeps what is strictly after the cutoff; the next page starts a second after it so facts
-/// sharing the cutoff's second come again (the app drops repeats by id). When everything
-/// shares that second, the page keeps it all instead of looping.
-fn cut_page(entities: &mut Vec<Entity>, commits: &mut Vec<ActivityEvent>, cutoff: Option<&str>) -> Option<String> {
-    let cut = cutoff.and_then(parse_instant)?;
-    let after = |s: &str| parse_instant(s).is_some_and(|d| d > cut);
+/// How a page was cut.
+#[derive(Debug, PartialEq, Eq)]
+enum Cut {
+    /// No stream was cut by its page size: this is everything older than `before`.
+    Whole,
+    /// Only what is newer than the cutoff stays; the next page starts at the cutoff itself
+    /// (`before` = one nanosecond after it, which can't skip or repeat a thing: what stays is
+    /// strictly newer).
+    Partial { next_before: String },
+    /// Nothing is newer than the cutoff: a stream is full of facts that share this one instant.
+    SameInstant(DateTime<Utc>),
+}
+
+fn cut_page(entities: &mut Vec<Entity>, commits: &mut Vec<ActivityEvent>) -> Cut {
+    let Some(cutoff) = page_cutoff(entities, commits) else { return Cut::Whole };
+    let after = |s: &str| parse_instant(s).is_some_and(|d| d > cutoff);
     let kept = entities.iter().filter(|e| e.occurred_at.as_deref().is_some_and(after)).count()
         + commits.iter().filter(|c| after(&c.occurred_at)).count();
     if kept == 0 {
-        return Some(cut.to_rfc3339());
+        return Cut::SameInstant(cutoff);
     }
     entities.retain(|e| e.occurred_at.as_deref().is_some_and(after));
     commits.retain(|c| after(&c.occurred_at));
-    Some((cut + Duration::seconds(1)).to_rfc3339())
+    Cut::Partial { next_before: (cutoff + Duration::nanoseconds(1)).to_rfc3339() }
 }
 
 /// One person's commits of one day become one item, dated by the latest of them.
@@ -180,7 +253,9 @@ fn group_commits(
         let first = &list[0];
         let author = first.person_id.as_ref().and_then(|p| names.get(p)).cloned()
             .unwrap_or_else(|| first.author_name.clone());
-        let files: Vec<String> = list.iter().flat_map(|c| c.files.iter().cloned()).collect();
+        // The same file is touched by many commits of a day: each path is matched once.
+        let files: Vec<String> = list.iter().flat_map(|c| c.files.iter().cloned())
+            .collect::<HashSet<_>>().into_iter().collect();
         Item::Commits {
             id: format!("commits:{day}:{who}"),
             day,
@@ -195,7 +270,8 @@ fn group_commits(
     }).collect()
 }
 
-/// The links of each entity of a page, with the title and kind of the other end.
+/// The links of each entity of a page, with the title and kind of the other end (an archived
+/// or missing other end carries neither).
 async fn links_for(state: &AppState, entities: &[Entity]) -> Result<HashMap<String, Vec<Link>>, String> {
     let refs: Vec<String> = entities.iter().map(|e| e.id.clone()).collect();
     let relations = state.entities.relations_touching(&state.user_id, &refs).await.map_err(|e| e.to_string())?;
@@ -205,7 +281,7 @@ async fn links_for(state: &AppState, entities: &[Entity]) -> Result<HashMap<Stri
         .collect::<HashSet<_>>().into_iter().collect();
     let known: HashMap<String, Entity> = state.entities.entities_by_ids(&state.user_id, &others).await
         .map_err(|e| e.to_string())?
-        .into_iter().map(|e| (e.id.clone(), e)).collect();
+        .into_iter().filter(|e| e.status != "archived").map(|e| (e.id.clone(), e)).collect();
     let in_page: HashSet<&str> = refs.iter().map(String::as_str).collect();
 
     let mut out: HashMap<String, Vec<Link>> = HashMap::new();
@@ -219,12 +295,65 @@ async fn links_for(state: &AppState, entities: &[Entity]) -> Result<HashMap<Stri
                 relation: r.relation.clone(),
                 direction,
                 reference: other.clone(),
+                confirmation: r.confirmation.clone(),
                 title: o.map(|e| e.title.clone()),
                 kind: o.map(|e| e.kind.clone()),
             });
         }
     }
     Ok(out)
+}
+
+/// What a timeline request asks for, once parsed.
+struct Request {
+    project_id:    String,
+    /// Entity kinds; `None` is every kind.
+    entity_kinds:  Option<Vec<String>>,
+    want_entities: bool,
+    want_commits:  bool,
+    text:          Option<String>,
+    /// Entities linked to the person asked for.
+    person_ids:    Option<Vec<String>>,
+    /// The person's emails, for their commits.
+    person_emails: Option<Vec<String>>,
+}
+
+/// Reads both streams between `from` (inclusive) and `before` (exclusive), newest first.
+async fn fetch_streams(
+    state:        &AppState,
+    r:            &Request,
+    from:         Option<String>,
+    before:       Option<String>,
+    entity_limit: usize,
+    commit_limit: usize,
+) -> Result<(Vec<Entity>, Vec<ActivityEvent>), String> {
+    let entities = if r.want_entities {
+        state.entities.timeline(TimelineFilter {
+            user_id: state.user_id.clone(),
+            project_id: r.project_id.clone(),
+            before: before.clone(),
+            from: from.clone(),
+            kinds: r.entity_kinds.clone(),
+            exclude_kinds: NOT_EVENTS.iter().map(|s| (*s).to_string()).collect(),
+            ids: r.person_ids.clone(),
+            text: r.text.clone(),
+            limit: Some(entity_limit),
+        }).await.map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
+    let commits = if r.want_commits {
+        state.activity.list(&state.user_id, &r.project_id, ActivityFilter {
+            since: from,
+            until: before,
+            author_emails: r.person_emails.clone(),
+            limit: Some(commit_limit),
+            ..Default::default()
+        }).await.map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
+    Ok((entities, commits))
 }
 
 /// GET /api/v1/projects/{id}/timeline
@@ -234,17 +363,15 @@ pub async fn timeline(State(state): State<AppState>, Path(id): Path<String>, Que
     let project = match state.projects.get(&id).await {
         Ok(Some(p)) => p,
         Ok(None) => return error(StatusCode::NOT_FOUND, &format!("project '{id}' not found")),
-        Err(e) => return internal(&e),
+        Err(e) => return memory_error(&e),
     };
-    if let Some(b) = &q.before {
-        if parse_instant(b).is_none() {
-            return error(StatusCode::BAD_REQUEST, &"before must be an RFC 3339 instant");
-        }
+    if q.before.as_deref().is_some_and(|b| parse_instant(b).is_none()) {
+        return error(StatusCode::BAD_REQUEST, &"before must be an RFC 3339 instant");
     }
     let tz = offset(q.tz);
-    let kinds: Option<Vec<String>> = q.kinds.as_deref().map(|k| {
-        k.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
-    });
+    let kinds: Option<Vec<String>> = q.kinds.as_deref()
+        .map(|k| k.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect::<Vec<_>>())
+        .filter(|k| !k.is_empty());
     let want_commits = kinds.as_ref().is_none_or(|k| k.iter().any(|s| s == COMMITS));
     let entity_kinds: Option<Vec<String>> = kinds.map(|k| k.into_iter().filter(|s| s != COMMITS).collect());
     let want_entities = entity_kinds.as_ref().is_none_or(|k| !k.is_empty());
@@ -257,11 +384,11 @@ pub async fn timeline(State(state): State<AppState>, Path(id): Path<String>, Que
             let person = match state.people.get(&uid, pid).await {
                 Ok(Some(p)) => p,
                 Ok(None) => return error(StatusCode::NOT_FOUND, &format!("person '{pid}' not found")),
-                Err(e) => return internal(&e),
+                Err(e) => return memory_error(&e),
             };
             let relations = match state.entities.relations_of(&uid, &person.id).await {
                 Ok(r) => r,
-                Err(e) => return internal(&e),
+                Err(e) => return memory_error(&e),
             };
             let ids: Vec<String> = relations.iter()
                 .flat_map(|r| [r.from_ref.as_str(), r.to_ref.as_str()])
@@ -270,43 +397,37 @@ pub async fn timeline(State(state): State<AppState>, Path(id): Path<String>, Que
             (Some(ids), Some(person.emails))
         }
     };
+    let request = Request {
+        project_id: id.clone(), entity_kinds, want_entities, want_commits, text: text.clone(), person_ids, person_emails,
+    };
 
     let refresh = if want_commits { Some(crate::routes::activity::refresh_if_stale(&state, &id).await) } else { None };
 
-    let mut entities = if want_entities {
-        match state.entities.timeline(TimelineFilter {
-            user_id: uid.clone(),
-            project_id: id.clone(),
-            before: q.before.clone(),
-            kinds: entity_kinds,
-            exclude_kinds: NOT_EVENTS.iter().map(|s| (*s).to_string()).collect(),
-            ids: person_ids,
-            text: text.clone(),
-            limit: Some(ENTITY_PAGE),
-        }).await {
-            Ok(v) => v,
-            Err(e) => return internal(&e),
-        }
-    } else {
-        Vec::new()
+    let (mut entities, mut commits) = match fetch_streams(&state, &request, None, q.before.clone(), ENTITY_PAGE, COMMIT_PAGE).await {
+        Ok(v) => v,
+        Err(e) => return internal(&e),
     };
-
-    let mut commits = if want_commits {
-        match state.activity.list(&uid, &id, ActivityFilter {
-            until: q.before.clone(),
-            author_emails: person_emails,
-            limit: Some(COMMIT_PAGE),
-            ..Default::default()
-        }).await {
-            Ok(v) => v,
-            Err(e) => return internal(&e),
+    // The page cut is decided on the raw streams, before the text filter thins the commits.
+    let next_before = match cut_page(&mut entities, &mut commits) {
+        Cut::Whole => None,
+        Cut::Partial { next_before } => Some(next_before),
+        Cut::SameInstant(instant) => {
+            // More facts share this instant than a page holds: read all of it, then move on to
+            // what is strictly older. What does not fit even here is out of reach (see the caps).
+            let upper = (instant + Duration::nanoseconds(1)).to_rfc3339();
+            match fetch_streams(&state, &request, Some(instant.to_rfc3339()), Some(upper), MAX_TIMELINE_LIMIT, MAX_ACTIVITY_LIMIT).await {
+                Ok((e, c)) => {
+                    if e.len() >= MAX_TIMELINE_LIMIT || c.len() >= MAX_ACTIVITY_LIMIT {
+                        tracing::warn!(%instant, "more facts share one instant than the timeline can show");
+                    }
+                    entities = e;
+                    commits = c;
+                }
+                Err(e) => return internal(&e),
+            }
+            Some(instant.to_rfc3339())
         }
-    } else {
-        Vec::new()
     };
-    // The page cut is decided on the raw page, before the text filter thins the commits.
-    let cutoff = page_cutoff(&entities, &commits);
-    let next_before = cut_page(&mut entities, &mut commits, cutoff.as_deref());
     if let Some(t) = &text {
         let t = t.to_lowercase();
         commits.retain(|c| c.title.to_lowercase().contains(&t));
@@ -331,10 +452,13 @@ pub async fn timeline(State(state): State<AppState>, Path(id): Path<String>, Que
     };
     let mut items: Vec<Item> = entities.into_iter().map(|e| {
         let l = links.remove(&e.id).unwrap_or_default();
-        Item::Entity { entity: e, links: l }
+        Item::Entity { entity: light(e), links: l }
     }).collect();
     items.extend(group_commits(commits, tz, &names, &components));
-    items.sort_by_key(|i| std::cmp::Reverse(parse_instant(i.occurred_at())));
+    // Newest first; the id settles ties so a page always comes out in the same order.
+    items.sort_by(|a, b| {
+        parse_instant(b.occurred_at()).cmp(&parse_instant(a.occurred_at())).then_with(|| a.id().cmp(b.id()))
+    });
 
     let refresh = refresh.unwrap_or(crate::routes::activity::Refresh { error: None, importing: false });
     Json(serde_json::json!({
@@ -361,7 +485,7 @@ pub async fn summary(State(state): State<AppState>, Path(id): Path<String>, Quer
     match state.projects.get(&id).await {
         Ok(Some(_)) => {}
         Ok(None) => return error(StatusCode::NOT_FOUND, &format!("project '{id}' not found")),
-        Err(e) => return internal(&e),
+        Err(e) => return memory_error(&e),
     }
     let tz = offset(q.tz);
     let weeks = q.weeks.unwrap_or(DEFAULT_WEEKS).clamp(4, 104);
@@ -372,7 +496,7 @@ pub async fn summary(State(state): State<AppState>, Path(id): Path<String>, Quer
 
     let times = match state.activity.times_since(uid, &id, &since).await {
         Ok(t) => t,
-        Err(e) => return internal(&e),
+        Err(e) => return memory_error(&e),
     };
     let mut counts = vec![0usize; usize::try_from(weeks).unwrap_or(0)];
     for t in &times {
@@ -388,19 +512,19 @@ pub async fn summary(State(state): State<AppState>, Path(id): Path<String>, Quer
         "commits": n,
     })).collect();
 
+    // Only the milestones the strip shows: the weeks it covers, newest first.
     let milestones = match state.entities.timeline(TimelineFilter {
         user_id: uid.clone(),
         project_id: id.clone(),
+        from: Some(since),
         kinds: Some(MILESTONE_KINDS.iter().map(|s| (*s).to_string()).collect()),
-        limit: Some(elodyne_memory::entity_store::MAX_TIMELINE_LIMIT),
+        limit: Some(MILESTONE_LIMIT),
         ..Default::default()
     }).await {
         Ok(v) => v,
-        Err(e) => return internal(&e),
+        Err(e) => return memory_error(&e),
     };
-    let since_instant = parse_instant(&since);
     let milestones: Vec<serde_json::Value> = milestones.into_iter()
-        .filter(|e| e.occurred_at.as_deref().and_then(parse_instant) >= since_instant)
         .map(|e| serde_json::json!({
             "id": e.id, "kind": e.kind, "subtype": e.subtype, "title": e.title,
             "occurred_at": e.occurred_at, "occurred_day_only": e.occurred_day_only,
@@ -409,8 +533,8 @@ pub async fn summary(State(state): State<AppState>, Path(id): Path<String>, Quer
 
     let exclude: Vec<String> = NOT_EVENTS.iter().map(|s| (*s).to_string()).collect();
     let undated = match state.entities.undated(uid, &id, &exclude, UNDATED_LIMIT).await {
-        Ok(v) => v,
-        Err(e) => return internal(&e),
+        Ok(v) => v.into_iter().map(light).collect::<Vec<_>>(),
+        Err(e) => return memory_error(&e),
     };
     Json(serde_json::json!({ "weeks": week_list, "milestones": milestones, "undated": undated })).into_response()
 }
@@ -429,13 +553,8 @@ pub struct ThreadQuery {
     /// `entity:<id>`.
     #[serde(rename = "ref")]
     pub reference: Option<String>,
-    /// Comma-separated full shas: a group of commits.
+    /// Comma-separated shas: a group of commits.
     pub shas:      Option<String>,
-}
-
-/// Does a stored commit reference (`commit:<prefix>`) name this sha?
-fn names_commit(reference: &str, sha: &str) -> bool {
-    reference.strip_prefix("commit:").is_some_and(|p| p.len() >= 4 && sha.starts_with(&p.to_lowercase()))
 }
 
 /// Everything within `THREAD_DEPTH` hops of the start, without walking through people or
@@ -446,7 +565,12 @@ async fn walk(state: &AppState, start: Vec<String>) -> Result<Vec<String>, Strin
     let mut order: Vec<String> = start.clone();
     let mut frontier = start;
     for _ in 0..THREAD_DEPTH {
-        if frontier.is_empty() || seen.len() >= MAX_THREAD {
+        if seen.len() >= MAX_THREAD {
+            break;
+        }
+        // Never look further around than the thread can still grow.
+        frontier.truncate(MAX_THREAD - seen.len());
+        if frontier.is_empty() {
             break;
         }
         let relations: Vec<Relation> = state.entities.relations_touching(uid, &frontier).await.map_err(|e| e.to_string())?;
@@ -470,13 +594,18 @@ async fn walk(state: &AppState, start: Vec<String>) -> Result<Vec<String>, Strin
 
 /// GET /api/v1/thread
 pub async fn thread(State(state): State<AppState>, Query(q): Query<ThreadQuery>) -> Response {
-    let start: Vec<String> = if let Some(r) = q.reference.as_deref().filter(|r| r.starts_with("entity:")) {
+    let start: Vec<String> = if let Some(r) = q.reference.as_deref() {
+        if !is_entity_ref(r) {
+            return error(StatusCode::BAD_REQUEST, &"ref must be entity:<id>");
+        }
         vec![r.to_string()]
     } else if let Some(shas) = q.shas.as_deref() {
-        let shas: Vec<String> = shas.split(',').map(|s| s.trim().to_lowercase()).filter(|s| s.len() >= 7).collect();
+        let shas: Vec<String> = shas.split(',').map(|s| s.trim().to_lowercase())
+            .filter(|s| s.len() >= MIN_SHA_PREFIX && s.chars().all(|c| c.is_ascii_hexdigit()))
+            .take(MAX_THREAD_SHAS).collect();
         let relations = match state.entities.commit_relations(&state.user_id).await {
             Ok(r) => r,
-            Err(e) => return internal(&e),
+            Err(e) => return memory_error(&e),
         };
         relations.iter()
             .flat_map(|r| [&r.from_ref, &r.to_ref])
@@ -501,30 +630,51 @@ pub async fn connections(State(state): State<AppState>, Path(id): Path<String>) 
     let entity = match state.entities.get(uid, &id).await {
         Ok(Some(e)) => e,
         Ok(None) => return error(StatusCode::NOT_FOUND, &format!("entity '{id}' not found")),
-        Err(e) => return error(StatusCode::BAD_REQUEST, &e),
+        Err(e) => return memory_error(&e),
     };
-    let connections = match state.entities.connections(uid, &entity.id).await {
+    let mut connections = match state.entities.connections(uid, &entity.id).await {
         Ok(c) => c,
-        Err(e) => return internal(&e),
+        Err(e) => return memory_error(&e),
     };
-    let mut out = Vec::with_capacity(connections.len());
-    for c in connections {
-        let commit = match c.other_ref.strip_prefix("commit:") {
-            Some(prefix) => state.activity.find_by_sha_prefix(uid, prefix).await.ok().flatten().map(|e| serde_json::json!({
-                "sha": e.sha, "title": e.title, "author": e.author_name, "occurred_at": e.occurred_at,
-            })),
-            None => None,
-        };
-        out.push(serde_json::json!({
-            "relation": c.relation.relation,
-            "direction": c.direction,
-            "confirmation": c.relation.confirmation,
-            "ref": c.other_ref,
-            "other": c.other,
-            "commit": commit,
-        }));
-    }
-    Json(serde_json::json!({ "entity": entity, "connections": out })).into_response()
+    let total = connections.len();
+    connections.truncate(MAX_CONNECTIONS);
+
+    // The commits behind the references: one read for all of them, from the entity's project.
+    let prefixes: Vec<String> = connections.iter()
+        .filter_map(|c| commit_sha_part(&c.other_ref)).map(str::to_string).collect();
+    let commits = match (&entity.project_id, prefixes.is_empty()) {
+        (Some(pid), false) => state.activity.commits_by_prefixes(uid, pid, &prefixes).await.unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let commit_of = |reference: &str| -> Option<serde_json::Value> {
+        let prefix = commit_sha_part(reference)?.to_lowercase();
+        if prefix.len() < MIN_SHA_PREFIX {
+            return None;
+        }
+        let mut matching = commits.iter().filter(|e| e.sha.starts_with(&prefix));
+        let found = matching.next()?;
+        // A prefix that several commits share names none of them.
+        if matching.next().is_some() {
+            return None;
+        }
+        Some(serde_json::json!({
+            "sha": found.sha, "title": found.title, "author": found.author_name, "occurred_at": found.occurred_at,
+        }))
+    };
+
+    let out: Vec<serde_json::Value> = connections.into_iter().map(|c| serde_json::json!({
+        "relation": c.relation.relation,
+        "direction": c.direction,
+        "confirmation": c.relation.confirmation,
+        "commit": commit_of(&c.other_ref),
+        "ref": c.other_ref,
+        "other": c.other.filter(|e| e.status != "archived").map(light),
+    })).collect();
+    Json(serde_json::json!({
+        "entity": light(entity),
+        "connections": out,
+        "truncated": total > MAX_CONNECTIONS,
+    })).into_response()
 }
 
 #[cfg(test)]
@@ -549,26 +699,48 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_short_page_has_no_cutoff() {
-        assert_eq!(page_cutoff(&[entity("2026-11-20T10:00:00+00:00")], &[]), None);
+    fn full_entities(at: &str) -> Vec<Entity> {
+        (0..ENTITY_PAGE).map(|_| entity(at)).collect()
     }
 
     #[test]
-    fn a_full_stream_cuts_the_page_and_the_next_page_repeats_its_second() {
-        let commits: Vec<ActivityEvent> = (0..COMMIT_PAGE).map(|i| {
+    fn a_short_page_is_whole() {
+        let mut e = vec![entity("2026-11-20T10:00:00+00:00")];
+        let mut c = Vec::new();
+        assert_eq!(cut_page(&mut e, &mut c), Cut::Whole);
+        assert_eq!(e.len(), 1);
+    }
+
+    #[test]
+    fn a_full_stream_cuts_the_page_and_the_next_one_starts_one_nanosecond_after_the_cut() {
+        let mut commits: Vec<ActivityEvent> = (0..COMMIT_PAGE).map(|i| {
             commit(&format!("{i:07}"), &format!("2026-11-{:02}T12:00:00+00:00", 28 - (i * 20 / COMMIT_PAGE)), "a@x")
         }).collect();
         let oldest = commits.last().unwrap().occurred_at.clone();
         let mut entities = vec![entity("2026-11-25T09:00:00+00:00"), entity("2026-10-01T09:00:00+00:00")];
-        let mut commits = commits;
-        let cutoff = page_cutoff(&entities, &commits);
-        assert_eq!(cutoff.as_deref(), Some(oldest.as_str()));
-        let next = cut_page(&mut entities, &mut commits, cutoff.as_deref()).unwrap();
+        let Cut::Partial { next_before } = cut_page(&mut entities, &mut commits) else { panic!("expected a partial cut") };
         // The October decision is older than what the commits cover: it waits for the next page.
         assert_eq!(entities.len(), 1);
         assert!(commits.iter().all(|c| c.occurred_at > oldest));
-        assert!(parse_instant(&next) > parse_instant(&oldest));
+        let next = parse_instant(&next_before).unwrap();
+        let cut = parse_instant(&oldest).unwrap();
+        assert_eq!(next - cut, Duration::nanoseconds(1), "the next page includes the cutoff instant and nothing newer");
+    }
+
+    #[test]
+    fn a_stream_full_of_one_instant_asks_for_that_instant_whole() {
+        // 100 decisions saved with the same day: a page of them is all the same instant.
+        let mut entities = full_entities("2026-09-02T12:00:00+00:00");
+        let mut commits = Vec::new();
+        let cut = cut_page(&mut entities, &mut commits);
+        assert_eq!(cut, Cut::SameInstant(parse_instant("2026-09-02T12:00:00+00:00").unwrap()));
+        assert_eq!(entities.len(), ENTITY_PAGE, "the page is left as it was; the caller reads the instant whole");
+
+        // Newer commits that fit in the page keep the cut partial instead.
+        let mut commits = vec![commit("aaaaaaa", "2026-09-03T08:00:00+00:00", "a@x")];
+        let mut entities = full_entities("2026-09-02T12:00:00+00:00");
+        assert!(matches!(cut_page(&mut entities, &mut commits), Cut::Partial { .. }));
+        assert!(entities.is_empty() && commits.len() == 1);
     }
 
     #[test]
@@ -590,10 +762,48 @@ mod tests {
     }
 
     #[test]
-    fn a_commit_reference_matches_by_prefix() {
+    fn a_days_files_are_matched_once_each() {
+        let commits = vec![
+            commit("aaaaaaa", "2026-11-25T10:00:00+00:00", "ana@x"),
+            commit("bbbbbbb", "2026-11-25T11:00:00+00:00", "ana@x"),
+            commit("ccccccc", "2026-11-25T12:00:00+00:00", "ana@x"),
+        ];
+        let seen = std::cell::RefCell::new(Vec::new());
+        let record = |files: &[String]| {
+            seen.borrow_mut().extend(files.iter().cloned());
+            Vec::new()
+        };
+        group_commits(commits, offset(None), &HashMap::new(), &record);
+        assert_eq!(seen.into_inner(), ["src/a.rs"], "three commits touching one file give one path");
+    }
+
+    #[test]
+    fn commit_references_resolve_in_both_formats_and_short_ones_name_nothing() {
+        assert_eq!(commit_sha_part("commit:abc1234def"), Some("abc1234def"));
+        assert_eq!(commit_sha_part("commit:albi:3f2a9c1d"), Some("3f2a9c1d"));
+        assert_eq!(commit_sha_part("entity:abc"), None);
         assert!(names_commit("commit:abc1234", "abc1234def5678"));
         assert!(names_commit("commit:ABC1234", "abc1234def5678"));
+        assert!(names_commit("commit:albi:abc1234def", "abc1234def5678"));
         assert!(!names_commit("commit:abc", "abc1234def5678"), "too short to be trusted");
         assert!(!names_commit("entity:abc1234", "abc1234def5678"));
+    }
+
+    #[test]
+    fn only_well_formed_entity_references_start_a_thread() {
+        assert!(is_entity_ref("entity:00cf0973-c7db-452a-9f0d-becd69bd115b"));
+        assert!(!is_entity_ref("entity:x"));
+        assert!(!is_entity_ref("00cf0973-c7db-452a-9f0d-becd69bd115b"));
+        assert!(!is_entity_ref("entity:00cf0973-c7db-452a-9f0d-becd69bd115b' OR 1=1"));
+    }
+
+    #[test]
+    fn what_the_widget_never_shows_is_left_out() {
+        let mut e = entity("2026-11-20T10:00:00+00:00");
+        e.content = Some("a very long pasted transcript".into());
+        e.agent_context = Some("session".into());
+        let e = light(e);
+        assert!(e.content.is_none() && e.agent_context.is_none());
+        assert_eq!(e.title, "2026-11-20T10:00:00+00:00");
     }
 }

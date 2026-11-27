@@ -24,6 +24,7 @@ export interface Entity {
 export interface Link {
   relation: string;
   direction: "outgoing" | "incoming";
+  confirmation: string;
   ref: string;
   title: string | null;
   kind: string | null;
@@ -92,8 +93,11 @@ export interface TimelineFilters {
   q: string;
 }
 
-/** Minutes east of UTC, so the server groups commits by the viewer's day. */
-export const TZ = -new Date().getTimezoneOffset();
+/** Minutes east of UTC now, so the server groups commits by the viewer's day. Read on every
+ *  request: a window left open across a daylight-saving change must not keep the old offset. */
+export function currentTz(): number {
+  return -new Date().getTimezoneOffset();
+}
 
 export function itemId(item: TimelineItem): string {
   return item.type === "entity" ? item.entity.id : item.id;
@@ -103,17 +107,23 @@ export function itemTime(item: TimelineItem): string {
   return item.type === "entity" ? (item.entity.occurred_at ?? "") : item.occurred_at;
 }
 
+/** The instant of an item in ms; 0 when it has none, so sorting never meets NaN. */
+export function itemInstant(item: TimelineItem): number {
+  const t = Date.parse(itemTime(item));
+  return Number.isNaN(t) ? 0 : t;
+}
+
 export function fetchTimeline(projectId: string, filters: TimelineFilters, before?: string | null): Promise<TimelinePage> {
-  const params: Record<string, string | number> = { tz: TZ };
+  const params: Record<string, string | number> = { tz: currentTz() };
   if (before) params.before = before;
   if (filters.kinds) params.kinds = filters.kinds.join(",");
   if (filters.person) params.person = filters.person;
   if (filters.q.trim()) params.q = filters.q.trim();
-  return apiGet<TimelinePage>(`/api/v1/projects/${projectId}/timeline`, params);
+  return apiGet<TimelinePage>(`/api/v1/projects/${encodeURIComponent(projectId)}/timeline`, params);
 }
 
 export function fetchSummary(projectId: string): Promise<Summary> {
-  return apiGet<Summary>(`/api/v1/projects/${projectId}/timeline/summary`, { tz: TZ, weeks: 26 });
+  return apiGet<Summary>(`/api/v1/projects/${encodeURIComponent(projectId)}/timeline/summary`, { tz: currentTz(), weeks: 26 });
 }
 
 export function fetchThread(selection: { ref: string } | { shas: string[] }): Promise<{ refs: string[] }> {
@@ -122,7 +132,14 @@ export function fetchThread(selection: { ref: string } | { shas: string[] }): Pr
     : apiGet("/api/v1/thread", { shas: selection.shas.join(",") });
 }
 
-export function fetchConnections(id: string): Promise<{ entity: Entity; connections: Connection[] }> {
+export interface Connections {
+  entity: Entity;
+  connections: Connection[];
+  /** There were more than the server returns. */
+  truncated: boolean;
+}
+
+export function fetchConnections(id: string): Promise<Connections> {
   return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/connections`);
 }
 
@@ -134,8 +151,10 @@ export function fetchPeople(): Promise<Person[]> {
 export function setOccurredAt(id: string, day: string, time: string | null): Promise<Entity> {
   let value = day;
   if (time) {
-    const sign = TZ >= 0 ? "+" : "-";
-    const abs = Math.abs(TZ);
+    // The offset the viewer had on that day, not today's.
+    const tz = -new Date(`${day}T${time}:00`).getTimezoneOffset();
+    const sign = tz >= 0 ? "+" : "-";
+    const abs = Math.abs(tz);
     const pad = (n: number) => String(n).padStart(2, "0");
     value = `${day}T${time}:00${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
   }

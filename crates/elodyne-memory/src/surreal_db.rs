@@ -282,12 +282,32 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
         })?;
     }
 
+    backfill_day_only_dates(&db).await?;
+
     let db = Arc::new(db);
     // The built-in entity and relation types are part of the schema: every store relies on them.
     crate::catalog::CatalogStore::new(db.clone()).seed().await?;
 
     tracing::info!(path = %path.display(), "SurrealDB connection opened");
     Ok(db)
+}
+
+/// Facts saved before `occurred_day_only` existed carry no precision. A date given as a bare day
+/// was stored at 00:00 UTC, which is the evening of the day before in the Americas: those move to
+/// 12:00 UTC and are flagged as day-only; every other dated fact is flagged as having a time.
+/// Safe to run on every start: only rows without the flag are touched.
+async fn backfill_day_only_dates(db: &Surreal<Db>) -> Result<(), MemoryError> {
+    db.query(
+        "UPDATE entity SET occurred_at = occurred_at + 12h, occurred_day_only = true
+           WHERE occurred_at != NONE AND occurred_day_only = NONE
+             AND time::hour(occurred_at) = 0 AND time::minute(occurred_at) = 0 AND time::second(occurred_at) = 0;
+         UPDATE entity SET occurred_day_only = false
+           WHERE occurred_at != NONE AND occurred_day_only = NONE;",
+    )
+    .await
+    .and_then(surrealdb::Response::check)
+    .map_err(|e| MemoryError::Storage(format!("dated facts backfill failed: {e}")))?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -364,5 +384,39 @@ mod tests {
         let mut res = db.query("SELECT VALUE name FROM project").await.unwrap();
         let names: Vec<String> = res.take(0).unwrap();
         assert_eq!(names, ["Acme"], "the data survives the restart");
+    }
+
+    #[tokio::test]
+    async fn facts_dated_before_the_precision_flag_are_fixed_on_start() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let db = open_surreal_connection(dir.path()).await.unwrap();
+            // As an older version stored them: no flag; a bare day at 00:00 UTC, and a real time.
+            db.query(
+                "CREATE entity:a SET user_id='u', kind='decision', title='bare day', title_key='bare day', summary='',
+                    status='active', confirmation='confirmed', occurred_at=<datetime>'2026-09-02T00:00:00Z',
+                    origin={}, fields={}, created_by='agent', created_at=time::now(), updated_at=time::now();
+                 CREATE entity:b SET user_id='u', kind='decision', title='with time', title_key='with time', summary='',
+                    status='active', confirmation='confirmed', occurred_at=<datetime>'2026-09-02T15:30:00Z',
+                    origin={}, fields={}, created_by='agent', created_at=time::now(), updated_at=time::now();
+                 CREATE entity:c SET user_id='u', kind='decision', title='no date', title_key='no date', summary='',
+                    status='active', confirmation='confirmed',
+                    origin={}, fields={}, created_by='agent', created_at=time::now(), updated_at=time::now();",
+            ).await.unwrap().check().unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let db = open_surreal_connection(dir.path()).await.unwrap();
+        let mut res = db.query("SELECT meta::id(id) AS id, IF occurred_at != NONE THEN <string>occurred_at ELSE NONE END AS at, occurred_day_only AS day FROM entity ORDER BY id").await.unwrap();
+        let rows: Vec<serde_json::Value> = res.take(0).unwrap();
+        assert_eq!(rows[0]["at"], "2026-09-02T12:00:00Z", "a bare day moves to noon");
+        assert_eq!(rows[0]["day"], true);
+        assert_eq!(rows[1]["at"], "2026-09-02T15:30:00Z", "a real time is untouched");
+        assert_eq!(rows[1]["day"], false);
+        assert!(rows[2]["at"].is_null() && rows[2]["day"].is_null(), "no date, no flag");
+        // Running again changes nothing.
+        super::backfill_day_only_dates(&db).await.unwrap();
+        let mut res = db.query("SELECT <string>occurred_at AS at FROM entity:a").await.unwrap();
+        let again: Vec<serde_json::Value> = res.take(0).unwrap();
+        assert_eq!(again[0]["at"], "2026-09-02T12:00:00Z");
     }
 }
