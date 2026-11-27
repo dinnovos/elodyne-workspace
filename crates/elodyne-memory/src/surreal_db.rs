@@ -1,8 +1,9 @@
 // SurrealDB connection factory and schema initializer.
 //
 // Provides a single embedded SurrealDB connection (SurrealKV backend) shared across the
-// stores. Every schema statement is idempotent (`DEFINE ...`), so opening an existing database
-// is safe. There are no data migrations: the model changes by redefining the schema.
+// stores. Every schema statement can run again on an existing database: tables and fields are
+// `DEFINE ... OVERWRITE` (so a changed definition applies) and indexes `IF NOT EXISTS` (so they
+// are not rebuilt on every start). There are no data migrations: the model changes by redefining the schema.
 //
 // Namespace: elodyne
 // Database:  memory
@@ -33,59 +34,59 @@ pub type SurrealDb = Arc<Surreal<Db>>;
 // without knowing where it belongs, a question. Workflow state, not knowledge, so it lives
 // outside the graph; accepting an item creates the real nodes and links.
 const REVIEW_SCHEMA: &str = "
-DEFINE TABLE review_item SCHEMAFULL;
-DEFINE FIELD user_id         ON TABLE review_item TYPE string;
-DEFINE FIELD project_id      ON TABLE review_item TYPE string;
-DEFINE FIELD kind            ON TABLE review_item TYPE string;
-DEFINE FIELD state           ON TABLE review_item TYPE string DEFAULT 'open';
-DEFINE FIELD title           ON TABLE review_item TYPE string;
-DEFINE FIELD detail          ON TABLE review_item TYPE string DEFAULT '';
+DEFINE TABLE IF NOT EXISTS review_item SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id         ON TABLE review_item TYPE string;
+DEFINE FIELD OVERWRITE project_id      ON TABLE review_item TYPE string;
+DEFINE FIELD OVERWRITE kind            ON TABLE review_item TYPE string;
+DEFINE FIELD OVERWRITE state           ON TABLE review_item TYPE string DEFAULT 'open';
+DEFINE FIELD OVERWRITE title           ON TABLE review_item TYPE string;
+DEFINE FIELD OVERWRITE detail          ON TABLE review_item TYPE string DEFAULT '';
 -- Identifies what the item is about (a pair of people), so it is raised only once.
-DEFINE FIELD payload         ON TABLE review_item FLEXIBLE TYPE object DEFAULT {};
-DEFINE FIELD created_by      ON TABLE review_item TYPE string DEFAULT 'agent';
-DEFINE FIELD created_by_name ON TABLE review_item TYPE option<string>;
-DEFINE FIELD agent_context   ON TABLE review_item TYPE option<string>;
-DEFINE FIELD created_at      ON TABLE review_item TYPE datetime;
-DEFINE FIELD resolved_at     ON TABLE review_item TYPE option<datetime>;
-DEFINE INDEX ri_project_state_idx ON TABLE review_item FIELDS project_id, state;
+DEFINE FIELD OVERWRITE payload         ON TABLE review_item FLEXIBLE TYPE object DEFAULT {};
+DEFINE FIELD OVERWRITE created_by      ON TABLE review_item TYPE string DEFAULT 'agent';
+DEFINE FIELD OVERWRITE created_by_name ON TABLE review_item TYPE option<string>;
+DEFINE FIELD OVERWRITE agent_context   ON TABLE review_item TYPE option<string>;
+DEFINE FIELD OVERWRITE created_at      ON TABLE review_item TYPE datetime;
+DEFINE FIELD OVERWRITE resolved_at     ON TABLE review_item TYPE option<datetime>;
+DEFINE INDEX IF NOT EXISTS ri_project_state_idx ON TABLE review_item FIELDS project_id, state;
 ";
 
 const ACTIVITY_SCHEMA: &str = "
-DEFINE TABLE activity_event SCHEMAFULL;
-DEFINE FIELD user_id      ON TABLE activity_event TYPE string;
-DEFINE FIELD project_id   ON TABLE activity_event TYPE string;
-DEFINE FIELD source       ON TABLE activity_event TYPE string DEFAULT 'git';
-DEFINE FIELD kind         ON TABLE activity_event TYPE string;
-DEFINE FIELD sha          ON TABLE activity_event TYPE string;
-DEFINE FIELD author_name  ON TABLE activity_event TYPE string;
-DEFINE FIELD author_email ON TABLE activity_event TYPE string;
-DEFINE FIELD occurred_at  ON TABLE activity_event TYPE datetime;
-DEFINE FIELD title        ON TABLE activity_event TYPE string;
-DEFINE FIELD body         ON TABLE activity_event TYPE string DEFAULT '';
-DEFINE FIELD files        ON TABLE activity_event TYPE array<string> DEFAULT [];
-DEFINE FIELD files_total  ON TABLE activity_event TYPE int DEFAULT 0;
-DEFINE FIELD imported_at  ON TABLE activity_event TYPE datetime;
-DEFINE INDEX ae_author_idx       ON TABLE activity_event FIELDS project_id, author_email;
-DEFINE INDEX ae_project_time_idx ON TABLE activity_event FIELDS project_id, occurred_at;
+DEFINE TABLE IF NOT EXISTS activity_event SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id      ON TABLE activity_event TYPE string;
+DEFINE FIELD OVERWRITE project_id   ON TABLE activity_event TYPE string;
+DEFINE FIELD OVERWRITE source       ON TABLE activity_event TYPE string DEFAULT 'git';
+DEFINE FIELD OVERWRITE kind         ON TABLE activity_event TYPE string;
+DEFINE FIELD OVERWRITE sha          ON TABLE activity_event TYPE string;
+DEFINE FIELD OVERWRITE author_name  ON TABLE activity_event TYPE string;
+DEFINE FIELD OVERWRITE author_email ON TABLE activity_event TYPE string;
+DEFINE FIELD OVERWRITE occurred_at  ON TABLE activity_event TYPE datetime;
+DEFINE FIELD OVERWRITE title        ON TABLE activity_event TYPE string;
+DEFINE FIELD OVERWRITE body         ON TABLE activity_event TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE files        ON TABLE activity_event TYPE array<string> DEFAULT [];
+DEFINE FIELD OVERWRITE files_total  ON TABLE activity_event TYPE int DEFAULT 0;
+DEFINE FIELD OVERWRITE imported_at  ON TABLE activity_event TYPE datetime;
+DEFINE INDEX IF NOT EXISTS ae_author_idx       ON TABLE activity_event FIELDS project_id, author_email;
+DEFINE INDEX IF NOT EXISTS ae_project_time_idx ON TABLE activity_event FIELDS project_id, occurred_at;
 
-DEFINE TABLE git_branch SCHEMAFULL;
-DEFINE FIELD user_id        ON TABLE git_branch TYPE string;
-DEFINE FIELD project_id     ON TABLE git_branch TYPE string;
-DEFINE FIELD name           ON TABLE git_branch TYPE string;
-DEFINE FIELD remote         ON TABLE git_branch TYPE bool;
-DEFINE FIELD sha            ON TABLE git_branch TYPE string;
-DEFINE FIELD last_commit_at ON TABLE git_branch TYPE datetime;
-DEFINE FIELD author_name    ON TABLE git_branch TYPE string;
-DEFINE FIELD author_email   ON TABLE git_branch TYPE string;
-DEFINE FIELD title          ON TABLE git_branch TYPE string;
-DEFINE INDEX gb_project_idx ON TABLE git_branch FIELDS project_id;
+DEFINE TABLE IF NOT EXISTS git_branch SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id        ON TABLE git_branch TYPE string;
+DEFINE FIELD OVERWRITE project_id     ON TABLE git_branch TYPE string;
+DEFINE FIELD OVERWRITE name           ON TABLE git_branch TYPE string;
+DEFINE FIELD OVERWRITE remote         ON TABLE git_branch TYPE bool;
+DEFINE FIELD OVERWRITE sha            ON TABLE git_branch TYPE string;
+DEFINE FIELD OVERWRITE last_commit_at ON TABLE git_branch TYPE datetime;
+DEFINE FIELD OVERWRITE author_name    ON TABLE git_branch TYPE string;
+DEFINE FIELD OVERWRITE author_email   ON TABLE git_branch TYPE string;
+DEFINE FIELD OVERWRITE title          ON TABLE git_branch TYPE string;
+DEFINE INDEX IF NOT EXISTS gb_project_idx ON TABLE git_branch FIELDS project_id;
 
-DEFINE TABLE git_import_state SCHEMAFULL;
-DEFINE FIELD user_id        ON TABLE git_import_state TYPE string;
-DEFINE FIELD project_id     ON TABLE git_import_state TYPE string;
-DEFINE FIELD last_import_at ON TABLE git_import_state TYPE option<datetime>;
-DEFINE FIELD last_fetch_at  ON TABLE git_import_state TYPE option<datetime>;
-DEFINE FIELD last_error     ON TABLE git_import_state TYPE option<string>;
+DEFINE TABLE IF NOT EXISTS git_import_state SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id        ON TABLE git_import_state TYPE string;
+DEFINE FIELD OVERWRITE project_id     ON TABLE git_import_state TYPE string;
+DEFINE FIELD OVERWRITE last_import_at ON TABLE git_import_state TYPE option<datetime>;
+DEFINE FIELD OVERWRITE last_fetch_at  ON TABLE git_import_state TYPE option<datetime>;
+DEFINE FIELD OVERWRITE last_error     ON TABLE git_import_state TYPE option<string>;
 ";
 
 // ---------------------------------------------------------------------------
@@ -93,23 +94,23 @@ DEFINE FIELD last_error     ON TABLE git_import_state TYPE option<string>;
 // ---------------------------------------------------------------------------
 
 const PROJECT_SCHEMA: &str = "
-DEFINE TABLE project SCHEMAFULL;
-DEFINE FIELD user_id     ON TABLE project TYPE string;
-DEFINE FIELD name        ON TABLE project TYPE string;
-DEFINE FIELD color       ON TABLE project TYPE string;
-DEFINE FIELD description ON TABLE project TYPE option<string>;
-DEFINE FIELD stack       ON TABLE project TYPE option<string>;
-DEFINE FIELD conventions ON TABLE project TYPE option<string>;
-DEFINE FIELD roots       ON TABLE project TYPE array<object>;
-DEFINE FIELD roots[*].id              ON TABLE project TYPE string;
-DEFINE FIELD roots[*].path            ON TABLE project TYPE string;
-DEFINE FIELD roots[*].label           ON TABLE project TYPE string;
-DEFINE FIELD roots[*].role            ON TABLE project TYPE string;
-DEFINE FIELD roots[*].index_documents ON TABLE project TYPE bool;
-DEFINE FIELD roots[*].exclude         ON TABLE project TYPE array<string>;
-DEFINE FIELD created_at  ON TABLE project TYPE datetime;
-DEFINE FIELD updated_at  ON TABLE project TYPE datetime;
-DEFINE INDEX project_user_idx ON TABLE project FIELDS user_id;
+DEFINE TABLE IF NOT EXISTS project SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id     ON TABLE project TYPE string;
+DEFINE FIELD OVERWRITE name        ON TABLE project TYPE string;
+DEFINE FIELD OVERWRITE color       ON TABLE project TYPE string;
+DEFINE FIELD OVERWRITE description ON TABLE project TYPE option<string>;
+DEFINE FIELD OVERWRITE stack       ON TABLE project TYPE option<string>;
+DEFINE FIELD OVERWRITE conventions ON TABLE project TYPE option<string>;
+DEFINE FIELD OVERWRITE roots       ON TABLE project TYPE array<object>;
+DEFINE FIELD OVERWRITE roots[*].id              ON TABLE project TYPE string;
+DEFINE FIELD OVERWRITE roots[*].path            ON TABLE project TYPE string;
+DEFINE FIELD OVERWRITE roots[*].label           ON TABLE project TYPE string;
+DEFINE FIELD OVERWRITE roots[*].role            ON TABLE project TYPE string;
+DEFINE FIELD OVERWRITE roots[*].index_documents ON TABLE project TYPE bool;
+DEFINE FIELD OVERWRITE roots[*].exclude         ON TABLE project TYPE array<string>;
+DEFINE FIELD OVERWRITE created_at  ON TABLE project TYPE datetime;
+DEFINE FIELD OVERWRITE updated_at  ON TABLE project TYPE datetime;
+DEFINE INDEX IF NOT EXISTS project_user_idx ON TABLE project FIELDS user_id;
 ";
 
 // ---------------------------------------------------------------------------
@@ -121,80 +122,80 @@ DEFINE INDEX project_user_idx ON TABLE project FIELDS user_id;
 // connects two things by reference (`entity:<uuid>` or `commit:<repo>:<sha>`), so it can
 // point at anything, and it records who asserted it and whether it is confirmed.
 const MODEL_SCHEMA: &str = "
-DEFINE TABLE entity_type SCHEMAFULL;
-DEFINE FIELD key         ON TABLE entity_type TYPE string;
-DEFINE FIELD name        ON TABLE entity_type TYPE string;
-DEFINE FIELD parent      ON TABLE entity_type TYPE option<string>;
-DEFINE FIELD description ON TABLE entity_type TYPE string;
-DEFINE FIELD builtin     ON TABLE entity_type TYPE bool;
-DEFINE FIELD created_by  ON TABLE entity_type TYPE string;
-DEFINE FIELD created_at  ON TABLE entity_type TYPE datetime;
-DEFINE INDEX et_key_idx ON TABLE entity_type FIELDS key UNIQUE;
+DEFINE TABLE IF NOT EXISTS entity_type SCHEMAFULL;
+DEFINE FIELD OVERWRITE key         ON TABLE entity_type TYPE string;
+DEFINE FIELD OVERWRITE name        ON TABLE entity_type TYPE string;
+DEFINE FIELD OVERWRITE parent      ON TABLE entity_type TYPE option<string>;
+DEFINE FIELD OVERWRITE description ON TABLE entity_type TYPE string;
+DEFINE FIELD OVERWRITE builtin     ON TABLE entity_type TYPE bool;
+DEFINE FIELD OVERWRITE created_by  ON TABLE entity_type TYPE string;
+DEFINE FIELD OVERWRITE created_at  ON TABLE entity_type TYPE datetime;
+DEFINE INDEX IF NOT EXISTS et_key_idx ON TABLE entity_type FIELDS key UNIQUE;
 
-DEFINE TABLE relation_type SCHEMAFULL;
-DEFINE FIELD name        ON TABLE relation_type TYPE string;
-DEFINE FIELD inverse     ON TABLE relation_type TYPE string;
-DEFINE FIELD description ON TABLE relation_type TYPE string;
-DEFINE FIELD pairs       ON TABLE relation_type TYPE array<string>;
-DEFINE FIELD builtin     ON TABLE relation_type TYPE bool;
-DEFINE FIELD created_by  ON TABLE relation_type TYPE string;
-DEFINE FIELD created_at  ON TABLE relation_type TYPE datetime;
-DEFINE INDEX rt_name_idx ON TABLE relation_type FIELDS name UNIQUE;
+DEFINE TABLE IF NOT EXISTS relation_type SCHEMAFULL;
+DEFINE FIELD OVERWRITE name        ON TABLE relation_type TYPE string;
+DEFINE FIELD OVERWRITE inverse     ON TABLE relation_type TYPE string;
+DEFINE FIELD OVERWRITE description ON TABLE relation_type TYPE string;
+DEFINE FIELD OVERWRITE pairs       ON TABLE relation_type TYPE array<string>;
+DEFINE FIELD OVERWRITE builtin     ON TABLE relation_type TYPE bool;
+DEFINE FIELD OVERWRITE created_by  ON TABLE relation_type TYPE string;
+DEFINE FIELD OVERWRITE created_at  ON TABLE relation_type TYPE datetime;
+DEFINE INDEX IF NOT EXISTS rt_name_idx ON TABLE relation_type FIELDS name UNIQUE;
 
-DEFINE TABLE entity SCHEMAFULL;
-DEFINE FIELD user_id         ON TABLE entity TYPE string;
-DEFINE FIELD project_id      ON TABLE entity TYPE option<string>;
-DEFINE FIELD kind            ON TABLE entity TYPE string;
-DEFINE FIELD subtype         ON TABLE entity TYPE option<string>;
-DEFINE FIELD title           ON TABLE entity TYPE string;
-DEFINE FIELD title_key       ON TABLE entity TYPE string;
-DEFINE FIELD summary         ON TABLE entity TYPE string;
-DEFINE FIELD content         ON TABLE entity TYPE option<string>;
-DEFINE FIELD status          ON TABLE entity TYPE string;
-DEFINE FIELD confirmation    ON TABLE entity TYPE string;
-DEFINE FIELD occurred_at     ON TABLE entity TYPE option<datetime>;
-DEFINE FIELD origin          ON TABLE entity FLEXIBLE TYPE object;
-DEFINE FIELD fields          ON TABLE entity FLEXIBLE TYPE object;
-DEFINE FIELD created_by      ON TABLE entity TYPE string;
-DEFINE FIELD created_by_name ON TABLE entity TYPE option<string>;
-DEFINE FIELD agent_context   ON TABLE entity TYPE option<string>;
-DEFINE FIELD created_at      ON TABLE entity TYPE datetime;
-DEFINE FIELD updated_at      ON TABLE entity TYPE datetime;
-DEFINE FIELD embedding       ON TABLE entity TYPE option<array<float>>;
-DEFINE INDEX ent_user_kind_idx ON TABLE entity FIELDS user_id, kind;
-DEFINE INDEX ent_project_idx   ON TABLE entity FIELDS project_id;
-DEFINE INDEX ent_title_idx     ON TABLE entity FIELDS user_id, project_id, kind, title_key;
-DEFINE ANALYZER ent_analyzer TOKENIZERS class FILTERS lowercase, ascii;
-DEFINE INDEX ent_title_fts   ON TABLE entity FIELDS title   SEARCH ANALYZER ent_analyzer BM25;
-DEFINE INDEX ent_summary_fts ON TABLE entity FIELDS summary SEARCH ANALYZER ent_analyzer BM25;
-DEFINE INDEX ent_content_fts ON TABLE entity FIELDS content SEARCH ANALYZER ent_analyzer BM25;
+DEFINE TABLE IF NOT EXISTS entity SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id         ON TABLE entity TYPE string;
+DEFINE FIELD OVERWRITE project_id      ON TABLE entity TYPE option<string>;
+DEFINE FIELD OVERWRITE kind            ON TABLE entity TYPE string;
+DEFINE FIELD OVERWRITE subtype         ON TABLE entity TYPE option<string>;
+DEFINE FIELD OVERWRITE title           ON TABLE entity TYPE string;
+DEFINE FIELD OVERWRITE title_key       ON TABLE entity TYPE string;
+DEFINE FIELD OVERWRITE summary         ON TABLE entity TYPE string;
+DEFINE FIELD OVERWRITE content         ON TABLE entity TYPE option<string>;
+DEFINE FIELD OVERWRITE status          ON TABLE entity TYPE string;
+DEFINE FIELD OVERWRITE confirmation    ON TABLE entity TYPE string;
+DEFINE FIELD OVERWRITE occurred_at     ON TABLE entity TYPE option<datetime>;
+DEFINE FIELD OVERWRITE origin          ON TABLE entity FLEXIBLE TYPE object;
+DEFINE FIELD OVERWRITE fields          ON TABLE entity FLEXIBLE TYPE object;
+DEFINE FIELD OVERWRITE created_by      ON TABLE entity TYPE string;
+DEFINE FIELD OVERWRITE created_by_name ON TABLE entity TYPE option<string>;
+DEFINE FIELD OVERWRITE agent_context   ON TABLE entity TYPE option<string>;
+DEFINE FIELD OVERWRITE created_at      ON TABLE entity TYPE datetime;
+DEFINE FIELD OVERWRITE updated_at      ON TABLE entity TYPE datetime;
+DEFINE FIELD OVERWRITE embedding       ON TABLE entity TYPE option<array<float>>;
+DEFINE INDEX IF NOT EXISTS ent_user_kind_idx ON TABLE entity FIELDS user_id, kind;
+DEFINE INDEX IF NOT EXISTS ent_project_idx   ON TABLE entity FIELDS project_id;
+DEFINE INDEX IF NOT EXISTS ent_title_idx     ON TABLE entity FIELDS user_id, project_id, kind, title_key;
+DEFINE ANALYZER IF NOT EXISTS ent_analyzer TOKENIZERS class FILTERS lowercase, ascii;
+DEFINE INDEX IF NOT EXISTS ent_title_fts   ON TABLE entity FIELDS title   SEARCH ANALYZER ent_analyzer BM25;
+DEFINE INDEX IF NOT EXISTS ent_summary_fts ON TABLE entity FIELDS summary SEARCH ANALYZER ent_analyzer BM25;
+DEFINE INDEX IF NOT EXISTS ent_content_fts ON TABLE entity FIELDS content SEARCH ANALYZER ent_analyzer BM25;
 
-DEFINE TABLE entity_relation SCHEMAFULL;
-DEFINE FIELD user_id           ON TABLE entity_relation TYPE string;
-DEFINE FIELD project_id        ON TABLE entity_relation TYPE option<string>;
-DEFINE FIELD from_ref          ON TABLE entity_relation TYPE string;
-DEFINE FIELD to_ref            ON TABLE entity_relation TYPE string;
-DEFINE FIELD relation          ON TABLE entity_relation TYPE string;
-DEFINE FIELD asserted_by       ON TABLE entity_relation TYPE string;
-DEFINE FIELD asserted_by_name  ON TABLE entity_relation TYPE option<string>;
-DEFINE FIELD confirmation      ON TABLE entity_relation TYPE string;
-DEFINE FIELD note              ON TABLE entity_relation TYPE option<string>;
-DEFINE FIELD created_at        ON TABLE entity_relation TYPE datetime;
-DEFINE FIELD ended_at          ON TABLE entity_relation TYPE option<datetime>;
-DEFINE INDEX er_from_idx ON TABLE entity_relation FIELDS user_id, from_ref;
-DEFINE INDEX er_project_idx ON TABLE entity_relation FIELDS project_id;
-DEFINE INDEX er_to_idx   ON TABLE entity_relation FIELDS user_id, to_ref;
+DEFINE TABLE IF NOT EXISTS entity_relation SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id           ON TABLE entity_relation TYPE string;
+DEFINE FIELD OVERWRITE project_id        ON TABLE entity_relation TYPE option<string>;
+DEFINE FIELD OVERWRITE from_ref          ON TABLE entity_relation TYPE string;
+DEFINE FIELD OVERWRITE to_ref            ON TABLE entity_relation TYPE string;
+DEFINE FIELD OVERWRITE relation          ON TABLE entity_relation TYPE string;
+DEFINE FIELD OVERWRITE asserted_by       ON TABLE entity_relation TYPE string;
+DEFINE FIELD OVERWRITE asserted_by_name  ON TABLE entity_relation TYPE option<string>;
+DEFINE FIELD OVERWRITE confirmation      ON TABLE entity_relation TYPE string;
+DEFINE FIELD OVERWRITE note              ON TABLE entity_relation TYPE option<string>;
+DEFINE FIELD OVERWRITE created_at        ON TABLE entity_relation TYPE datetime;
+DEFINE FIELD OVERWRITE ended_at          ON TABLE entity_relation TYPE option<datetime>;
+DEFINE INDEX IF NOT EXISTS er_from_idx ON TABLE entity_relation FIELDS user_id, from_ref;
+DEFINE INDEX IF NOT EXISTS er_project_idx ON TABLE entity_relation FIELDS project_id;
+DEFINE INDEX IF NOT EXISTS er_to_idx   ON TABLE entity_relation FIELDS user_id, to_ref;
 
 -- How a person is recognised: an email (unique per user) or an alias (may be shared).
-DEFINE TABLE person_identity SCHEMAFULL;
-DEFINE FIELD user_id    ON TABLE person_identity TYPE string;
-DEFINE FIELD person     ON TABLE person_identity TYPE string;
-DEFINE FIELD kind       ON TABLE person_identity TYPE string;
-DEFINE FIELD value      ON TABLE person_identity TYPE string;
-DEFINE FIELD value_key  ON TABLE person_identity TYPE string;
-DEFINE FIELD created_at ON TABLE person_identity TYPE datetime;
-DEFINE INDEX pi_person_idx ON TABLE person_identity FIELDS user_id, person;
-DEFINE INDEX pi_value_idx  ON TABLE person_identity FIELDS user_id, kind, value_key;
+DEFINE TABLE IF NOT EXISTS person_identity SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id    ON TABLE person_identity TYPE string;
+DEFINE FIELD OVERWRITE person     ON TABLE person_identity TYPE string;
+DEFINE FIELD OVERWRITE kind       ON TABLE person_identity TYPE string;
+DEFINE FIELD OVERWRITE value      ON TABLE person_identity TYPE string;
+DEFINE FIELD OVERWRITE value_key  ON TABLE person_identity TYPE string;
+DEFINE FIELD OVERWRITE created_at ON TABLE person_identity TYPE datetime;
+DEFINE INDEX IF NOT EXISTS pi_person_idx ON TABLE person_identity FIELDS user_id, person;
+DEFINE INDEX IF NOT EXISTS pi_value_idx  ON TABLE person_identity FIELDS user_id, kind, value_key;
 ";
 
 // ---------------------------------------------------------------------------
@@ -202,14 +203,14 @@ DEFINE INDEX pi_value_idx  ON TABLE person_identity FIELDS user_id, kind, value_
 // ---------------------------------------------------------------------------
 
 const CANVAS_SETTINGS_SCHEMA: &str = "
-DEFINE TABLE canvas_settings SCHEMAFULL;
-DEFINE FIELD user_id    ON TABLE canvas_settings TYPE string;
-DEFINE FIELD theme      ON TABLE canvas_settings TYPE string DEFAULT 'dark';
-DEFINE FIELD background ON TABLE canvas_settings TYPE string DEFAULT 'none';
-DEFINE FIELD layout     ON TABLE canvas_settings FLEXIBLE TYPE object DEFAULT {};
-DEFINE FIELD updated_at ON TABLE canvas_settings TYPE datetime;
+DEFINE TABLE IF NOT EXISTS canvas_settings SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id    ON TABLE canvas_settings TYPE string;
+DEFINE FIELD OVERWRITE theme      ON TABLE canvas_settings TYPE string DEFAULT 'dark';
+DEFINE FIELD OVERWRITE background ON TABLE canvas_settings TYPE string DEFAULT 'none';
+DEFINE FIELD OVERWRITE layout     ON TABLE canvas_settings FLEXIBLE TYPE object DEFAULT {};
+DEFINE FIELD OVERWRITE updated_at ON TABLE canvas_settings TYPE datetime;
 
-DEFINE INDEX cs_user_idx ON TABLE canvas_settings FIELDS user_id UNIQUE;
+DEFINE INDEX IF NOT EXISTS cs_user_idx ON TABLE canvas_settings FIELDS user_id UNIQUE;
 ";
 
 // ---------------------------------------------------------------------------
@@ -217,16 +218,16 @@ DEFINE INDEX cs_user_idx ON TABLE canvas_settings FIELDS user_id UNIQUE;
 // ---------------------------------------------------------------------------
 
 const APP_SETTINGS_SCHEMA: &str = "
-DEFINE TABLE app_settings SCHEMAFULL;
-DEFINE FIELD user_id            ON TABLE app_settings TYPE string;
-DEFINE FIELD embedding_provider ON TABLE app_settings TYPE string DEFAULT 'none';
-DEFINE FIELD embedding_model    ON TABLE app_settings TYPE string DEFAULT '';
-DEFINE FIELD ollama_base_url    ON TABLE app_settings TYPE string DEFAULT 'http://localhost:11434';
-DEFINE FIELD active_fingerprint ON TABLE app_settings TYPE option<string>;
-DEFINE FIELD active_dimension   ON TABLE app_settings TYPE option<int>;
-DEFINE FIELD updated_at         ON TABLE app_settings TYPE datetime;
+DEFINE TABLE IF NOT EXISTS app_settings SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id            ON TABLE app_settings TYPE string;
+DEFINE FIELD OVERWRITE embedding_provider ON TABLE app_settings TYPE string DEFAULT 'none';
+DEFINE FIELD OVERWRITE embedding_model    ON TABLE app_settings TYPE string DEFAULT '';
+DEFINE FIELD OVERWRITE ollama_base_url    ON TABLE app_settings TYPE string DEFAULT 'http://localhost:11434';
+DEFINE FIELD OVERWRITE active_fingerprint ON TABLE app_settings TYPE option<string>;
+DEFINE FIELD OVERWRITE active_dimension   ON TABLE app_settings TYPE option<int>;
+DEFINE FIELD OVERWRITE updated_at         ON TABLE app_settings TYPE datetime;
 
-DEFINE INDEX as_user_idx ON TABLE app_settings FIELDS user_id UNIQUE;
+DEFINE INDEX IF NOT EXISTS as_user_idx ON TABLE app_settings FIELDS user_id UNIQUE;
 ";
 
 // ---------------------------------------------------------------------------
@@ -234,11 +235,11 @@ DEFINE INDEX as_user_idx ON TABLE app_settings FIELDS user_id UNIQUE;
 // ---------------------------------------------------------------------------
 
 const USERS_SCHEMA: &str = "
-DEFINE TABLE users SCHEMAFULL;
-DEFINE FIELD name                 ON TABLE users TYPE string;
-DEFINE FIELD onboarding_completed ON TABLE users TYPE bool DEFAULT false;
-DEFINE FIELD created_at           ON TABLE users TYPE datetime;
-DEFINE FIELD updated_at           ON TABLE users TYPE datetime;
+DEFINE TABLE IF NOT EXISTS users SCHEMAFULL;
+DEFINE FIELD OVERWRITE name                 ON TABLE users TYPE string;
+DEFINE FIELD OVERWRITE onboarding_completed ON TABLE users TYPE bool DEFAULT false;
+DEFINE FIELD OVERWRITE created_at           ON TABLE users TYPE datetime;
+DEFINE FIELD OVERWRITE updated_at           ON TABLE users TYPE datetime;
 ";
 
 // ---------------------------------------------------------------------------
@@ -319,7 +320,7 @@ pub async fn rebuild_entity_vector_index(db: &Surreal<Db>, dim: usize) -> Result
     }
     let sql = format!(
         "REMOVE INDEX IF EXISTS ent_vector_idx ON TABLE entity;
-         DEFINE INDEX ent_vector_idx ON TABLE entity FIELDS embedding
+         DEFINE INDEX IF NOT EXISTS ent_vector_idx ON TABLE entity FIELDS embedding
              HNSW DIMENSION {dim} DIST COSINE EFC 150 M 12;"
     );
     db.query(&sql)
@@ -359,5 +360,23 @@ mod tests {
         let def = "DEFINE INDEX ent_vector_idx ON entity FIELDS embedding HNSW DIMENSION 768 DIST COSINE TYPE F32 EFC 150 M 12";
         assert_eq!(parse_hnsw_dimension(def), Some(768));
         assert_eq!(parse_hnsw_dimension("DEFINE INDEX x ON t FIELDS a"), None);
+    }
+
+    #[tokio::test]
+    async fn an_existing_database_opens_again() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let db = open_surreal_connection(dir.path()).await.expect("first open");
+            crate::ProjectStore::new(db).create(crate::NewProject {
+                user_id: "u".into(), name: "Acme".into(), color: None, path: None,
+                description: None, stack: None, conventions: None,
+            }).await.expect("write");
+        }
+        // SurrealKV closes in the background once the last handle is dropped.
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let db = open_surreal_connection(dir.path()).await.expect("the schema must apply again on restart");
+        let mut res = db.query("SELECT VALUE name FROM project").await.unwrap();
+        let names: Vec<String> = res.take(0).unwrap();
+        assert_eq!(names, ["Acme"], "the data survives the restart");
     }
 }
