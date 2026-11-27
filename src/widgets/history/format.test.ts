@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   commitShaPart, dayLabel, entityDate, itemDay, kindColor, kindLabel, localDay, localTime, own,
-  refNamesCommit, relativeDayLabel, shortSha, statusLabel,
+  previousDay, refNamesCommit, relativeDayLabel, shortSha, statusLabel,
 } from "./format";
 import { commitItem, entity, entityItem } from "./fixtures";
 
@@ -22,8 +22,8 @@ describe("tables indexed by what the server sends", () => {
     expect(kindLabel("source", "meeting")).toBe("Reunión");
     expect(kindLabel("constructor")).toBe("constructor");
     expect(kindLabel("source", "toString")).toBe("Fuente");
-    expect(kindColor("constructor")).toBe("#a3a3a3");
-    expect(kindColor(null)).toBe("#a3a3a3");
+    expect(kindColor("constructor")).toBe("var(--hw-other)");
+    expect(kindColor(null)).toBe("var(--hw-other)");
     expect(statusLabel(entity("x", "t", null, { status: "constructor" }))).toBe("constructor");
   });
 });
@@ -99,5 +99,20 @@ describe("status", () => {
     expect(statusLabel(entity("a", "t", null, { kind: "task" }))).toBeNull();
     expect(statusLabel(entity("a", "t", null, { kind: "task", fields: { state: "todo" } }))).toBe("todo");
     expect(statusLabel(entity("a", "d", null, { status: "superseded" }))).toBe("reemplazada");
+  });
+});
+
+describe("the day before", () => {
+  it("crosses months, years and leap days", () => {
+    expect(previousDay("2026-11-27")).toBe("2026-11-26");
+    expect(previousDay("2026-03-01")).toBe("2026-02-28");
+    expect(previousDay("2024-03-01")).toBe("2024-02-29");
+    expect(previousDay("2026-01-01")).toBe("2025-12-31");
+  });
+
+  it("makes yesterday relative to the day it is given, not to the clock", () => {
+    expect(relativeDayLabel("2026-11-27", "2026-11-28")).toBe("Ayer");
+    expect(relativeDayLabel("2026-11-28", "2026-11-28")).toBe("Hoy");
+    expect(relativeDayLabel("2026-11-26", "2026-11-28")).toMatch(/^jue 26 nov/);
   });
 });

@@ -8,6 +8,8 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["src/test/setup.ts"],
+    // Stylesheets are real, not empty strings: the theme test reads the widget's colors from them.
+    css: { include: [/.+/] },
     // A fixed zone without daylight saving, so dates and days come out the same on every machine.
     env: { TZ: "America/Bogota" },
   },

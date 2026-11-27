@@ -8,10 +8,11 @@ import {
 } from "./api";
 import type { HistoryData } from "./useHistory";
 import {
-  KIND_COLOR, itemDay, kindColor, kindLabel, localTime, own,
+  KIND_COLOR, WARN_COLOR, itemDay, kindColor, kindLabel, localTime, own,
   relativeDayLabel, shortSha, statusColor, statusLabel,
 } from "./format";
 import { inThread, threadCommitPrefixes } from "./thread";
+import { useToday } from "./useToday";
 
 const TYPE_CHIPS: { key: string | null; label: string; kinds: string[] | null }[] = [
   { key: null, label: "Todo", kinds: null },
@@ -60,6 +61,7 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
   const feedRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const revealPages = useRef(0);
+  const today = useToday();
   const activeChip = TYPE_CHIPS.find(c => JSON.stringify(c.kinds) === JSON.stringify(filters.kinds))?.key ?? null;
 
   const days = useMemo(() => {
@@ -185,7 +187,7 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
         )}
         {days.map((group, i) => (
           <div key={`${group.day}-${i}`} className="hw-day">
-            <div className="hw-day-label">{relativeDayLabel(group.day)}</div>
+            <div className="hw-day-label">{relativeDayLabel(group.day, today)}</div>
             <div className="hw-day-items">
               {group.items.map(item => (
                 <FeedItem
@@ -265,7 +267,7 @@ const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, onSelect }
           <span className="hw-title-line">
             <span className="hw-title">{e.title}</span>
             {status && <span className="hw-status" style={{ color: statusColor(status), borderColor: statusColor(status) }}>{status}</span>}
-            {e.confirmation === "suggested" && <span className="hw-status" style={{ color: "#dcdcaa", borderColor: "#dcdcaa" }}>por revisar</span>}
+            {e.confirmation === "suggested" && <span className="hw-status" style={{ color: WARN_COLOR, borderColor: WARN_COLOR }}>por revisar</span>}
           </span>
           {meta && <span className="hw-meta">{meta}</span>}
           {hint && <span className="hw-hint">{own(HINTS, hint.relation)}: {hint.title}</span>}

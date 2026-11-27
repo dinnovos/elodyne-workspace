@@ -344,6 +344,9 @@ Adding a new widget type requires:
 - `cargo test -p elodyne-memory` before every commit touching the memory crate
 - TypeScript: `npx tsc -b` must be clean before every commit. A bare `npx tsc --noEmit` checks
   nothing in this repo (the root tsconfig has `files: []` and only references), so it always "passes"
+- Colors in a widget: never paint text with `var(--color-white)` (it is white on the light theme's white surfaces) or with the
+  theme's `--warning`, `--success` or `--accent-bright` (under 4.5:1 on white). The History widget keeps its own
+  `--hw-*` colors, a light and a dark set, and `theme.test.ts` checks every one against the real backgrounds
 - Interface: `npm test` (Vitest + Testing Library on jsdom) before every commit touching `src/`.
   Tests sit next to the code (`*.test.ts(x)`), run in `America/Bogota` (UTC-5, no daylight saving) so
   dates come out the same everywhere, mock the network at `./api` and control the clock with fake

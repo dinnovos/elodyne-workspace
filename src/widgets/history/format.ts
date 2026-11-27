@@ -23,19 +23,23 @@ const SUBTYPE_LABEL: Record<string, string> = {
   document: "Documento",
 };
 
+/** Colors are CSS variables (HistoryWidget.css), so each theme has ones that can be read in it. */
 export const KIND_COLOR: Record<string, string> = {
-  decision: "#4db6f0",
-  source: "#c586c0",
-  idea: "#dcdcaa",
-  task: "#4ec9b0",
-  error: "#f48771",
-  question: "#ce9178",
-  requirement: "#b8a1f0",
-  lesson: "#9cdcfe",
-  person: "#b5cea8",
-  component: "#d7ba7d",
-  commits: "#9a9a9a",
+  decision: "var(--hw-decision)",
+  source: "var(--hw-source)",
+  idea: "var(--hw-idea)",
+  task: "var(--hw-task)",
+  error: "var(--hw-error)",
+  question: "var(--hw-question)",
+  requirement: "var(--hw-requirement)",
+  lesson: "var(--hw-lesson)",
+  person: "var(--hw-person)",
+  component: "var(--hw-component)",
+  commits: "var(--hw-commits)",
 };
+
+/** The color of "por revisar" and other warnings. */
+export const WARN_COLOR = "var(--hw-warn)";
 
 /** A value of a table by a key that comes from the server: only the table's own entries, never
  *  something inherited by every object (`constructor`, `toString`). */
@@ -48,7 +52,7 @@ export function kindLabel(kind: string | null | undefined, subtype?: string | nu
 }
 
 export function kindColor(kind: string | null | undefined): string {
-  return own(KIND_COLOR, kind) ?? "#a3a3a3";
+  return own(KIND_COLOR, kind) ?? "var(--hw-other)";
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -65,9 +69,9 @@ export function statusLabel(entity: Entity): string | null {
 }
 
 export function statusColor(label: string): string {
-  if (["activa", "abierta", "abierto", "open", "todo", "in_progress"].includes(label)) return "#4ec9b0";
-  if (["reemplazada", "archivada", "revocada"].includes(label)) return "#a3a3a3";
-  return "#9cdcfe";
+  if (["activa", "abierta", "abierto", "open", "todo", "in_progress"].includes(label)) return "var(--hw-active)";
+  if (["reemplazada", "archivada", "revocada"].includes(label)) return "var(--hw-other)";
+  return "var(--hw-info)";
 }
 
 const DAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
@@ -98,11 +102,16 @@ export function dayLabel(day: string): string {
   return y === thisYear ? base : `${base} ${y}`;
 }
 
-export function relativeDayLabel(day: string): string {
-  const today = localDay(new Date().toISOString());
-  const yesterday = localDay(new Date(Date.now() - 86_400_000).toISOString());
+/** The calendar day before `day` (YYYY-MM-DD). */
+export function previousDay(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+}
+
+/** "Hoy" and "Ayer" relative to `today` (the viewer's day now, which a screen left open must renew). */
+export function relativeDayLabel(day: string, today: string = localDay(new Date().toISOString())): string {
   if (day === today) return "Hoy";
-  if (day === yesterday) return "Ayer";
+  if (day === previousDay(today)) return "Ayer";
   return dayLabel(day);
 }
 
