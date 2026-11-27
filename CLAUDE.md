@@ -31,12 +31,12 @@ Read it before proposing features: most of what existed before it was removed on
 ```
 D:\proyectos\dinnovos\elodyne\          ← THIS repo
 ├── crates/
-│   └── elodyne-memory/                 ← SurrealDB store, knowledge graph types
+│   └── elodyne-memory/                 ← SurrealDB stores: entities, catalog, people, commits
 ├── elodyne-core/                       ← Axum HTTP binary (port 3335)
 │   └── src/routes/
-│       ├── canvas.rs                   ← WebSocket + declarative layout API
-│       ├── knowledge.rs                ← Knowledge graph REST API
-│       ├── mcp.rs                      ← MCP tool registry + dispatch
+│       ├── canvas.rs                   ← Canvas WebSocket (app sync, refresh events)
+│       ├── entities.rs                 ← Memory REST (the app saves by hand)
+│       ├── mcp.rs                      ← The twelve MCP tools
 │       └── mcp_http.rs                 ← MCP endpoint (POST /mcp)
 ├── src/                                ← React + Vite frontend
 │   ├── canvas/                         ← Canvas engine, store, renderer
@@ -208,65 +208,48 @@ Commits belong to the developer, not to the tool.
 
 ## Architecture — key decisions
 
-### Canvas control (declarative)
+### Canvas
 
-The agent controls the canvas by describing **desired state**, not by issuing imperative commands.
+The app owns the canvas layout; agents never move widgets (there are no canvas MCP tools).
+`/api/v1/canvas/*` and the canvas WebSocket exist for the app's own sync and for
+`data.changed` / `agent.activity` events that refresh widgets after an agent writes.
 
-```
-Agent calls canvas_set_layout({ theme, background, widgets })
-  ↓
-elodyne-core stores as pending_layout, broadcasts via WebSocket
-  ↓
-Frontend receives set_layout message, applies diff to Zustand store
-  ↓
-Frontend sends state update back to server
-```
+### How Claude reaches Elodyne
 
-**Rule:** Never add imperative widget commands (open/close/move/resize as separate MCP tools).
-All layout control goes through `canvas_set_layout`. Only real-time events (`chat.inject`,
-`data.changed`) use `canvas_send_event`.
+Design: `docs/requirements-draft.md` §4.5. Three layers, each with one job:
 
-### MCP tools — current list
+- **Server instructions** (`INSTRUCTIONS` in `mcp_http.rs`) — the map: what Elodyne is for and
+  when to look in it. Claude Code cuts them at 4,096 characters and shows only tool *names*
+  at session start (descriptions load on demand), so keep them under 4,000 and make the
+  "when" explicit. A test enforces the size and that every tool named exists.
+- **Tools** (`mcp.rs`) — twelve actions on data: `entity_save`, `entity_find`, `entity_get`,
+  `entity_delete`, `entity_link`, `catalog_list`, `catalog_add`, `review_list`,
+  `review_resolve`, `commit_list`, `project_list`, `project_save`. Short descriptions,
+  answers as compact text (one line per item, names next to ids), errors that say how to fix
+  the call. Entity and relation *types* are data (the catalog), so a new type never needs a
+  new tool.
+- **Skills** — the step-by-step workflows (register a meeting, answer "why did X change?").
 
-```
-knowledge_search / read / save / update / link / delete / list / edges / unlink / get_tree
-project_list / create / update / delete / resolve / get_claude_md / setup_agents
-project_folder_add / project_folder_update / project_folder_remove
-module_list / module_create / module_update / module_delete
-person_list / person_upsert
-project_activity / project_git_refresh
-review_list / review_add
-learning_save / list / search / update / delete
-session_save / list / read / delete
-canvas_get_state / canvas_set_layout / canvas_send_event / canvas_open_project
-terminal_exec
-```
+Adding or changing a tool:
+1. One args struct deriving `Deserialize` + `JsonSchema` with `#[serde(deny_unknown_fields)]`
+   — it is both the schema and the parser; doc comments become the parameter descriptions
+2. A `ToolDef` entry (title, `Access::Read|Write|Destructive`, `always_load` only for the
+   most used) and a dispatch arm
+3. Prefer extending an existing tool over adding one; keep the total small
 
-Node types are `project`, `person`, `idea`, `task`, `decision` and `module`; `node_type` is
-required when saving.
+### Memory model
 
-### Project folders and modules
-
-Design: `docs/design/phase-1-project-foundations.md`.
-
-- **Folders (roots)** live in the project node's `properties.roots`; `properties.path` is kept
-  in sync with the primary root. Code lives only in the primary root; other roots hold
-  documents. Elodyne never writes into a root. Validation rules: `project_roots.rs`.
-- **Modules** are `node_type = 'module'` nodes. Membership is the `module_ids` array on any
-  node/task (many-to-many) — always resolve refs with `ModuleStore::resolve_module_refs`
-  (same-project check). Module ↔ module relations are `part_of` (DAG, cycle-checked in
-  `create_link`) and `uses` links. Moving a node/task to another project clears its modules.
-- **People**: `node_type = 'person'`, no project. `author_id` (who decided/did it) is
-  separate from `created_by`/`created_by_name` (who recorded it). Resolve write refs with
-  `PersonStore::resolve_author` (auto-creates unknown names) and filter refs with
-  `PersonStore::find` (never creates). UI-created nodes/tasks default to the self person;
-  agent-created ones stay unknown unless `author` is given. `maintains` links start at a person.
-
-Adding a new MCP tool requires:
-1. A schema struct in `mcp.rs` (with `#[allow(dead_code)]`)
-2. A `ToolDef` entry in `TOOL_DEFS`
-3. A dispatch arm in `dispatch()`
-4. Clear description so the LLM knows when to use it
+- Everything is an **entity** (`entity_store.rs`): kind + optional subtype from the catalog
+  (`catalog.rs`), title, summary, `fields`, origin, `confirmed`/`suggested`. Relations live in
+  `entity_relation` and are checked against the catalog's allowed kind pairs.
+- **People** are entities with identities (emails, aliases) in `person_identity`
+  (`person_store.rs`); identities move between people instead of merging records.
+- **Components** are entities anchored to files by globs (`component_store.rs`); which
+  components a commit touched is computed from its files when commits are read.
+- **Commits** live in `activity_event`; their author is computed from the email. Links from an
+  entity to a commit are optional (`commit:<sha>` refs).
+- **Folders (roots)** live on the project; code only in the primary root. Elodyne never writes
+  into a root. Validation rules: `project_roots.rs`.
 
 ### WebSocket protocol (canvas)
 
@@ -288,7 +271,6 @@ Adding a new MCP tool requires:
 Adding a new widget type requires:
 1. A widget component in `src/widgets/<type>/`
 2. Registration in `src/widgets/index.ts`
-3. Update the MCP tool description in `mcp.rs` to include the new type
 
 ### Backgrounds
 
@@ -347,7 +329,7 @@ Adding a new widget type requires:
 ## What NOT to do
 
 - Do NOT add frontend-specific code to `elodyne-core`
-- Do NOT add imperative canvas commands — use declarative `canvas_set_layout`
+- Do NOT give agents canvas tools — the app owns the layout
 - Do NOT use `.unwrap()` in library code
 - Do NOT hardcode ports, paths, or URLs
 - Do NOT create new crates without explicit approval

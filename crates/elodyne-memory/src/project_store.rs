@@ -62,9 +62,13 @@ pub struct NewProject {
 
 #[derive(Debug, Default, Clone)]
 pub struct PatchProject {
-    pub name:  Option<String>,
-    pub color: Option<String>,
-    pub path:  Option<Option<String>>,
+    pub name:        Option<String>,
+    pub color:       Option<String>,
+    pub path:        Option<Option<String>>,
+    /// `Some(None)` clears it.
+    pub description: Option<Option<String>>,
+    pub stack:       Option<Option<String>>,
+    pub conventions: Option<Option<String>>,
 }
 
 /// Reference used by every tool that operates on a project.
@@ -355,7 +359,17 @@ impl ProjectStore {
     pub async fn update(&self, id: &str, patch: PatchProject) -> Result<Option<Project>, MemoryError> {
         if let Some(n) = &patch.name  { validate_name(n).map_err(map_validation)?; }
         if let Some(c) = &patch.color { validate_color(c).map_err(map_validation)?; }
+        for (field, value) in [("description", &patch.description), ("stack", &patch.stack), ("conventions", &patch.conventions)] {
+            validate_text(field, value.as_ref().and_then(Option::as_ref)).map_err(map_validation)?;
+        }
         let Some(current) = self.get(id).await? else { return Ok(None) };
+        let text = |v: Option<Option<String>>, current: Option<String>| match v {
+            Some(v) => v.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+            None => current,
+        };
+        let description = text(patch.description, current.description.clone());
+        let stack = text(patch.stack, current.stack.clone());
+        let conventions = text(patch.conventions, current.conventions.clone());
 
         // The project path is the primary root: changing it rewrites the root list.
         let roots = match &patch.path {
@@ -373,6 +387,7 @@ impl ProjectStore {
         let mut res = self.db
             .query(format!(
                 "UPDATE type::thing('project', $id) SET name = $name, color = $color, roots = $roots,
+                    description = $description, stack = $stack, conventions = $conventions,
                     updated_at = time::now() RETURN NONE;
                  {SELECT_PROJECT} WHERE id = type::thing('project', $id)"
             ))
@@ -380,6 +395,9 @@ impl ProjectStore {
             .bind(("name", patch.name.map_or(current.name, |n| n.trim().to_string())))
             .bind(("color", patch.color.unwrap_or(current.color)))
             .bind(("roots", roots_val))
+            .bind(("description", description))
+            .bind(("stack", stack))
+            .bind(("conventions", conventions))
             .await
             .and_then(surrealdb::Response::check)
             .map_err(|e| storage("projects update failed", e))?;

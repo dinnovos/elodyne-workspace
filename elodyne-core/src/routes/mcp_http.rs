@@ -341,87 +341,43 @@ async fn tools_call(state: &AppState, id: Value, params: &Value, era: Era) -> Re
 // Agent instructions (delivered by initialize and server/discover)
 // ---------------------------------------------------------------------------
 
-const ELODYNE_INSTRUCTIONS_BASE: &str = "\
-You are connected to Elodyne — the user's personal AI workspace running on their desktop.\n\
-\n\
-## CRITICAL: Elodyne memory ≠ your context window\n\
-\n\
-Elodyne memory is the user's PERSISTENT long-term knowledge base, stored outside this conversation.\n\
-Your context window is temporary — it disappears when the session ends.\n\
-When the user says 'mi memoria', 'mi cerebro', 'Elodyne', 'my memory', 'my brain' — they ALWAYS\n\
-mean Elodyne's knowledge_* tools, never your internal context. Never answer 'I don't have that in\n\
-my memory' — search Elodyne first with knowledge_search before saying you don't know.\n\
-\n\
-## knowledge_* = the user's brain and long-term memory\n\
-\n\
-Trigger phrases → action (Spanish and English, fire without being asked explicitly):\n\
-\n\
-SAVE:\n\
-  \"guarda esto en mi memoria / cerebro / Elodyne\"   → knowledge_search → knowledge_save (update if exists)\n\
-  \"guarda esto\" / \"recuerda esto\" / \"anota esto\"    → knowledge_search → knowledge_save (update if exists)\n\
-  \"add X to my memory / elodyne\"                    → knowledge_search → knowledge_save (update if exists)\n\
-  \"remember that...\" / \"store this...\"              → knowledge_search → knowledge_save (update if exists)\n\
-  \"actualiza mi memoria con...\"                     → knowledge_search → knowledge_read → knowledge_update\n\
-  \"update my memory / elodyne with...\"              → knowledge_search → knowledge_read → knowledge_update\n\
-\n\
-SEARCH:\n\
-  \"busca en mi memoria / cerebro / Elodyne sobre X\" → knowledge_search (+ knowledge_read for full content)\n\
-  \"qué sé / qué tengo sobre X?\"                    → knowledge_search (+ knowledge_read for full content)\n\
-  \"what do I know about X?\"                         → knowledge_search (+ knowledge_read for full content)\n\
-\n\
-RESEARCH + SAVE (two-step — research first, then persist):\n\
-  \"investiga X y guárdalo en mi memoria\"            → [research the topic thoroughly] → knowledge_search → knowledge_save\n\
-  \"research X and save it to my memory / Elodyne\"   → [research the topic thoroughly] → knowledge_search → knowledge_save\n\
-  Rule: synthesize the findings into a coherent summary BEFORE saving. Do not dump raw search results.\n\
-  If a node already exists, prefer knowledge_update over creating a duplicate.\n\
-  node_type is required: decision (something decided), task (work to do), person, or idea for\n\
-  anything else worth keeping, including research findings.\n\
-\n\
-DELETE / LINK:\n\
-  \"elimina X de mi memoria\" / \"borra X de Elodyne\" → knowledge_search → knowledge_delete\n\
-  \"conecta A con B en mi memoria\"                   → knowledge_link\n\
-  \"desconecta A de B\"                               → knowledge_edges → knowledge_unlink\n\
-  \"muéstrame todo con tag X\" / \"show everything tagged X\" → knowledge_list (tag filter)\n\
-\n\
-The detailed workflow for each tool (when to search first, how to merge, etc.) is in each tool's own description.\n\
-\n\
-## canvas_* = the user's desktop workspace\n\
-\n\
-Always call canvas_get_state before canvas_set_layout to avoid closing widgets the user has open.\n\
-Use canvas_send_event 'chat.inject' to proactively surface information without changing the layout.\n\
-\n\
-The detailed parameters, widget types, themes, and backgrounds are in each tool's own description.\n\
-";
+/// What Claude reads about Elodyne at the start of every session, next to the tool names
+/// only (tool descriptions load on demand). Claude Code cuts server instructions at 4,096
+/// characters, so this stays well under: the map, not the manual. Workflows live in skills.
+const INSTRUCTIONS: &str = "\
+Elodyne is the user's memory of each project: decisions and why they were taken, tasks, \
+requirements, errors, ideas, open questions, lessons, people, components (modules, screens, \
+classes) and the sources they came from (meetings, emails, documents, conversations), all \
+connected to each other and to the project's git commits. It does not replace the project's \
+files: it remembers what the files and git do not say.
 
-/// How to answer questions about a project and how to keep its map current. Delivered on
-/// connect so it works in every project, including those where the Claude Code hooks could not
-/// be installed (a project that versions its `.claude/settings.local.json`).
-///
-/// Written as trigger phrases like the memory guide: a plain request such as "registra esta
-/// decisión" was answered with a chat summary because nothing told the agent that the project
-/// map lives in Elodyne.
-const PROJECT_MAP_GUIDE: &str = "\
-## The project map: decisions, activity and the review inbox\n\
-\n\
-When the user talks about what was decided, who did what or what changed, the answer lives in\n\
-Elodyne, even if they never say \"Elodyne\". Trigger phrases (Spanish and English) → action:\n\
-\n\
-  \"decidimos que...\", \"registra esta decisión\", \"we decided...\"\n\
-      → knowledge_search first (no duplicates), then knowledge_save node_type=decision\n\
-        (+ rationale, author, modules).\n\
-  \"qué hizo X / el equipo esta semana\", \"quién está en qué\", \"what did the team do\"\n\
-      → project_activity (everyone's git history).\n\
-  \"qué cambió desde...\", \"qué falta por revisar\"\n\
-      → project_activity plus review_list.\n\
-  Not sure where something belongs → review_add, never guess it into the map.\n\
-\n\
-IMPORTANT: when Elodyne is connected, record decisions THERE. Do not only describe them in the\n\
-chat or write a .md file. Say what you saved.\n\
-\n";
+When to use it, even if the user never says \"Elodyne\":
+- Questions about why, who, when or what was agreed (\"¿por qué se cambió X?\", \"¿quién \
+decidió Y?\", \"qué acordamos sobre Z\", \"who worked on the login screen\"): look in Elodyne \
+before answering. entity_find, then entity_get with depth 2 to follow the chain to the reason, \
+the source, the people and the commits. Say what you found, or that nothing is recorded.
+- The user asks to save, record or organise something (\"guarda esto en Elodyne\", \"registra \
+esta decisión\", \"hoy tuvimos una reunión, aquí están las notas\"): save the source first, then \
+one entity per decision, task, error, idea or question in it, each linked to the source \
+(came_from) and to the people and components involved.
+- During normal work, save on your own only what is clearly worth keeping and that the code \
+will not show later: a decision with its reason, a lesson learned the hard way. Not routine \
+changes, not what git already records.
+
+Rules:
+- Pass project = the folder you are working in.
+- Search before saving; update an existing entity instead of creating a near-duplicate.
+- Clear and stated by the user: save it directly. Not sure what it is, where it belongs or \
+whether it is right: save it with doubt (your question for the user); it waits in the review \
+inbox. Never guess something into the memory.
+- Keep the user's words for decisions and agreements; put the reason in fields.rationale and \
+the date in occurred_at.
+- Never edit the project's own files to record any of this.
+- After saving, tell the user in one line per item what you saved.";
 
 /// The instructions an agent receives when it connects.
 fn elodyne_instructions() -> String {
-    format!("{ELODYNE_INSTRUCTIONS_BASE}\n{PROJECT_MAP_GUIDE}{}\n", crate::agent_config::PROJECT_MAP_RULES)
+    INSTRUCTIONS.to_string()
 }
 
 #[cfg(test)]
@@ -429,17 +385,21 @@ mod instruction_tests {
     use super::elodyne_instructions;
 
     #[test]
-    fn an_agent_is_told_how_to_use_the_project_map_on_connect() {
+    fn the_instructions_fit_and_name_only_existing_tools() {
         let text = elodyne_instructions();
-        for tool in ["knowledge_save", "project_activity", "review_add", "review_list"] {
+        assert!(text.chars().count() < 4_000, "Claude Code cuts instructions at 4,096 characters ({})", text.chars().count());
+        for tool in ["entity_find", "entity_get"] {
             assert!(text.contains(tool), "the instructions never mention {tool}");
         }
-        assert!(text.contains("Never edit the project's own documents"), "the no-write rule travels too");
-        assert!(text.contains("Elodyne memory"), "the original memory guide is still there");
-        assert!(text.contains("registra esta decisión"), "recording a decision is a trigger phrase");
-        assert!(text.contains("record decisions THERE"), "told to record in Elodyne, not just chat");
-        assert!(!text.contains("goal_"), "no tool that no longer exists is mentioned");
-        assert!(!text.contains("kanban_"), "no tool that no longer exists is mentioned");
+        let names: Vec<String> = crate::routes::mcp::tools_list_value()["tools"].as_array().unwrap()
+            .iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            if word.contains('_') && ["entity_", "review_", "commit_", "project_", "catalog_"].iter().any(|p| word.starts_with(p)) {
+                assert!(names.iter().any(|n| n == word), "the instructions name a tool that does not exist: {word}");
+            }
+        }
+        assert!(text.contains("registra esta decisión"), "Spanish requests are recognised");
+        assert!(text.contains("Never edit the project's own files"), "the no-write rule travels");
     }
 }
 

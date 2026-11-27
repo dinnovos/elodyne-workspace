@@ -38,13 +38,7 @@ const MCP_SERVER_NAME: &str = "elodyne";
 // Result type
 // ---------------------------------------------------------------------------
 
-pub struct GeneratedFile {
-    pub relative_path: String,
-    pub content:       String,
-}
-
 pub struct SetupResult {
-    pub generated:     Vec<GeneratedFile>,
     pub written:       Vec<String>,
     pub write_errors:  Vec<String>,
     /// Things deliberately not done, with the reason (not errors).
@@ -55,14 +49,10 @@ pub struct SetupResult {
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Generate the Claude Code config for a project and, when `project.path` is set, install it
-/// (merged, never overwriting anything that isn't Elodyne's).
+/// Installs Elodyne's Claude Code config in the project's folder (merged, never overwriting
+/// anything that isn't Elodyne's) and registers the MCP server for that folder.
 pub async fn setup_agents(project: &Project, server_url: &str) -> SetupResult {
     let hooks = build_hook_config(project, server_url);
-    let generated = vec![GeneratedFile {
-        relative_path: CLAUDE_LOCAL_SETTINGS_PATH.to_string(),
-        content:       serde_json::to_string_pretty(&hooks).unwrap_or_default(),
-    }];
 
     let mut written:      Vec<String> = Vec::new();
     let mut write_errors: Vec<String> = Vec::new();
@@ -85,7 +75,7 @@ pub async fn setup_agents(project: &Project, server_url: &str) -> SetupResult {
         }
     }
 
-    SetupResult { generated, written, write_errors, skipped }
+    SetupResult { written, write_errors, skipped }
 }
 
 /// Elodyne's hook configuration for Claude Code: `{ "hooks": { <event>: [group] } }`.
@@ -95,82 +85,9 @@ pub fn build_hook_config(project: &Project, server_url: &str) -> Value {
     json!({ "hooks": { "SessionStart": group(&start_cmd) } })
 }
 
-/// How Claude helps keep the project map current. Sent at every session start and included in
-/// the generated CLAUDE.md. Every rule here is a guard against a noisy or wrong map, and none
-/// of them asks Claude to edit the project's own files — Elodyne keeps the map.
-pub const PROJECT_MAP_RULES: &str = "Keeping the project map (part of normal work; nobody has to ask):
-- Search before adding (knowledge_search, module_list, review_list). Never duplicate.
-- A decision made in conversation -> knowledge_save node_type=\"decision\" with properties.rationale, `author` (who decided; \"self\" for the user) and `modules`.
-- Something real that nobody recorded (a feature, a component, a constraint) -> knowledge_save with `modules` and `links`.
-- NOT sure where something belongs or what it means -> review_add (pass node_id and your best guess). Never guess it into the map: the user confirms in one click.
-- Never edit the project's own documents or config to do any of this. If a document looks stale, say so (review_add); the user decides.";
-
-/// Generate the CLAUDE.md context file for a project.
-pub fn build_context_file(
-    project:    &Project,
-    lessons:    &[Entity],
-    decisions:  &[Entity],
-    server_url: &str,
-) -> String {
-    let slug = slugify(&project.name);
-
-    let mut sections: Vec<String> = Vec::new();
-
-    // Header
-    let agent_label = "Claude Code";
-    sections.push(format!(
-        "# Elodyne Integration — {}\n\n\
-         This project is connected to **Elodyne** (AI workspace at `{server_url}`).\n\
-         Tools are available via MCP. The session-start hook injects project context automatically.",
-        agent_label,
-    ));
-
-    // Project metadata
-    let meta = format!("## Project\n- **Name**: {}\n- **project_id**: `{}`", sanitize_md(&project.name), project.id);
-    sections.push(meta);
-
-    // Lessons and active decisions
-    let memory = format_memory(lessons, decisions);
-    if !memory.is_empty() {
-        sections.push(memory);
-    }
-
-    // Session startup
-    sections.push(format!(
-        "## Session startup\n\n\
-         1. `project_id` is `{}` — use it in canvas calls.\n\
-         2. Pick a unique `agent_id` for this session (e.g. `claude-{slug}-XXXX`).",
-        project.id,
-    ));
-
-    // Workflow
-    sections.push(
-        "## Workflow\n\n\
-         | Step | Action |\n\
-         |------|--------|\n\
-         | Search knowledge | `knowledge_search(query)` |"
-            .to_string(),
-    );
-
-    sections.push(format!("## Project map
-
-{PROJECT_MAP_RULES}"));
-
-    // Visual feedback
-    sections.push(format!(
-        "## Visual feedback\n\n\
-         For any operation > 2 seconds:\n\
-         ```\n\
-         canvas_send_event\n\
-           event_type: \"agent.thinking\"\n\
-           payload: {{ agent_name: \"{agent_label}\", thinking: true, project_id: \"{pid}\" }}\n\
-         ```\n\
-         Send `thinking: false` when done.",
-        agent_label = agent_label,
-        pid = project.id,
-    ));
-
-    sections.join("\n\n---\n\n")
+/// The URL Claude Code uses to reach this server.
+pub fn server_url(port: u16) -> String {
+    std::env::var("ELODYNE_SERVER_URL").unwrap_or_else(|_| format!("http://localhost:{port}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -221,9 +138,6 @@ fn build_session_start_cmd(project: &Project, server_url: &str) -> String {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const MAX_ITEMS_PER_GROUP: usize = 10;
-const MAX_MEMORY_CHARS: usize = 20_000;
-
 /// The project's active entities of one kind (lessons also include the global ones), newest first.
 pub async fn active_entities(state: &crate::state::AppState, project_id: &str, kind: &str) -> Result<Vec<Entity>, MemoryError> {
     state.entities.list(EntityFilter {
@@ -264,58 +178,6 @@ pub const LESSON_GROUPS: [(&str, &str); 4] = [
     ("error_fix",  "Known errors"),
     ("gotcha",     "Gotchas"),
 ];
-
-fn format_memory(lessons: &[Entity], decisions: &[Entity]) -> String {
-    let mut sections: Vec<String> = Vec::new();
-
-    for (subtype, heading) in LESSON_GROUPS {
-        let items: Vec<String> = lessons.iter()
-            .filter(|l| l.subtype.as_deref() == Some(subtype))
-            .take(MAX_ITEMS_PER_GROUP)
-            .map(memory_line)
-            .collect();
-        if !items.is_empty() {
-            sections.push(format!("## {heading}\n\n{}", items.join("\n")));
-        }
-    }
-
-    if !decisions.is_empty() {
-        let items: Vec<String> = decisions.iter().take(MAX_ITEMS_PER_GROUP).map(memory_line).collect();
-        sections.push(format!("## Key Decisions\n\n{}", items.join("\n")));
-    }
-
-    let out = sections.join("\n\n");
-    if out.len() > MAX_MEMORY_CHARS {
-        out.chars().take(MAX_MEMORY_CHARS).collect()
-    } else {
-        out
-    }
-}
-
-fn sanitize_md(name: &str) -> String {
-    name.replace('`', "'").replace('[', "(").replace(']', ")")
-}
-
-fn slugify(name: &str) -> String {
-    let raw: String = name.to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '-' })
-        .collect();
-
-    // Collapse consecutive dashes and trim from ends.
-    let mut result = String::with_capacity(raw.len());
-    let mut prev_dash = false;
-    for c in raw.chars() {
-        if c == '-' {
-            if !prev_dash { result.push(c); }
-            prev_dash = true;
-        } else {
-            result.push(c);
-            prev_dash = false;
-        }
-    }
-    result.trim_matches('-').to_string()
-}
 
 // ---------------------------------------------------------------------------
 // Installing into the project (merge, never overwrite)

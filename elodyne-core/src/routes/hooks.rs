@@ -164,10 +164,7 @@ fn build_briefing(
         sections.push(format!("[REVIEW INBOX] {open_reviews} item(s) waiting for the user"));
     }
 
-    let mut out = sections.join("\n\n");
-    out.push_str("\n\n");
-    out.push_str(&format!("[PROJECT MAP]\n{}", crate::agent_config::PROJECT_MAP_RULES));
-    out
+    sections.join("\n\n")
 }
 
 /// The first line of the summary, or the title when there is none; capped at 160 chars.

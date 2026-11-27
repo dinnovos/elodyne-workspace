@@ -4,16 +4,17 @@
 //   POST /api/v1/reviews/{id}/resolve   {"action": "accept" | "dismiss", ...}
 //
 // Accepting applies the decision with the real stores:
-//   placement    → connects the entity to components ({"component_ids"}; defaults to the suggestion);
+//   placement    → confirms the entity when it was saved as a doubt, and connects it to
+//                  components ({"component_ids"}; defaults to the suggestion);
 //   question     → just closes it.
-// Dismissing only closes the item.
+// Dismissing closes the item; a doubtful entity it was about is archived.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use serde::Deserialize;
 
-use elodyne_memory::{Confirmation, MemoryError, NewRelation, ReviewItem, ReviewKind, ReviewState, KIND_COMMIT};
+use elodyne_memory::{Confirmation, EntityPatch, MemoryError, NewRelation, ReviewItem, ReviewKind, ReviewState, KIND_COMMIT};
 
 use crate::routes::canvas::broadcast_data_changed;
 use crate::state::AppState;
@@ -78,8 +79,26 @@ fn payload_str<'a>(item: &'a ReviewItem, field: &str) -> Option<&'a str> {
     item.payload.get(field).and_then(|v| v.as_str()).filter(|s| !s.is_empty())
 }
 
-/// Applies an accepted item with the real stores.
-async fn apply_accept(state: &AppState, item: &ReviewItem, body: &ResolveBody) -> Result<(), MemoryError> {
+/// What resolving an item does, shared by the app and the `review_resolve` tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewAction {
+    Accept,
+    Dismiss,
+}
+
+impl ReviewAction {
+    pub fn parse(s: &str) -> Result<Self, MemoryError> {
+        match s {
+            "accept" => Ok(Self::Accept),
+            "dismiss" => Ok(Self::Dismiss),
+            other => Err(MemoryError::Invalid(format!("invalid action '{other}'; use accept or dismiss"))),
+        }
+    }
+}
+
+/// Applies an accepted placement: the entity becomes confirmed (it was saved as a doubt) and
+/// is connected to the chosen components (by default the suggested ones).
+async fn apply_accept(state: &AppState, item: &ReviewItem, component_refs: Option<Vec<String>>) -> Result<(), MemoryError> {
     let invalid = |msg: &str| MemoryError::Invalid(msg.to_string());
     match item.kind {
         ReviewKind::Question => Ok(()),
@@ -87,17 +106,24 @@ async fn apply_accept(state: &AppState, item: &ReviewItem, body: &ResolveBody) -
             let entity_id = payload_str(item, "entity_id").ok_or_else(|| invalid("item has no entity_id"))?;
             let entity = state.entities.get(&state.user_id, entity_id).await?
                 .ok_or_else(|| MemoryError::NotFound(format!("'{entity_id}' no longer exists")))?;
-            let refs: Vec<String> = body.component_ids.clone().unwrap_or_else(|| {
+            let refs: Vec<String> = component_refs.unwrap_or_else(|| {
                 item.payload.get("suggested_component_ids")
                     .and_then(|v| v.as_array())
                     .map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_string)).collect())
                     .unwrap_or_default()
             });
-            if refs.is_empty() {
+            let doubtful = entity.confirmation == Confirmation::Suggested.as_str();
+            if refs.is_empty() && !doubtful {
                 return Err(invalid("choose a component to connect it to, or dismiss the item"));
             }
             // Resolve everything first so a bad reference changes nothing.
             let component_ids = state.components.resolve_refs(&state.user_id, &item.project_id, &refs).await?;
+            if doubtful {
+                state.entities.update(&state.user_id, &entity.id, EntityPatch {
+                    confirmation: Some(Confirmation::Confirmed),
+                    ..Default::default()
+                }).await?;
+            }
             // `affects` when the catalog allows it for this kind, otherwise a loose `related_to`.
             let affects = state.entities.catalog().relation_type("affects").await?
                 .is_some_and(|rt| rt.allows(&entity.kind, "component") && entity.kind != KIND_COMMIT);
@@ -118,39 +144,66 @@ async fn apply_accept(state: &AppState, item: &ReviewItem, body: &ResolveBody) -
     }
 }
 
+/// A dismissed doubt was wrong: the entity it was about is archived (it stays findable).
+async fn apply_dismiss(state: &AppState, item: &ReviewItem) -> Result<(), MemoryError> {
+    if item.kind != ReviewKind::Placement {
+        return Ok(());
+    }
+    let Some(entity_id) = payload_str(item, "entity_id") else { return Ok(()) };
+    let Some(entity) = state.entities.get(&state.user_id, entity_id).await? else { return Ok(()) };
+    if entity.confirmation == Confirmation::Suggested.as_str() {
+        state.entities.update(&state.user_id, &entity.id, EntityPatch {
+            status: Some("archived".to_string()),
+            ..Default::default()
+        }).await?;
+    }
+    Ok(())
+}
+
+/// Resolves an open item and tells the app. `component_refs` only matters when accepting a
+/// placement (ids or names; defaults to the suggestion).
+pub async fn resolve_item(
+    state:          &AppState,
+    id:             &str,
+    action:         ReviewAction,
+    component_refs: Option<Vec<String>>,
+) -> Result<ReviewItem, MemoryError> {
+    let item = state.reviews.get(&state.user_id, id).await?
+        .ok_or_else(|| MemoryError::NotFound(format!("review '{id}'")))?;
+    if item.state != ReviewState::Open {
+        return Err(MemoryError::Invalid("this item is already resolved".into()));
+    }
+    let new_state = match action {
+        ReviewAction::Accept => {
+            apply_accept(state, &item, component_refs).await?;
+            ReviewState::Accepted
+        }
+        ReviewAction::Dismiss => {
+            apply_dismiss(state, &item).await?;
+            ReviewState::Dismissed
+        }
+    };
+    let done = state.reviews.resolve(&state.user_id, &item.id, new_state).await?
+        .ok_or_else(|| MemoryError::Invalid("this item is already resolved".into()))?;
+    // Resolving changes the memory, not just the inbox.
+    for resource in [REVIEWS_RESOURCE, "memory"] {
+        broadcast_data_changed(&state.canvas_channel, resource);
+    }
+    Ok(done)
+}
+
 /// POST /api/v1/reviews/{id}/resolve
 pub async fn resolve(
     State(state): State<AppState>,
     Path(id):     Path<String>,
     Json(body):   Json<ResolveBody>,
 ) -> impl IntoResponse {
-    let item = match state.reviews.get(&state.user_id, &id).await {
-        Ok(Some(i)) => i,
-        Ok(None) => return not_found(&format!("review '{id}'")),
+    let action = match ReviewAction::parse(&body.action) {
+        Ok(a) => a,
         Err(e) => return error_response(&e),
     };
-    if item.state != ReviewState::Open {
-        return error_response(&MemoryError::Invalid("this item is already resolved".into()));
-    }
-    let new_state = match body.action.as_str() {
-        "accept" => ReviewState::Accepted,
-        "dismiss" => ReviewState::Dismissed,
-        other => return error_response(&MemoryError::Invalid(format!("invalid action '{other}'; use accept or dismiss"))),
-    };
-    if new_state == ReviewState::Accepted {
-        if let Err(e) = apply_accept(&state, &item, &body).await {
-            return error_response(&e);
-        }
-    }
-    match state.reviews.resolve(&state.user_id, &item.id, new_state).await {
-        Ok(Some(done)) => {
-            // Placing an entity changes the memory, not just the inbox.
-            for resource in [REVIEWS_RESOURCE, "memory"] {
-                broadcast_data_changed(&state.canvas_channel, resource);
-            }
-            Json(serde_json::json!(done)).into_response()
-        }
-        Ok(None) => error_response(&MemoryError::Invalid("this item is already resolved".into())),
+    match resolve_item(&state, &id, action, body.component_ids).await {
+        Ok(done) => Json(serde_json::json!(done)).into_response(),
         Err(e) => error_response(&e),
     }
 }
