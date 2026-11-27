@@ -317,3 +317,8 @@ it, show the owner what it does.
   (Decides whether its history can be read.)
 - How the first import of `decisions.md` should be split into entities.
 - Whether the graph visualisation comes back later (depends on section 5).
+- **Pending removal: the legacy MCP handshake.** `POST /mcp` still answers `initialize`
+  (2025-03-26 to 2025-11-25) because Claude Code runs the 2026-07-28 runtime only in some
+  sessions (it can also be forced back with `MCP_PROTOCOL_NEGOTIATION=legacy` or
+  `MCP_SDK_GENERATION=v1`). Remove the `Era::Legacy` path in `elodyne-core/src/routes/mcp_http.rs`
+  once Claude Code uses 2026-07-28 in every session; check its changelog when updating.
