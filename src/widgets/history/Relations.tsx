@@ -84,9 +84,11 @@ interface Props {
   onShowInTimeline: (entity: Entity) => void;
   /** Shows everything of a person in the timeline. */
   onShowPerson?: (personId: string) => void;
+  /** Goes to look for another thing. */
+  onSearch?: () => void;
 }
 
-export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline, onShowPerson }: Props) {
+export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline, onShowPerson, onSearch }: Props) {
   const [data, setData] = useState<Connections | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [titles, setTitles] = useState<Record<string, string>>({});
@@ -136,6 +138,7 @@ export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline, o
             {titles[id] ?? "…"}
           </span>
         ))}
+        {onSearch && <button type="button" className="hw-ghost hw-bordered" onClick={onSearch}>Buscar otra cosa</button>}
         {e?.occurred_at && (
           <button type="button" className="hw-link-button" onClick={() => onShowInTimeline(e)}>Ver su hilo en la línea de tiempo</button>
         )}

@@ -9,6 +9,7 @@ import { fetchPeople, fetchThread, type Entity, type Person, type TimelineFilter
 import { useHistory } from "./useHistory";
 import { Timeline, type Selection } from "./Timeline";
 import { Relations } from "./Relations";
+import { EntitySearch } from "./EntitySearch";
 import "../semantic-colors.css";
 import "./HistoryWidget.css";
 
@@ -28,6 +29,7 @@ export function HistoryWidget(_props: WidgetProps) {
   const [reveal, setReveal] = useState<string | null>(null);
   const [center, setCenter] = useState<string | null>(null);
   const [trail, setTrail] = useState<string[]>([]);
+  const [searching, setSearching] = useState(false);
   const data = useHistory(projectId, filters);
 
   // Typing settles before searching.
@@ -54,6 +56,7 @@ export function HistoryWidget(_props: WidgetProps) {
     setReveal(null);
     setCenter(null);
     setTrail([]);
+    setSearching(false);
     setMode("timeline");
   }, [projectId]);
 
@@ -92,6 +95,11 @@ export function HistoryWidget(_props: WidgetProps) {
     setMode("relations");
   }, []);
 
+  // Leaving the relations by the tabs ends a search that was open: coming back shows what was open.
+  useEffect(() => {
+    if (mode === "timeline") setSearching(false);
+  }, [mode]);
+
   const showRelationsTab = () => {
     if (mode === "relations") return;
     if (selection && "ref" in selection.key) openRelations(selection.id);
@@ -116,6 +124,13 @@ export function HistoryWidget(_props: WidgetProps) {
     setSelection({ id: entity.id, key: { ref: entity.id }, title: entity.title });
     setReveal(entity.id);
     setMode("timeline");
+  };
+
+  /** Opens what was chosen in the search; where the user was stays one step back. */
+  const pickFromSearch = (id: string) => {
+    if (center && center !== id) setTrail(t => [...t, center]);
+    setCenter(id);
+    setSearching(false);
   };
 
   /** Everything of one person: the timeline, filtered to them. */
@@ -174,10 +189,13 @@ export function HistoryWidget(_props: WidgetProps) {
           onSelect={setSelection}
           onOpenRelations={openRelations}
         />
-      ) : center ? (
-        <Relations centerId={center} trail={trail} onOpen={recenter} onBack={back} onShowInTimeline={showInTimeline} onShowPerson={showPerson} />
+      ) : center && !searching ? (
+        <Relations
+          centerId={center} trail={trail} onOpen={recenter} onBack={back} onShowInTimeline={showInTimeline}
+          onShowPerson={showPerson} onSearch={() => setSearching(true)}
+        />
       ) : (
-        <div className="hw-empty">Elige algo en la línea de tiempo y pulsa "Ver relaciones" para ver cómo se conecta con el resto.</div>
+        <EntitySearch projectId={projectId} onPick={pickFromSearch} onClose={center ? () => setSearching(false) : undefined} />
       )}
     </div>
   );

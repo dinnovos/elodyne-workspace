@@ -287,3 +287,18 @@ describe("the date of the thing in the middle", () => {
   });
 });
 
+describe("going to look for another thing", () => {
+  it("offers it only where somebody can handle it", async () => {
+    fetchConnections.mockResolvedValue(connections([]));
+    const onSearch = vi.fn();
+    const first = render(<Relations centerId={center.id} trail={[]} onOpen={noop} onBack={noop} onShowInTimeline={noop} onSearch={onSearch} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Buscar otra cosa" }));
+    expect(onSearch).toHaveBeenCalledOnce();
+    first.unmount();
+
+    show();
+    await screen.findAllByText("Asignación por zona");
+    expect(screen.queryByRole("button", { name: "Buscar otra cosa" })).toBeNull();
+  });
+});
+

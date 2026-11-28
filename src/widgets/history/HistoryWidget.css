@@ -427,6 +427,30 @@ button.hw-node:hover { border-color: var(--accent-border); background: var(--bg-
   color: var(--text-primary);
 }
 
+/* Search for any entity */
+.hw-search-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 0 14px 12px; }
+.hw-search-head { display: flex; align-items: center; gap: 8px; }
+.hw-search-filters { padding: 0; }
+.hw-results { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.hw-result {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 9px;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.hw-result:hover, .hw-result:focus-visible { background: var(--bg-hover); }
+.hw-result .hw-kind { width: 96px; flex-shrink: 0; }
+.hw-result-title { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+.hw-result-sub { margin-left: auto; font-size: 12px; text-align: right; flex-shrink: 1; min-width: 0; }
+
 /* Narrow widget: columns stack. */
 @container (max-width: 640px) {
   .hw-rel-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }

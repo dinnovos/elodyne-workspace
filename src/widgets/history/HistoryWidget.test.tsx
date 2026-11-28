@@ -11,7 +11,7 @@ vi.mock("./api", async importOriginal => {
   return {
     ...real,
     fetchTimeline: vi.fn(), fetchSummary: vi.fn(), fetchThread: vi.fn(), fetchConnections: vi.fn(), fetchPeople: vi.fn(),
-    fetchDetail: vi.fn(),
+    fetchDetail: vi.fn(), searchEntities: vi.fn(),
   };
 });
 
@@ -26,6 +26,7 @@ const fetchThread = vi.mocked(api.fetchThread);
 const fetchConnections = vi.mocked(api.fetchConnections);
 const fetchPeople = vi.mocked(api.fetchPeople);
 const fetchDetail = vi.mocked(api.fetchDetail);
+const searchEntities = vi.mocked(api.searchEntities);
 
 const A = entityItem("a", "Asignación por zona", "2026-11-10T16:15:00+00:00");
 const B = entityItem("b", "Reunión con operaciones", "2026-11-10T15:00:00+00:00", { kind: "source", subtype: "meeting" });
@@ -41,7 +42,8 @@ const click = async (name: string | RegExp) => {
 beforeEach(() => {
   vi.useFakeTimers();
   project.id = "p1";
-  for (const f of [fetchTimeline, fetchSummary, fetchThread, fetchConnections, fetchPeople, fetchDetail]) f.mockReset();
+  for (const f of [fetchTimeline, fetchSummary, fetchThread, fetchConnections, fetchPeople, fetchDetail, searchEntities]) f.mockReset();
+  searchEntities.mockResolvedValue({ items: [entity("ana", "Ana Ruiz", null, { kind: "person" })], truncated: false });
   fetchDetail.mockResolvedValue(detail());
   fetchTimeline.mockResolvedValue(page([A, B, C]));
   fetchSummary.mockResolvedValue(summary());
@@ -70,13 +72,15 @@ describe("opening", () => {
     expect(screen.getByRole("button", { name: "Relaciones" }).getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("explains the relations view when nothing is selected, and asks the server nothing", async () => {
+  it("offers to search for what to look at when nothing is selected, instead of an empty screen", async () => {
     mount();
     await flush();
     await click("Relaciones");
-    screen.getByText(/Elige algo en la línea de tiempo/);
+    screen.getByPlaceholderText("Buscar una persona, un componente, una lección…");
+    expect(searchEntities).toHaveBeenCalledWith("p1", "", null);
+    screen.getByRole("button", { name: /Ana Ruiz/ });
     expect(fetchConnections).not.toHaveBeenCalled();
-    expect(screen.queryByRole("searchbox")).toBeNull(); // search belongs to the timeline
+    expect(screen.queryByPlaceholderText("Buscar decisiones, reuniones, commits…")).toBeNull(); // that box is the timeline's
   });
 });
 
@@ -287,5 +291,99 @@ describe("from a person's detail to the timeline", () => {
     expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: ana, q: "" });
     expect(screen.getByRole("button", { name: "Ana Ruiz" }).getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector(".hw-thread")).toBeNull();
+  });
+});
+
+describe("finding something to open", () => {
+  const placeholder = "Buscar una persona, un componente, una lección…";
+
+  it("opens what was found with its relations and its detail", async () => {
+    fetchConnections.mockImplementation(async id => ({ entity: { ...entity("x", "Ana Ruiz", null, { kind: "person" }), id }, connections: [], truncated: false }));
+    mount();
+    await flush();
+    await click("Relaciones");
+    await click(/Ana Ruiz/);
+    expect(fetchConnections).toHaveBeenCalledWith("entity:ana");
+    expect(fetchDetail).toHaveBeenCalledWith("entity:ana");
+    expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
+  });
+
+  it("can be searched again from what is open, and cancelled to stay where it was", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Ver relaciones");
+    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+
+    await click("Buscar otra cosa");
+    screen.getByPlaceholderText(placeholder);
+    await click("Cancelar");
+    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+  });
+
+  it("leaves the thing it came from one step back, so Atrás returns to it", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Ver relaciones");
+    await click("Buscar otra cosa");
+    await click(/Ana Ruiz/);
+    expect(fetchConnections).toHaveBeenLastCalledWith("entity:ana");
+    await click("← Atrás");
+    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+  });
+
+  it("closes when the project changes, with nothing of the old search left", async () => {
+    const view = mount();
+    await flush();
+    await click("Relaciones");
+    screen.getByPlaceholderText(placeholder);
+    project.id = "p2";
+    view.rerender(<HistoryWidget id="w1" config={{}} />);
+    await flush();
+    expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
+    expect(screen.getByRole("button", { name: "Línea de tiempo" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("has nothing to cancel back to when there is nothing open, and something when there is", async () => {
+    mount();
+    await flush();
+    await click("Relaciones");
+    expect(screen.queryByRole("button", { name: "Cancelar" })).toBeNull();
+
+    await click(/Ana Ruiz/);
+    await click("Buscar otra cosa");
+    screen.getByRole("button", { name: "Cancelar" });
+  });
+
+  it("does not show a forgotten search when something is opened from the timeline afterwards", async () => {
+    fetchConnections.mockImplementation(async id => ({ entity: { ...entity("x", "Lo que se abre", "2026-11-10T16:15:00+00:00"), id }, connections: [], truncated: false }));
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Ver relaciones");
+    await click("Buscar otra cosa");
+    screen.getByPlaceholderText(placeholder);
+
+    // Leaves by the tab, picks something else in the timeline and opens its relations.
+    await click("Línea de tiempo");
+    await click(/Asignación manual/);
+    await click("Ver relaciones");
+    expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
+    expect(document.querySelector(".hw-center-title")).not.toBeNull();
+  });
+
+  it("shows what was open, not the search, when coming back to the tab", async () => {
+    mount();
+    await flush();
+    await click(/Asignación por zona/);
+    await click("Ver relaciones");
+    await click("Buscar otra cosa");
+    await click("Línea de tiempo");
+    // Nothing is selected any more, so coming back by the tab is not "open this one": it is just coming back.
+    await click("Quitar hilo");
+    await click("Relaciones");
+    expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
+    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
   });
 });

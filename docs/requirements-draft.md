@@ -245,9 +245,10 @@ folder), `canvas_open_project`,
      how they are known (emails, aliases); for a component, the folders it lives in; for either,
      the latest ten commits (computed from emails or files) and, for a person, a button that shows
      everything of theirs in the timeline; and the **full text on request** (it can be a whole
-     meeting's minutes, so no list carries it). Everything is shown as plain text. Not yet: opening
-     any entity by searching for it (people, components and lessons are reached only from a
-     neighbour), a component filter in the timeline, or editing from the detail.
+     meeting's minutes, so no list carries it). Everything is shown as plain text. Anything can
+     also be opened by **searching** in the Relations tab (name first, then alias, email,
+     summary and, from three letters, the full text; narrowed by kind; Enter opens the first).
+     Not yet: a component filter in the timeline, or editing from the detail.
    - **Live**: while open, what Claude saves appears by itself (marked new for a few
      seconds) and new commits are read every few minutes.
    - New project desktops open with the Terminal and the History side by side.

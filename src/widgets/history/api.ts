@@ -96,6 +96,21 @@ export interface EntityDetail {
   content_chars: number;
 }
 
+export interface SearchResult {
+  items: Entity[];
+  /** There were more than it shows. */
+  truncated: boolean;
+}
+
+/** Any entity of the project (and the global ones: people...) by name, alias, email, summary or text.
+ *  With nothing typed, the latest changed. `kind` narrows it to one type. */
+export function searchEntities(projectId: string, text: string, kind: string | null): Promise<SearchResult> {
+  const params: Record<string, string> = {};
+  if (text.trim()) params.q = text.trim();
+  if (kind) params.kind = kind;
+  return apiGet<SearchResult>(`/api/v1/projects/${encodeURIComponent(projectId)}/entities`, params);
+}
+
 export function fetchDetail(id: string): Promise<EntityDetail> {
   return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/detail`);
 }
