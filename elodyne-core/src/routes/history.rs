@@ -6,6 +6,9 @@
 //   GET /api/v1/thread?ref=entity:<id>           everything connected to one thing (or to
 //   GET /api/v1/thread?shas=<sha>,<sha>          a group of commits), up to three hops
 //   GET /api/v1/entities/{id}/connections        one entity and what it connects to
+//   GET /api/v1/entities/{id}/detail             what else it is: its own fields, a person's emails,
+//                                                a component's folders, the latest commits of either
+//   GET /api/v1/entities/{id}/content            its full text, which no other route carries
 //
 // The timeline orders by when a fact happened (`occurred_at`), never by when it was saved;
 // entities with no date are listed apart by the summary. People, components and lessons are not
@@ -677,6 +680,110 @@ pub async fn connections(State(state): State<AppState>, Path(id): Path<String>) 
     })).into_response()
 }
 
+// ---------------------------------------------------------------------------
+// Detail
+// ---------------------------------------------------------------------------
+
+/// Commits shown for a person or a component.
+const DETAIL_COMMITS: usize = 10;
+
+#[derive(Debug, Serialize)]
+struct PersonDetail {
+    emails:  Vec<String>,
+    aliases: Vec<String>,
+    is_self: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct AnchorDetail {
+    /// The folder's name (its label), not its id.
+    folder: String,
+    glob:   String,
+    symbol: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct DetailCommit {
+    sha:         String,
+    title:       String,
+    author:      String,
+    occurred_at: String,
+    files_total: usize,
+}
+
+/// GET /api/v1/entities/{id}/detail
+pub async fn detail(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let uid = &state.user_id;
+    let entity = match state.entities.get(uid, &id).await {
+        Ok(Some(e)) => e,
+        Ok(None) => return error(StatusCode::NOT_FOUND, &format!("entity '{id}' not found")),
+        Err(e) => return memory_error(&e),
+    };
+    let project = match &entity.project_id {
+        Some(pid) => state.projects.get(pid).await.ok().flatten(),
+        None => None,
+    };
+
+    // The entity's own fields, without the ones the stores keep for themselves.
+    let fields: serde_json::Map<String, serde_json::Value> = entity.fields.as_object().into_iter().flatten()
+        .filter(|(k, _)| !crate::routes::mcp::INTERNAL_FIELDS.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone())).collect();
+
+    let person = if entity.kind == "person" {
+        match state.people.get(uid, &entity.id).await {
+            Ok(p) => p.map(|p| PersonDetail { emails: p.emails, aliases: p.aliases, is_self: p.is_self }),
+            Err(e) => return memory_error(&e),
+        }
+    } else {
+        None
+    };
+
+    let anchors: Option<Vec<AnchorDetail>> = if entity.kind == "component" {
+        match state.components.get(uid, &entity.id).await {
+            Ok(component) => component.map(|c| c.anchors.into_iter().map(|a| AnchorDetail {
+                folder: project.as_ref()
+                    .and_then(|p| p.roots.iter().find(|r| r.id == a.root))
+                    .map_or(a.root.clone(), |r| r.label.clone()),
+                glob: a.glob,
+                symbol: a.symbol,
+            }).collect()),
+            Err(e) => return memory_error(&e),
+        }
+    } else {
+        None
+    };
+
+    let commits = match crate::routes::mcp::recent_commit_events(&state, &entity, DETAIL_COMMITS).await {
+        Ok(events) => events,
+        Err(e) => return internal(&e),
+    };
+    let by_email = state.people.by_email(uid).await.unwrap_or_default();
+    let commits: Vec<DetailCommit> = commits.into_iter().map(|e| DetailCommit {
+        author: by_email.get(&e.author_email.to_lowercase()).map_or(e.author_name.clone(), |p| p.name.clone()),
+        sha: e.sha, title: e.title, occurred_at: e.occurred_at, files_total: e.files_total,
+    }).collect();
+
+    let content_chars = entity.content.as_deref().map_or(0, |c| c.chars().count());
+    Json(serde_json::json!({
+        "entity": light(entity),
+        "project_name": project.map(|p| p.name),
+        "fields": fields,
+        "person": person,
+        "anchors": anchors,
+        "commits": commits,
+        "content_chars": content_chars,
+    })).into_response()
+}
+
+/// GET /api/v1/entities/{id}/content
+pub async fn content(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.entities.get(&state.user_id, &id).await {
+        Ok(Some(e)) => Json(serde_json::json!({ "content": e.content })).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, &format!("entity '{id}' not found")),
+        Err(e) => memory_error(&e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -805,5 +912,148 @@ mod tests {
         let e = light(e);
         assert!(e.content.is_none() && e.agent_context.is_none());
         assert_eq!(e.title, "2026-11-20T10:00:00+00:00");
+    }
+
+    // ---- the detail of one entity ----
+
+    use elodyne_memory::{Anchor, Confirmation, CreateOutcome, NewActivityEvent, NewComponent, NewEntity, NewProject, PersonUpsert};
+    use tempfile::TempDir;
+
+    const UID: &str = "u";
+
+    async fn json_of(resp: Response) -> (StatusCode, serde_json::Value) {
+        let status = resp.status();
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null))
+    }
+
+    async fn world(repo: Option<&TempDir>) -> (TempDir, AppState, String) {
+        let dir = TempDir::new().unwrap();
+        let state = AppState::for_tests(dir.path()).await;
+        let project = state.projects.create(NewProject {
+            user_id: UID.into(), name: "Albi".into(), color: None,
+            path: repo.map(|r| r.path().to_string_lossy().to_string()),
+            description: None, stack: None, conventions: None,
+        }).await.unwrap().id;
+        (dir, state, project)
+    }
+
+    fn event(sha: &str, at: &str, email: &str, files: &[&str]) -> NewActivityEvent {
+        NewActivityEvent {
+            sha: sha.into(), kind: "commit".into(), author_name: "git name".into(), author_email: email.into(),
+            occurred_at: at.into(), title: format!("work {sha}"), body: String::new(),
+            files: files.iter().map(|f| (*f).to_string()).collect(), files_total: files.len(),
+        }
+    }
+
+    async fn saved(state: &AppState, project: &str, kind: &str, title: &str, fields: serde_json::Value, content: Option<&str>) -> String {
+        let outcome = state.entities.create(NewEntity {
+            user_id: UID.into(), project_id: Some(project.into()), kind: kind.into(), subtype: None, title: title.into(),
+            summary: "a summary".into(), content: content.map(str::to_string), status: None, confirmation: Confirmation::Confirmed,
+            occurred_at: None, origin: serde_json::json!({ "kind": "file", "ref": "decisions.md" }), fields,
+            created_by: "agent".into(), created_by_name: Some("Claude".into()), agent_context: Some("session".into()),
+        }, false).await.unwrap();
+        match outcome {
+            CreateOutcome::Created(e) => e.id,
+            CreateOutcome::Similar(_) => panic!("unexpected duplicate"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_detail_of_a_decision_has_its_fields_and_where_it_was_saved_but_not_its_text() {
+        let (_dir, state, project) = world(None).await;
+        let id = saved(&state, &project, "decision", "Cache for ten minutes",
+            serde_json::json!({ "rationale": "reports are read in bulk", "priority": "high" }), Some("the whole pasted minutes")).await;
+
+        let (status, json) = json_of(detail(State(state.clone()), Path(id.clone())).await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["project_name"], "Albi");
+        assert_eq!(json["fields"]["rationale"], "reports are read in bulk");
+        assert_eq!(json["fields"]["priority"], "high");
+        assert_eq!(json["entity"]["created_by_name"], "Claude");
+        assert_eq!(json["entity"]["origin"]["ref"], "decisions.md");
+        assert!(json["entity"]["content"].is_null(), "the text does not travel with the detail");
+        assert!(json["entity"]["agent_context"].is_null());
+        assert_eq!(json["content_chars"], 24, "but it says how long it is, so the widget can offer it");
+        assert!(json["person"].is_null() && json["anchors"].is_null());
+        assert_eq!(json["commits"], serde_json::json!([]));
+
+        let (status, json) = json_of(content(State(state), Path(id)).await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["content"], "the whole pasted minutes");
+    }
+
+    #[tokio::test]
+    async fn an_entity_without_text_says_so() {
+        let (_dir, state, project) = world(None).await;
+        let id = saved(&state, &project, "idea", "No text", serde_json::json!({}), None).await;
+        let (_, json) = json_of(detail(State(state.clone()), Path(id.clone())).await).await;
+        assert_eq!(json["content_chars"], 0);
+        let (status, json) = json_of(content(State(state), Path(id)).await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(json["content"].is_null());
+    }
+
+    #[tokio::test]
+    async fn the_detail_of_a_person_has_how_they_are_known_and_their_latest_commits() {
+        let (_dir, state, project) = world(None).await;
+        let ana = state.people.upsert(UID, PersonUpsert {
+            id: None, name: Some("Ana Ruiz".into()), aliases: Some(vec!["ana".into()]), emails: Some(vec!["ana@x.co".into()]),
+        }).await.unwrap();
+        let mut events: Vec<NewActivityEvent> = (1..=12)
+            .map(|d| event(&format!("aaa{d:04}"), &format!("2026-11-{d:02}T10:00:00+00:00"), "ANA@x.co", &["src/a.rs"])).collect();
+        events.push(event("bbb0001", "2026-11-20T10:00:00+00:00", "luis@x.co", &["src/b.rs"]));
+        state.activity.upsert_events(UID, &project, &events).await.unwrap();
+
+        let (status, json) = json_of(detail(State(state), Path(ana.id)).await).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["person"]["emails"], serde_json::json!(["ana@x.co"]));
+        assert_eq!(json["person"]["aliases"], serde_json::json!(["ana"]));
+        let commits = json["commits"].as_array().unwrap();
+        assert_eq!(commits.len(), DETAIL_COMMITS, "the latest ten, not all twelve");
+        assert_eq!(commits[0]["sha"], "aaa0012", "newest first");
+        assert!(commits.iter().all(|c| c["author"] == "Ana Ruiz"), "by the person's name, not the git name");
+        assert!(commits.iter().all(|c| c["sha"].as_str().unwrap().starts_with("aaa")), "nobody else's");
+    }
+
+    #[tokio::test]
+    async fn the_detail_of_a_component_has_its_folders_and_only_the_commits_that_touch_them() {
+        let repo = TempDir::new().unwrap();
+        let (_dir, state, project) = world(Some(&repo)).await;
+        let root = state.projects.get(&project).await.unwrap().unwrap().roots[0].clone();
+        let component = state.components.create(NewComponent {
+            user_id: UID.into(), project_id: project.clone(), subtype: None, title: "Billing".into(), summary: String::new(),
+            anchors: vec![Anchor { root: root.id.clone(), glob: "src/billing/**".into(), symbol: Some("Invoice".into()) }],
+            created_by: "agent".into(), created_by_name: None, agent_context: None,
+        }).await.unwrap();
+        state.activity.upsert_events(UID, &project, &[
+            event("ccc0001", "2026-11-10T10:00:00+00:00", "a@x.co", &["src/billing/invoice.rs"]),
+            event("ccc0002", "2026-11-11T10:00:00+00:00", "a@x.co", &["docs/readme.md"]),
+        ]).await.unwrap();
+
+        let (status, json) = json_of(detail(State(state), Path(component.id)).await).await;
+        assert_eq!(status, StatusCode::OK);
+        let anchors = json["anchors"].as_array().unwrap();
+        assert_eq!(anchors.len(), 1);
+        assert_eq!(anchors[0]["glob"], "src/billing/**");
+        assert_eq!(anchors[0]["symbol"], "Invoice");
+        assert_eq!(anchors[0]["folder"], root.label, "the folder by its name, not its id");
+        assert!(json["fields"].get("anchors").is_none(), "what the store keeps for itself is not a field");
+        let commits = json["commits"].as_array().unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0]["sha"], "ccc0001");
+    }
+
+    #[tokio::test]
+    async fn the_detail_of_something_unknown_or_malformed_is_refused_plainly() {
+        let (_dir, state, _) = world(None).await;
+        let missing = "entity:00000000-0000-4000-8000-000000000000";
+        for (path, expected) in [(missing, StatusCode::NOT_FOUND), ("nonsense", StatusCode::BAD_REQUEST)] {
+            let (status, json) = json_of(detail(State(state.clone()), Path(path.to_string())).await).await;
+            assert_eq!(status, expected, "{path}");
+            assert!(json["error"].as_str().is_some_and(|m| !m.contains("surreal")), "{json}");
+            let (status, _) = json_of(content(State(state.clone()), Path(path.to_string())).await).await;
+            assert_eq!(status, expected, "content of {path}");
+        }
     }
 }

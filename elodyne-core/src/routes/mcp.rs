@@ -1079,8 +1079,9 @@ fn commit_ref(e: &ActivityEvent) -> String {
     format!("commit:{}", &e.sha[..e.sha.len().min(12)])
 }
 
-async fn recent_commits_for(state: &AppState, entity: &Entity) -> Result<Vec<String>, String> {
-    const SHOWN: usize = 10;
+/// The latest commits of a person (by their emails, in every project) or of a component (by its
+/// anchors), newest first. Anything else has none of its own.
+pub(crate) async fn recent_commit_events(state: &AppState, entity: &Entity, shown: usize) -> Result<Vec<ActivityEvent>, String> {
     let uid = &state.user_id;
     let (project_id, filter) = match entity.kind.as_str() {
         "person" => {
@@ -1088,12 +1089,12 @@ async fn recent_commits_for(state: &AppState, entity: &Entity) -> Result<Vec<Str
             if person.emails.is_empty() {
                 return Ok(Vec::new());
             }
-            (None, ActivityFilter { author_emails: Some(person.emails), limit: Some(SHOWN), ..Default::default() })
+            (None, ActivityFilter { author_emails: Some(person.emails), limit: Some(shown), ..Default::default() })
         }
         "component" => {
             let Some(pid) = entity.project_id.clone() else { return Ok(Vec::new()) };
             let set = crate::routes::activity::component_files(state, &pid, &entity.id).await?;
-            (Some(pid), ActivityFilter { files_matching: Some(set), limit: Some(SHOWN), ..Default::default() })
+            (Some(pid), ActivityFilter { files_matching: Some(set), limit: Some(shown), ..Default::default() })
         }
         _ => return Ok(Vec::new()),
     };
@@ -1106,7 +1107,14 @@ async fn recent_commits_for(state: &AppState, entity: &Entity) -> Result<Vec<Str
         events.extend(state.activity.list(uid, &pid, filter.clone()).await.map_err(err)?);
     }
     events.sort_by(|a, b| b.occurred_at.cmp(&a.occurred_at));
-    events.truncate(SHOWN);
+    events.truncate(shown);
+    Ok(events)
+}
+
+async fn recent_commits_for(state: &AppState, entity: &Entity) -> Result<Vec<String>, String> {
+    const SHOWN: usize = 10;
+    let uid = &state.user_id;
+    let events = recent_commit_events(state, entity, SHOWN).await?;
     let by_email = state.people.by_email(uid).await.map_err(err)?;
     Ok(events.iter().map(|e| {
         let who = by_email.get(&e.author_email.to_lowercase()).map_or(e.author_name.as_str(), |p| p.name.as_str());
@@ -1115,7 +1123,7 @@ async fn recent_commits_for(state: &AppState, entity: &Entity) -> Result<Vec<Str
 }
 
 /// Fields the stores keep for themselves; entity_get shows them in their own lines.
-const INTERNAL_FIELDS: [&str; 3] = ["anchors", "is_self", "auto_created"];
+pub(crate) const INTERNAL_FIELDS: [&str; 3] = ["anchors", "is_self", "auto_created"];
 
 async fn entity_get(state: &AppState, a: EntityGetArgs) -> Result<String, String> {
     const CONTENT_PREVIEW: usize = 1_500;
