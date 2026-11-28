@@ -13,6 +13,7 @@ import formatSource from "./format.ts?raw";
 import timelineSource from "./Timeline.tsx?raw";
 import relationsSource from "./Relations.tsx?raw";
 import widgetSource from "./HistoryWidget.tsx?raw";
+import detailSource from "./Detail.tsx?raw";
 import reviewCardSource from "../review/ReviewCard.tsx?raw";
 import reviewWidgetSource from "../review/ReviewWidget.tsx?raw";
 import reviewBadgeSource from "../review/ReviewBadge.tsx?raw";
@@ -113,7 +114,7 @@ describe.each(STYLESHEETS)("%s", (_name, css) => {
 
 describe("the code", () => {
   const SOURCES: [string, string][] = [
-    ["format.ts", formatSource], ["Timeline.tsx", timelineSource], ["Relations.tsx", relationsSource], ["HistoryWidget.tsx", widgetSource],
+    ["format.ts", formatSource], ["Timeline.tsx", timelineSource], ["Relations.tsx", relationsSource], ["HistoryWidget.tsx", widgetSource], ["Detail.tsx", detailSource],
     ["ReviewCard.tsx", reviewCardSource], ["ReviewWidget.tsx", reviewWidgetSource], ["ReviewBadge.tsx", reviewBadgeSource],
   ];
 

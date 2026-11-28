@@ -127,6 +127,54 @@ export function itemDay(item: TimelineItem): string {
     : item.day;
 }
 
+const relative = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
+
+/** "hace 12 minutos", "ayer", or the date once it is old enough that "hace" stops helping. */
+export function timeAgo(iso: string, now: number = Date.now()): string {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return "";
+  const seconds = Math.max(0, Math.round((now - then) / 1000));
+  if (seconds < 60) return "ahora mismo";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return relative.format(-minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return relative.format(-hours, "hour");
+  const days = Math.round(hours / 24);
+  if (days < 14) return relative.format(-days, "day");
+  return dayLabel(localDay(iso));
+}
+
+/** What the entity's own fields are called. Anything else is shown under its own name, tidied. */
+const FIELD_LABEL: Record<string, string> = {
+  alternatives: "Alternativas descartadas",
+  priority: "Prioridad",
+  state: "Estado",
+  status: "Estado",
+  due: "Vence",
+  severity: "Gravedad",
+  answer: "Respuesta",
+  scope: "Alcance",
+  statement: "Enunciado",
+  participants: "Participantes",
+  rationale: "Por qué",
+};
+
+export function fieldLabel(key: string): string {
+  const known = own(FIELD_LABEL, key);
+  if (known) return known;
+  const words = key.replace(/[_-]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : key;
+}
+
+/** A field's value as text: what an agent wrote, never markup. Empty for what has no value. */
+export function fieldValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.map(fieldValue).filter(Boolean).join(", ");
+  return JSON.stringify(value);
+}
+
 export function shortSha(sha: string): string {
   return sha.slice(0, 7);
 }

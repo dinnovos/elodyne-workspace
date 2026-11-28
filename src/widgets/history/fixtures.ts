@@ -1,6 +1,6 @@
 // Test builders for the History widget: entities, timeline items and API pages.
 
-import type { Entity, Link, Summary, TimelineItem, TimelinePage } from "./api";
+import type { Entity, EntityDetail, Link, Summary, TimelineItem, TimelinePage } from "./api";
 
 export function entity(id: string, title: string, at: string | null, over: Partial<Entity> = {}): Entity {
   return {
@@ -44,4 +44,20 @@ export function deferred<T>() {
   let reject!: (e: unknown) => void;
   const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
+}
+
+/** The detail of an entity; override what a test is about. */
+export function detail(over: Partial<EntityDetail> = {}): EntityDetail {
+  return {
+    entity: {
+      ...entity("d", "Cachear consultas de Superset", "2026-11-19T17:10:00+00:00", { origin: { kind: "file", ref: "decisions.md" } }),
+      created_by: "agent", created_by_name: "Claude",
+      created_at: new Date(Date.now() - 12 * 60_000).toISOString(),
+    },
+    project_name: "Albi", fields: {}, person: null, anchors: null, commits: [], content_chars: 0, ...over,
+  };
+}
+
+export function detailCommit(sha: string, title = `work ${sha}`, author = "Ana Ruiz", minutesAgo = 60) {
+  return { sha, title, author, occurred_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(), files_total: 2 };
 }

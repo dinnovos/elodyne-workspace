@@ -11,11 +11,12 @@ vi.mock("./api", async importOriginal => {
   return {
     ...real,
     fetchTimeline: vi.fn(), fetchSummary: vi.fn(), fetchThread: vi.fn(), fetchConnections: vi.fn(), fetchPeople: vi.fn(),
+    fetchDetail: vi.fn(),
   };
 });
 
 import * as api from "./api";
-import { entity, entityItem, page, summary } from "./fixtures";
+import { detail, entity, entityItem, page, summary } from "./fixtures";
 import { HistoryWidget } from "./HistoryWidget";
 import { advance, emitChange, flush } from "./testing";
 
@@ -24,6 +25,7 @@ const fetchSummary = vi.mocked(api.fetchSummary);
 const fetchThread = vi.mocked(api.fetchThread);
 const fetchConnections = vi.mocked(api.fetchConnections);
 const fetchPeople = vi.mocked(api.fetchPeople);
+const fetchDetail = vi.mocked(api.fetchDetail);
 
 const A = entityItem("a", "Asignación por zona", "2026-11-10T16:15:00+00:00");
 const B = entityItem("b", "Reunión con operaciones", "2026-11-10T15:00:00+00:00", { kind: "source", subtype: "meeting" });
@@ -39,7 +41,8 @@ const click = async (name: string | RegExp) => {
 beforeEach(() => {
   vi.useFakeTimers();
   project.id = "p1";
-  for (const f of [fetchTimeline, fetchSummary, fetchThread, fetchConnections, fetchPeople]) f.mockReset();
+  for (const f of [fetchTimeline, fetchSummary, fetchThread, fetchConnections, fetchPeople, fetchDetail]) f.mockReset();
+  fetchDetail.mockResolvedValue(detail());
   fetchTimeline.mockResolvedValue(page([A, B, C]));
   fetchSummary.mockResolvedValue(summary());
   fetchPeople.mockResolvedValue([]);
@@ -260,5 +263,29 @@ describe("live", () => {
     expect(document.querySelector(".hw-item.fresh")?.getAttribute("data-item-id")).toBe("entity:n");
     await act(async () => { await vi.advanceTimersByTimeAsync(6_100); });
     expect(document.querySelectorAll(".hw-item.fresh")).toHaveLength(0);
+  });
+});
+
+describe("from a person's detail to the timeline", () => {
+  it("shows everything of that person, with no selection left over", async () => {
+    const ana = "entity:ana";
+    // What is selected answers for itself; its detail says it is a person.
+    fetchConnections.mockImplementation(async id => ({ entity: { ...entity("p", "Algo de Ana", "2026-11-10T16:15:00+00:00"), id }, connections: [], truncated: false }));
+    fetchDetail.mockResolvedValue(detail({
+      entity: { ...detail().entity, id: ana, kind: "person", title: "Ana Ruiz" },
+      person: { emails: ["ana@x.co"], aliases: [], is_self: false },
+    }));
+    fetchPeople.mockResolvedValue([{ id: ana, name: "Ana Ruiz", is_self: false }]);
+    fetchTimeline.mockResolvedValue(page([entityItem("p", "Algo de Ana", "2026-11-10T16:15:00+00:00")]));
+    mount();
+    await flush();
+    await click(/Algo de Ana/);
+    await click("Ver relaciones");
+    await click("Ver todo lo de Ana Ruiz en la Historia");
+
+    expect(screen.getByRole("button", { name: "Línea de tiempo" }).getAttribute("aria-pressed")).toBe("true");
+    expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: ana, q: "" });
+    expect(screen.getByRole("button", { name: "Ana Ruiz" }).getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector(".hw-thread")).toBeNull();
   });
 });

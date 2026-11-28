@@ -81,6 +81,29 @@ export interface Connection {
   commit: { sha: string; title: string; author: string; occurred_at: string } | null;
 }
 
+/** Everything about one entity that the list and the relations leave out. */
+export interface EntityDetail {
+  entity: Entity & { created_by: string; created_by_name: string | null };
+  project_name: string | null;
+  /** Its own fields (the ones the stores keep for themselves are already left out). */
+  fields: Record<string, unknown>;
+  person: { emails: string[]; aliases: string[]; is_self: boolean } | null;
+  /** A component's folders; null for anything else. */
+  anchors: { folder: string; glob: string; symbol: string | null }[] | null;
+  /** The latest commits of a person or a component; empty for anything else. */
+  commits: { sha: string; title: string; author: string; occurred_at: string; files_total: number }[];
+  /** How long its full text is (0: it has none); the text itself comes from fetchContent. */
+  content_chars: number;
+}
+
+export function fetchDetail(id: string): Promise<EntityDetail> {
+  return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/detail`);
+}
+
+export function fetchContent(id: string): Promise<{ content: string | null }> {
+  return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/content`);
+}
+
 export interface Person {
   id: string;
   name: string;

@@ -207,7 +207,7 @@ port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://loc
 | **Memory** | `POST /api/v1/entities` — save an entity (the app's terminal uses it to keep an idea) |
 | **Health** | `GET /api/v1/health` · `GET /api/v1/system/info` |
 | **Projects** | `/api/v1/projects` (+ `/resolve`, `/{id}`, `/{id}/roots`, `/{id}/roots/{root_id}`) |
-| **History** | `GET /api/v1/projects/{id}/timeline` (by when things happened, commits grouped by person and day) · `/timeline/summary` (commits per week, milestones, undated) · `GET /api/v1/thread` · `GET /api/v1/entities/{id}/connections` · `PATCH /api/v1/entities/{id}` (date or status) |
+| **History** | `GET /api/v1/projects/{id}/timeline` (by when things happened, commits grouped by person and day) · `/timeline/summary` (commits per week, milestones, undated) · `GET /api/v1/thread` · `GET /api/v1/entities/{id}/connections` · `GET /api/v1/entities/{id}/detail` (its own fields, a person's emails, a component's folders, the latest commits of either) · `GET /api/v1/entities/{id}/content` (its full text, only on request) · `PATCH /api/v1/entities/{id}` (date or status) |
 | **Activity (git)** | `/api/v1/projects/{id}/activity` · `/activity/refresh` · `/branches` |
 | **Review inbox** | `GET /api/v1/projects/{id}/reviews` (items with their entity, the suggested components and the project's components) · `/reviews/count` · `POST /api/v1/reviews/{id}/resolve` |
 | **People** | `/api/v1/people` · `/api/v1/people/{id}` |

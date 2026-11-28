@@ -391,6 +391,42 @@ button.hw-node:hover { border-color: var(--accent-border); background: var(--bg-
 }
 .hw-chain-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
+/* Detail of the entity in the middle */
+.hw-detail {
+  margin-top: 18px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hw-detail-meta { margin: 0; font-size: 12px; }
+.hw-fields { margin: 0; display: grid; gap: 6px; }
+.hw-field { display: grid; grid-template-columns: minmax(110px, 160px) minmax(0, 1fr); gap: 10px; }
+.hw-field dt { color: var(--text-muted); font-size: 12px; }
+.hw-field dd { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.hw-detail-block { display: flex; flex-direction: column; gap: 4px; }
+.hw-detail-line { margin: 0; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.hw-detail-commit { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.hw-detail-more { margin-left: 0; align-self: flex-start; margin-top: 4px; }
+.hw-fulltext {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
 /* Narrow widget: columns stack. */
 @container (max-width: 640px) {
   .hw-rel-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }

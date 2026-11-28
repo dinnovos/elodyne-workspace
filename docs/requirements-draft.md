@@ -240,6 +240,14 @@ folder), `canvas_open_project`,
    - **Relations**: one thing in the middle with its reason, where it came from on the
      left, what it led to or touches on the right, what it replaces or what replaced it
      underneath. Clicking anything connected makes it the centre; "Atrás" retraces.
+   - **Detail**: under the relations of whatever is in the middle — who saved it, when, in
+     which project and from what; its own fields (labelled in Spanish when known); for a person,
+     how they are known (emails, aliases); for a component, the folders it lives in; for either,
+     the latest ten commits (computed from emails or files) and, for a person, a button that shows
+     everything of theirs in the timeline; and the **full text on request** (it can be a whole
+     meeting's minutes, so no list carries it). Everything is shown as plain text. Not yet: opening
+     any entity by searching for it (people, components and lessons are reached only from a
+     neighbour), a component filter in the timeline, or editing from the detail.
    - **Live**: while open, what Claude saves appears by itself (marked new for a few
      seconds) and new commits are read every few minutes.
    - New project desktops open with the Terminal and the History side by side.

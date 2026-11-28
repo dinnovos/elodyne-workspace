@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   commitShaPart, dayLabel, entityDate, itemDay, kindColor, kindLabel, localDay, localTime, own,
-  previousDay, refNamesCommit, relativeDayLabel, shortSha, statusLabel,
+  fieldLabel, fieldValue, previousDay, refNamesCommit, relativeDayLabel, shortSha, statusLabel, timeAgo,
 } from "./format";
 import { commitItem, entity, entityItem } from "./fixtures";
 
@@ -116,3 +116,34 @@ describe("the day before", () => {
     expect(relativeDayLabel("2026-11-26", "2026-11-28")).toMatch(/^jue 26 nov/);
   });
 });
+
+describe("an entity's own fields", () => {
+  it("are named in Spanish when known, and tidied when not", () => {
+    expect(fieldLabel("alternatives")).toBe("Alternativas descartadas");
+    expect(fieldLabel("due")).toBe("Vence");
+    expect(fieldLabel("custom_thing")).toBe("Custom thing");
+    expect(fieldLabel("some-other-key")).toBe("Some other key");
+    expect(fieldLabel("constructor")).toBe("Constructor");
+    expect(fieldLabel("__proto__")).toBe("Proto");
+    expect(fieldLabel("")).toBe("");
+  });
+
+  it("have a value as plain text, whatever the agent wrote", () => {
+    expect(fieldValue("  hola ")).toBe("hola");
+    expect(fieldValue(3)).toBe("3");
+    expect(fieldValue(false)).toBe("false");
+    expect(fieldValue(["a", null, "", "b"])).toBe("a, b");
+    expect(fieldValue({ a: [1] })).toBe('{"a":[1]}');
+    expect(fieldValue(null)).toBe("");
+    expect(fieldValue(undefined)).toBe("");
+  });
+});
+
+describe("how long ago (shared with the review widget)", () => {
+  it("is in Spanish", () => {
+    const now = Date.parse("2026-11-27T18:00:00Z");
+    expect(timeAgo("2026-11-27T17:48:00Z", now)).toBe("hace 12 minutos");
+    expect(timeAgo("", now)).toBe("");
+  });
+});
+

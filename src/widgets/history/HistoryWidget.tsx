@@ -118,6 +118,14 @@ export function HistoryWidget(_props: WidgetProps) {
     setMode("timeline");
   };
 
+  /** Everything of one person: the timeline, filtered to them. */
+  const showPerson = (personId: string) => {
+    setFilters({ kinds: null, person: personId, q: "" });
+    setSearch("");
+    setSelection(null);
+    setMode("timeline");
+  };
+
   if (!projectId) {
     return (
       <div className="hw-root">
@@ -167,7 +175,7 @@ export function HistoryWidget(_props: WidgetProps) {
           onOpenRelations={openRelations}
         />
       ) : center ? (
-        <Relations centerId={center} trail={trail} onOpen={recenter} onBack={back} onShowInTimeline={showInTimeline} />
+        <Relations centerId={center} trail={trail} onOpen={recenter} onBack={back} onShowInTimeline={showInTimeline} onShowPerson={showPerson} />
       ) : (
         <div className="hw-empty">Elige algo en la línea de tiempo y pulsa "Ver relaciones" para ver cómo se conecta con el resto.</div>
       )}

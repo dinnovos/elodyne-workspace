@@ -3,16 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./api", async importOriginal => {
   const real = await importOriginal<typeof import("./api")>();
-  return { ...real, fetchConnections: vi.fn() };
+  return { ...real, fetchConnections: vi.fn(), fetchDetail: vi.fn() };
 });
 
 import * as api from "./api";
 import type { Connection, Connections, Entity } from "./api";
-import { deferred, entity } from "./fixtures";
+import { deferred, detail, entity } from "./fixtures";
 import { Relations } from "./Relations";
 import { advance, emitChange, flush } from "./testing";
 
 const fetchConnections = vi.mocked(api.fetchConnections);
+const fetchDetail = vi.mocked(api.fetchDetail);
 
 const center = entity("c", "Asignación por zona", "2026-11-10T16:15:00+00:00", { fields: { rationale: "40 minutos de traslado" } });
 const meeting = entity("m", "Reunión con operaciones", "2026-11-10T15:00:00+00:00", { kind: "source", subtype: "meeting" });
@@ -35,7 +36,11 @@ function show(props: Partial<React.ComponentProps<typeof Relations>> = {}) {
   );
 }
 
-beforeEach(() => fetchConnections.mockReset());
+beforeEach(() => {
+  fetchConnections.mockReset();
+  fetchDetail.mockReset();
+  fetchDetail.mockResolvedValue(detail({ fields: { priority: "high" } }));
+});
 afterEach(() => vi.useRealTimers());
 
 describe("the centre and its sides", () => {
@@ -220,3 +225,65 @@ describe("live", () => {
     expect(container.querySelector(".hw-col.left")?.textContent).toContain("Reunión con operaciones");
   });
 });
+
+describe("the detail under the relations", () => {
+  it("is shown for the thing in the middle, and follows it when another one is chosen", async () => {
+    fetchConnections.mockResolvedValue(connections([connection("came_from", "outgoing", meeting)]));
+    const { rerender } = show();
+    await screen.findByText("Guardado por Claude", { exact: false });
+    screen.getByText("Prioridad");
+    expect(fetchDetail).toHaveBeenCalledWith(center.id);
+
+    fetchConnections.mockResolvedValue({ entity: meeting, connections: [], truncated: false });
+    fetchDetail.mockResolvedValue(detail({ fields: { severity: "alta" } }));
+    rerender(<Relations centerId={meeting.id} trail={[]} onOpen={noop} onBack={noop} onShowInTimeline={noop} />);
+    await screen.findByText("Gravedad");
+    expect(fetchDetail).toHaveBeenLastCalledWith(meeting.id);
+  });
+
+  it("can show everything of a person in the timeline", async () => {
+    const ana = entity("ana", "Ana Ruiz", null, { kind: "person" });
+    fetchConnections.mockResolvedValue({ entity: ana, connections: [], truncated: false });
+    fetchDetail.mockResolvedValue(detail({
+      entity: { ...detail().entity, id: ana.id, kind: "person", title: "Ana Ruiz" },
+      person: { emails: ["ana@x.co"], aliases: [], is_self: false },
+    }));
+    const onShowPerson = vi.fn();
+    render(<Relations centerId={ana.id} trail={[]} onOpen={noop} onBack={noop} onShowInTimeline={noop} onShowPerson={onShowPerson} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ver todo lo de Ana Ruiz en la Historia" }));
+    expect(onShowPerson).toHaveBeenCalledWith(ana.id);
+  });
+
+  it("does not take the relations down when the detail fails", async () => {
+    fetchConnections.mockResolvedValue(connections([connection("came_from", "outgoing", meeting)]));
+    fetchDetail.mockRejectedValue(new Error("boom"));
+    const { container } = show();
+    await screen.findByText(/No pude leer el detalle: boom/);
+    expect(container.querySelector(".hw-col.left")?.textContent).toContain("Reunión con operaciones");
+  });
+});
+
+describe("the date of the thing in the middle", () => {
+  it.each(["person", "component", "lesson"])("is not claimed to be missing for a %s", async kind => {
+    const thing = entity("t", "Algo", null, { kind });
+    fetchConnections.mockResolvedValue({ entity: thing, connections: [], truncated: false });
+    const { container } = render(<Relations centerId={thing.id} trail={[]} onOpen={noop} onBack={noop} onShowInTimeline={noop} />);
+    await screen.findAllByText("Algo");
+    expect(container.querySelector(".hw-center")?.textContent).not.toContain("sin fecha");
+  });
+
+  it("is said to be missing for an event that has none, and shown when it has one", async () => {
+    const undated = entity("u", "Una idea", null, { kind: "idea" });
+    fetchConnections.mockResolvedValue({ entity: undated, connections: [], truncated: false });
+    const { container, rerender } = render(<Relations centerId={undated.id} trail={[]} onOpen={noop} onBack={noop} onShowInTimeline={noop} />);
+    await screen.findAllByText("Una idea");
+    expect(container.querySelector(".hw-center")?.textContent).toContain("sin fecha");
+
+    const dated = entity("d", "Una decisión", "2026-11-10T16:15:00+00:00");
+    fetchConnections.mockResolvedValue({ entity: dated, connections: [], truncated: false });
+    rerender(<Relations centerId={dated.id} trail={[]} onOpen={noop} onBack={noop} onShowInTimeline={noop} />);
+    await screen.findAllByText("Una decisión");
+    expect(container.querySelector(".hw-center")?.textContent).toContain("mar 10 nov");
+  });
+});
+

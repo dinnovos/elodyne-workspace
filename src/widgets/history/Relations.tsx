@@ -5,8 +5,12 @@
 import { useEffect, useState } from "react";
 import { fetchConnections, type Connection, type Connections, type Entity } from "./api";
 import { entityDate, kindColor, kindLabel, own, shortSha, statusColor, statusLabel } from "./format";
+import { Detail } from "./Detail";
 
 type Side = "left" | "right" | "chain";
+
+/** Things that are not events: they have no date to be missing. */
+const NOT_EVENTS = ["person", "component", "lesson"];
 
 /** How a relation reads from the centre, and on which side it goes. */
 const OUTGOING: Record<string, [Side, string]> = {
@@ -78,9 +82,11 @@ interface Props {
   onOpen: (id: string) => void;
   onBack: () => void;
   onShowInTimeline: (entity: Entity) => void;
+  /** Shows everything of a person in the timeline. */
+  onShowPerson?: (personId: string) => void;
 }
 
-export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline }: Props) {
+export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline, onShowPerson }: Props) {
   const [data, setData] = useState<Connections | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [titles, setTitles] = useState<Record<string, string>>({});
@@ -147,6 +153,8 @@ export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline }:
             <Column title="A qué llevó / qué toca" groups={sides.right} side="right" empty="Nada conectado todavía" onOpen={onOpen} />
           </div>
 
+          <Detail id={centerId} onShowPerson={onShowPerson} />
+
           {sides.chain.length > 0 && (
             <div className="hw-chain">
               <div className="hw-section-title">Cómo evolucionó</div>
@@ -176,7 +184,7 @@ function Center({ entity: e }: { entity: Entity }) {
         {status && <span className="hw-status" style={{ color: statusColor(status), borderColor: statusColor(status) }}>{status}</span>}
       </div>
       <div className="hw-center-title">{e.title}</div>
-      <div className="hw-muted">{entityDate(e)}</div>
+      {(e.occurred_at || !NOT_EVENTS.includes(e.kind)) && <div className="hw-muted">{entityDate(e)}</div>}
       {why && <div className="hw-center-why"><span className="hw-muted">{whyLabel} </span>{why}</div>}
       {e.confirmation === "suggested" && <div className="hw-center-flag">Guardado con una duda: está en "Por revisar".</div>}
     </div>
