@@ -9,6 +9,8 @@
 //   GET /api/v1/entities/{id}/detail             what else it is: its own fields, a person's emails,
 //                                                a component's folders, the latest commits of either
 //   GET /api/v1/entities/{id}/content            its full text, which no other route carries
+//   GET /api/v1/projects/{id}/entities?q=&kind=  search any entity (people, components, lessons...) to
+//                                                open it; with no text, the latest changed
 //
 // The timeline orders by when a fact happened (`occurred_at`), never by when it was saved;
 // entities with no date are listed apart by the summary. People, components and lessons are not
@@ -784,6 +786,121 @@ pub async fn content(State(state): State<AppState>, Path(id): Path<String>) -> R
     }
 }
 
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+const SEARCH_DEFAULT: usize = 20;
+const SEARCH_MAX: usize = 50;
+const SEARCH_MAX_CHARS: usize = 200;
+const SEARCH_MAX_WORDS: usize = 6;
+/// Shortest text worth searching inside the full texts too.
+const SEARCH_TEXT_MIN: usize = 3;
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    pub q:     Option<String>,
+    pub kind:  Option<String>,
+    pub limit: Option<usize>,
+}
+
+/// Lowercase, without accents: what someone types and what is written meet there.
+pub(crate) fn fold(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).map(|c| match c {
+        'á' | 'à' | 'â' | 'ä' | 'ã' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ñ' => 'n',
+        'ç' => 'c',
+        other => other,
+    }).collect()
+}
+
+/// How well an entity matches the words typed: 0 its title starts with all of them as typed, 1 its
+/// title has every word, 2 only its summary, aliases or emails do, `None` it does not match.
+fn match_rank(words: &[String], typed: &str, title: &str, rest: &str) -> Option<u8> {
+    let title = fold(title);
+    if title.starts_with(typed) {
+        return Some(0);
+    }
+    if words.iter().all(|w| title.contains(w.as_str())) {
+        return Some(1);
+    }
+    let everything = format!("{title} {}", fold(rest));
+    words.iter().all(|w| everything.contains(w.as_str())).then_some(2)
+}
+
+/// GET /api/v1/projects/{id}/entities
+pub async fn search(State(state): State<AppState>, Path(project_id): Path<String>, Query(q): Query<SearchQuery>) -> Response {
+    let uid = &state.user_id;
+    match state.projects.get(&project_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return error(StatusCode::NOT_FOUND, &format!("project '{project_id}' not found")),
+        Err(e) => return memory_error(&e),
+    }
+    let text = q.q.as_deref().map(str::trim).unwrap_or_default();
+    if text.chars().count() > SEARCH_MAX_CHARS {
+        return error(StatusCode::BAD_REQUEST, &format!("the search is limited to {SEARCH_MAX_CHARS} characters"));
+    }
+    let kind = q.kind.as_deref().map(str::trim).filter(|k| !k.is_empty());
+    if kind.is_some_and(|k| k.len() > 40 || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
+        return error(StatusCode::BAD_REQUEST, &"kind must be a type name such as person or component");
+    }
+    let limit = q.limit.unwrap_or(SEARCH_DEFAULT).clamp(1, SEARCH_MAX);
+
+    let candidates = match state.entities.browse(uid, &project_id, kind, elodyne_memory::entity_store::MAX_BROWSE).await {
+        Ok(list) => list,
+        Err(e) => return memory_error(&e),
+    };
+    let typed = fold(text);
+    let words: Vec<String> = typed.split_whitespace().take(SEARCH_MAX_WORDS).map(str::to_string).collect();
+
+    let mut found: Vec<Entity> = if words.is_empty() {
+        // Nothing typed: the latest changed, to browse.
+        candidates.into_iter().take(limit + 1).collect()
+    } else {
+        // People are also known by their aliases and emails, which the entity itself does not carry.
+        let known_as: HashMap<String, String> = if kind.is_none_or(|k| k == "person") {
+            state.people.list(uid).await.unwrap_or_default().into_iter()
+                .map(|p| (p.id, p.aliases.into_iter().chain(p.emails).collect::<Vec<_>>().join(" "))).collect()
+        } else {
+            HashMap::new()
+        };
+        let mut ranked: Vec<(u8, usize, Entity)> = candidates.into_iter().enumerate().filter_map(|(i, e)| {
+            let rest = format!("{} {}", e.summary, known_as.get(&e.id).map_or("", String::as_str));
+            match_rank(&words, &typed, &e.title, &rest).map(|r| (r, i, e))
+        }).collect();
+        // Best match first; among equals, the one changed most recently (the order they came in).
+        ranked.sort_by_key(|(rank, position, _)| (*rank, *position));
+        ranked.into_iter().map(|(_, _, e)| e).collect()
+    };
+
+    // What has the words only inside its full text is found too, after what matched by name.
+    if !words.is_empty() && found.len() <= limit && typed.chars().count() >= SEARCH_TEXT_MIN {
+        let seen: HashSet<String> = found.iter().map(|e| e.id.clone()).collect();
+        let more = state.entities.list(elodyne_memory::EntityFilter {
+            user_id: uid.clone(),
+            project_id: Some(project_id.clone()),
+            with_global: true,
+            kind: kind.map(str::to_string),
+            text: Some(text.to_string()),
+            limit: Some(limit + 1),
+            ..Default::default()
+        }).await;
+        match more {
+            Ok(list) => found.extend(list.into_iter().filter(|e| !seen.contains(&e.id))),
+            Err(e) => return memory_error(&e),
+        }
+    }
+
+    let truncated = found.len() > limit;
+    found.truncate(limit);
+    let items: Vec<Entity> = found.into_iter().map(light).collect();
+    Json(serde_json::json!({ "items": items, "truncated": truncated })).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1055,5 +1172,158 @@ mod tests {
             let (status, _) = json_of(content(State(state.clone()), Path(path.to_string())).await).await;
             assert_eq!(status, expected, "content of {path}");
         }
+    }
+    // ---- the search ----
+
+    use elodyne_memory::EntityPatch;
+
+    #[test]
+    fn typed_and_written_text_meet_without_case_or_accents() {
+        assert_eq!(fold("Asignación Automática"), "asignacion automatica");
+        assert_eq!(fold("PEÑA ÇÜ"), "pena cu");
+        assert_eq!(fold("ana@x.co"), "ana@x.co");
+    }
+
+    #[test]
+    fn a_match_by_name_ranks_above_one_by_summary() {
+        let words = |s: &str| fold(s).split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        let rank = |typed: &str, title: &str, rest: &str| match_rank(&words(typed), &fold(typed), title, rest);
+        assert_eq!(rank("asig", "Asignación por zona", ""), Some(0), "starts with it");
+        assert_eq!(rank("zona", "Asignación por zona", ""), Some(1), "has the word in the title");
+        assert_eq!(rank("zona por", "Por la zona sur", ""), Some(1), "every word, in any order");
+        assert_eq!(rank("redis", "Cola", "usa Redis"), Some(2), "only in the summary");
+        assert_eq!(rank("redis zona", "Cola", "usa Redis"), None, "every word has to be somewhere");
+        assert_eq!(rank("MODULO", "Módulo de asignación", ""), Some(0), "case and accents do not matter");
+    }
+
+    async fn search_for(state: &AppState, project: &str, q: &str, kind: Option<&str>, limit: Option<usize>) -> (StatusCode, serde_json::Value) {
+        json_of(search(
+            State(state.clone()), Path(project.to_string()),
+            Query(SearchQuery { q: Some(q.to_string()), kind: kind.map(str::to_string), limit }),
+        ).await).await
+    }
+
+    fn titles(json: &serde_json::Value) -> Vec<String> {
+        json["items"].as_array().unwrap().iter().map(|i| i["title"].as_str().unwrap().to_string()).collect()
+    }
+
+    /// A project with a person known by an alias and an email, a component, a decision, a meeting whose
+    /// text mentions Redis, a lesson and something archived; plus a second project's decision.
+    async fn searchable() -> (TempDir, AppState, String) {
+        let (dir, state, project) = world(None).await;
+        state.people.upsert(UID, PersonUpsert {
+            id: None, name: Some("Ana Ruiz".into()), aliases: Some(vec!["anita".into()]), emails: Some(vec!["ana@x.co".into()]),
+        }).await.unwrap();
+        state.components.create(NewComponent {
+            user_id: UID.into(), project_id: project.clone(), subtype: None, title: "Módulo de asignación".into(),
+            summary: "Reparte los servicios del día".into(), anchors: vec![], created_by: "agent".into(), created_by_name: None, agent_context: None,
+        }).await.unwrap();
+        saved(&state, &project, "decision", "Asignación automática por zona", serde_json::json!({}), None).await;
+        saved(&state, &project, "source", "Reunión con operaciones", serde_json::json!({}), Some("Se habló de usar Redis para la cola")).await;
+        saved(&state, &project, "lesson", "Los secretos van en Key Vault", serde_json::json!({}), None).await;
+        let archived = saved(&state, &project, "idea", "Asignación vieja archivada", serde_json::json!({}), None).await;
+        state.entities.update(UID, &archived, EntityPatch { status: Some("archived".into()), ..Default::default() }).await.unwrap();
+        let other = state.projects.create(NewProject {
+            user_id: UID.into(), name: "Other".into(), color: None, path: None, description: None, stack: None, conventions: None,
+        }).await.unwrap().id;
+        saved(&state, &other, "decision", "Asignación de otro proyecto", serde_json::json!({}), None).await;
+        (dir, state, project)
+    }
+
+    #[tokio::test]
+    async fn a_part_of_a_word_finds_things_of_every_kind_without_accents_or_case() {
+        let (_dir, state, project) = searchable().await;
+        let (status, json) = search_for(&state, &project, "ASIG", None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let found = titles(&json);
+        assert!(found.contains(&"Módulo de asignación".to_string()), "a component, by part of a word: {found:?}");
+        assert!(found.contains(&"Asignación automática por zona".to_string()));
+        assert!(!found.iter().any(|t| t.contains("archivada")), "nothing archived");
+        assert!(!found.iter().any(|t| t.contains("otro proyecto")), "nothing of another project");
+        let (_, json) = search_for(&state, &project, "modulo", None, None).await;
+        assert_eq!(titles(&json)[0], "Módulo de asignación", "without the accent");
+    }
+
+    #[tokio::test]
+    async fn the_best_match_comes_first_even_when_something_worse_changed_more_recently() {
+        let (_dir, state, project) = searchable().await;
+        // Saved last, so it is the most recently changed, and it only has the letters in the middle.
+        saved(&state, &project, "task", "Reasignación de turnos", serde_json::json!({}), None).await;
+        let (_, json) = search_for(&state, &project, "asig", None, None).await;
+        let found = titles(&json);
+        assert_eq!(found[0], "Asignación automática por zona", "what starts with it, before the newer ones that merely contain it: {found:?}");
+        let newer = found.iter().position(|t| t == "Reasignación de turnos").unwrap();
+        let older = found.iter().position(|t| t == "Módulo de asignación").unwrap();
+        assert!(newer < older, "among those that merely contain it, the newer comes first: {found:?}");
+
+        // Found by its summary only: after everything that matched by name.
+        let (_, json) = search_for(&state, &project, "servicios", None, None).await;
+        assert_eq!(titles(&json), ["Módulo de asignación"]);
+    }
+
+    #[tokio::test]
+    async fn a_person_is_found_by_an_alias_or_an_email() {
+        let (_dir, state, project) = searchable().await;
+        for typed in ["ana", "anita", "ana@x.co", "X.CO"] {
+            let (_, json) = search_for(&state, &project, typed, Some("person"), None).await;
+            assert_eq!(titles(&json), ["Ana Ruiz"], "typed {typed:?}");
+        }
+        let (_, json) = search_for(&state, &project, "anita", None, None).await;
+        assert!(titles(&json).contains(&"Ana Ruiz".to_string()), "also without a kind");
+        let (_, json) = search_for(&state, &project, "anita", Some("component"), None).await;
+        assert!(titles(&json).is_empty(), "the kind filter applies");
+    }
+
+    #[tokio::test]
+    async fn what_has_the_words_only_inside_its_text_is_found_after_what_matched_by_name() {
+        let (_dir, state, project) = searchable().await;
+        let (_, json) = search_for(&state, &project, "redis", None, None).await;
+        assert_eq!(titles(&json), ["Reunión con operaciones"], "found by what its minutes say");
+        assert!(json["items"][0]["content"].is_null(), "and the minutes do not travel");
+    }
+
+    #[tokio::test]
+    async fn with_nothing_typed_it_lists_the_latest_changed_and_respects_the_kind_and_the_limit() {
+        let (_dir, state, project) = searchable().await;
+        let (_, json) = search_for(&state, &project, "", None, None).await;
+        let all = titles(&json);
+        assert_eq!(all.len(), 5, "person, component, decision, meeting and lesson: {all:?}");
+        assert_eq!(all[0], "Los secretos van en Key Vault", "the latest changed first");
+        assert_eq!(json["truncated"], false);
+
+        let (_, json) = search_for(&state, &project, "", None, Some(2)).await;
+        assert_eq!(titles(&json).len(), 2);
+        assert_eq!(json["truncated"], true, "there are more than it shows");
+
+        let (_, json) = search_for(&state, &project, "", Some("lesson"), None).await;
+        assert_eq!(titles(&json), ["Los secretos van en Key Vault"]);
+    }
+
+    #[tokio::test]
+    async fn nothing_found_is_an_empty_list_not_an_error() {
+        let (_dir, state, project) = searchable().await;
+        let (status, json) = search_for(&state, &project, "zzzzqqq", None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["items"], serde_json::json!([]));
+        assert_eq!(json["truncated"], false);
+    }
+
+    #[tokio::test]
+    async fn a_malformed_search_or_an_unknown_project_is_refused_plainly() {
+        let (_dir, state, project) = searchable().await;
+        let long = "a".repeat(201);
+        let (status, _) = search_for(&state, &project, &long, None, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        for kind in ["person'; DROP", "a b", &"k".repeat(41)] {
+            let (status, _) = search_for(&state, &project, "x", Some(kind), None).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "kind {kind:?}");
+        }
+        let (status, _) = search_for(&state, "no-such-project", "x", None, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // A silly limit is brought into range instead of refused.
+        let (status, json) = search_for(&state, &project, "", None, Some(0)).await;
+        assert_eq!((status, titles(&json).len()), (StatusCode::OK, 1));
+        let (_, json) = search_for(&state, &project, "", None, Some(10_000)).await;
+        assert!(titles(&json).len() <= SEARCH_MAX);
     }
 }

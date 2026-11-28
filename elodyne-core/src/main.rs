@@ -118,6 +118,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/entities",                 post(entities::create))
         .route("/api/v1/entities/{id}",            axum::routing::patch(entities::update))
         .route("/api/v1/entities/{id}/connections", get(history::connections))
+        .route("/api/v1/projects/{id}/entities",   get(history::search))
         .route("/api/v1/entities/{id}/detail",     get(history::detail))
         .route("/api/v1/entities/{id}/content",    get(history::content))
         .route("/api/v1/projects/{id}/timeline",   get(history::timeline))

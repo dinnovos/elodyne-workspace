@@ -32,6 +32,8 @@ pub const MAX_CONTENT_LEN: usize = 100_000;
 pub const MAX_NOTE_LEN: usize = 500;
 pub const DEFAULT_LIST_LIMIT: usize = 50;
 pub const MAX_LIST_LIMIT: usize = 200;
+/// Most rows `browse` reads.
+pub const MAX_BROWSE: usize = 2000;
 /// Largest page of `timeline` and `undated`.
 pub const MAX_TIMELINE_LIMIT: usize = 2000;
 /// Hops followed when checking that `part_of` stays acyclic.
@@ -841,6 +843,28 @@ impl EntityStore {
         Ok(unique_relations(outgoing.into_iter().chain(incoming)))
     }
 
+    /// A lean read for searches and pickers: a project's entities and the ones that belong to no
+    /// project (people...), newest change first, **without their full text** (which can be a whole
+    /// meeting's minutes). At most `MAX_BROWSE`.
+    pub async fn browse(&self, user_id: &str, project_id: &str, kind: Option<&str>, limit: usize) -> Result<Vec<Entity>, MemoryError> {
+        let limit = limit.clamp(1, MAX_BROWSE);
+        let kind_clause = if kind.is_some() { " AND kind = $kind" } else { "" };
+        let mut q = self.db
+            .query(format!(
+                "SELECT *, meta::id(id) AS rid OMIT embedding, content FROM entity
+                   WHERE user_id = $uid AND (project_id = $pid OR project_id = NONE) AND status != 'archived'{kind_clause}
+                   ORDER BY updated_at DESC LIMIT {limit}"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("pid", project_id.to_string()));
+        if let Some(k) = kind {
+            q = q.bind(("kind", k.to_string()));
+        }
+        let mut res = q.await.map_err(|e| storage("browse entities failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("browse entities deserialize", e))?;
+        Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
     /// Every non-archived entity of a kind, with no page limit (for small kinds such as
     /// people, whose list is assembled in full).
     pub async fn list_kind(&self, user_id: &str, kind: &str) -> Result<Vec<Entity>, MemoryError> {
@@ -1129,6 +1153,35 @@ mod tests {
             user_id: UID.into(), project_id: PID.into(),
             exclude_kinds: vec!["person".into(), "component".into()], ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn browse_reads_a_projects_things_and_the_global_ones_without_their_text() {
+        let (_d, s) = store().await;
+        let mut with_text = new_entity("source", "Minutes");
+        with_text.content = Some("the whole pasted minutes".into());
+        s.create(with_text, false).await.unwrap();
+        save(&s, "decision", "A decision").await;
+        let mut global = new_entity("person", "Ana");
+        global.project_id = None;
+        s.create(global, false).await.unwrap();
+        let mut elsewhere = new_entity("decision", "Another project's");
+        elsewhere.project_id = Some("p2".into());
+        s.create(elsewhere, false).await.unwrap();
+        let archived = save(&s, "idea", "Archived").await;
+        s.update(UID, &archived.id, EntityPatch { status: Some("archived".into()), ..Default::default() }).await.unwrap();
+
+        let all = s.browse(UID, PID, None, 50).await.unwrap();
+        let mut titles: Vec<&str> = all.iter().map(|e| e.title.as_str()).collect();
+        titles.sort_unstable();
+        assert_eq!(titles, ["A decision", "Ana", "Minutes"], "this project's and the global ones, not another project's nor archived");
+        assert!(all.iter().all(|e| e.content.is_none()), "no full text");
+        assert_eq!(all[0].title, "Ana", "newest change first: she was created after the other two");
+
+        let people = s.browse(UID, PID, Some("person"), 50).await.unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(s.browse(UID, PID, None, 1).await.unwrap().len(), 1, "the limit applies");
+        assert!(s.browse("another-user", PID, None, 50).await.unwrap().is_empty(), "scoped to the user");
     }
 
     #[tokio::test]
