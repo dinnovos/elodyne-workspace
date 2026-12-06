@@ -295,6 +295,8 @@ struct EntitySaveArgs {
     /// Save even though something with the same title exists.
     #[serde(default)]
     allow_duplicate:      bool,
+    /// The session id of this conversation (the session-start briefing gives it). A decision, task, error, idea, question or lesson is tied to that conversation; with kind=source subtype=conversation it saves the conversation's own summary.
+    session:              Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -795,7 +797,8 @@ async fn update_entity(state: &AppState, id: &str, a: &EntitySaveArgs) -> Result
     if a.kind.as_deref().is_some_and(|k| k != current.kind) {
         return Err(format!("'{}' is a {}; the kind cannot change (archive it and save a new one)", current.title, current.kind));
     }
-    if a.project.is_some() {
+    // With a session, the project only says where the conversation lives (see `save_conversation`).
+    if a.project.is_some() && a.session.is_none() {
         return Err("an entity cannot move to another project; leave project out when updating".to_string());
     }
 
@@ -855,10 +858,78 @@ async fn update_entity(state: &AppState, id: &str, a: &EntitySaveArgs) -> Result
         .ok_or_else(|| format!("'{id}' could not be read back"))
 }
 
+/// Kinds that come out of a conversation (people, components and sources do not).
+const FROM_A_CONVERSATION: &[&str] = &["decision", "requirement", "task", "error", "idea", "question", "lesson"];
+
+/// The session id a call carries, checked: it is the only text that identifies a conversation.
+fn session_of(a: &EntitySaveArgs) -> Result<Option<&str>, String> {
+    match a.session.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) if elodyne_memory::is_session_id(s) => Ok(Some(s)),
+        Some(_) => Err("session is the conversation's id from the session-start briefing (8-4-4-4-12 hexadecimal digits); leave it out if you do not have it".to_string()),
+    }
+}
+
+/// True when the call saves the conversation's own summary.
+fn is_conversation_summary(a: &EntitySaveArgs) -> bool {
+    a.kind.as_deref().map(str::trim) == Some("source") && a.subtype.as_deref().map(str::trim) == Some("conversation")
+}
+
+/// The entity of the conversation `session`, created if Elodyne has not heard of it yet.
+async fn conversation_entity(state: &AppState, project_id: Option<&str>, session: &str) -> Result<Option<Entity>, String> {
+    if let Some(found) = state.entities.find_conversation(&state.user_id, session).await.map_err(err)? {
+        return Ok(Some(found));
+    }
+    match project_id {
+        Some(pid) => Ok(Some(crate::routes::conversations::register(state, pid, session, None).await.map_err(err)?.0)),
+        None => Ok(None),
+    }
+}
+
+/// Ties what came out of a conversation to it (`came_from`). Returns a line to tell Claude, or
+/// nothing when the kind does not come from a conversation. It never guesses: without a session
+/// nothing is tied.
+async fn tie_to_conversation(state: &AppState, entity: &Entity, session: &str, confirmation: Confirmation) -> Option<String> {
+    if !FROM_A_CONVERSATION.contains(&entity.kind.as_str()) {
+        return None;
+    }
+    let conversation = match conversation_entity(state, entity.project_id.as_deref(), session).await {
+        Ok(Some(c)) => c,
+        Ok(None) => return Some("Not tied to the conversation: Elodyne does not know it yet and this has no project.".to_string()),
+        Err(e) => return Some(format!("Not tied to the conversation: {e}")),
+    };
+    let result = state.entities.add_relation(NewRelation {
+        user_id: state.user_id.clone(),
+        from: entity.id.clone(),
+        to: conversation.id.clone(),
+        relation: "came_from".to_string(),
+        asserted_by: "agent".to_string(),
+        asserted_by_name: Some(AGENT_NAME.to_string()),
+        confirmation,
+        note: None,
+    }).await;
+    Some(match result {
+        Ok(_) => format!("Tied to its conversation «{}».", conversation.title),
+        Err(e) => format!("Not tied to the conversation: {e}"),
+    })
+}
+
 async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, String> {
     let uid = &state.user_id;
+    let session = session_of(&a)?;
     let project = match &a.project {
-        Some(p) if a.id.is_none() => Some(resolve_project(state, p).await?),
+        Some(p) if a.id.is_none() || session.is_some() => Some(resolve_project(state, p).await?),
+        _ => None,
+    };
+    // The summary of a conversation belongs to the entity the conversation already has (the
+    // session-start hook made it): saving it updates that one instead of creating a second.
+    let conversation_id = match session {
+        Some(session) if a.id.is_none() && is_conversation_summary(&a) => {
+            let project = project.as_ref().ok_or("pass project (the folder you work in) to save a conversation")?;
+            let entity = conversation_entity(state, Some(&project.id), session).await?
+                .ok_or("the conversation could not be created")?;
+            Some(entity.id)
+        }
         _ => None,
     };
 
@@ -879,7 +950,7 @@ async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, Stri
         }
     }
 
-    let (entity, created) = match &a.id {
+    let (entity, created) = match a.id.as_ref().or(conversation_id.as_ref()) {
         Some(id) => (update_entity(state, &normalize_ref(id), &a).await?, false),
         None => match create_entity(state, &a, project.as_ref()).await? {
             Saved::Entity(e, created) => (e, created),
@@ -905,6 +976,11 @@ async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, Stri
     // The History orders by when things happened; an undated fact waits apart.
     if entity.occurred_at.is_none() && !crate::routes::history::NOT_EVENTS.contains(&entity.kind.as_str()) {
         out.push("No date: it waits under «Sin fecha» in the History. If the source says when it happened, update it with occurred_at.".to_string());
+    }
+
+    if let Some(session) = session {
+        let confirmation = if a.doubt.is_some() { Confirmation::Suggested } else { Confirmation::Confirmed };
+        out.extend(tie_to_conversation(state, &entity, session, confirmation).await);
     }
 
     for link in a.links.unwrap_or_default() {
@@ -1123,7 +1199,7 @@ async fn recent_commits_for(state: &AppState, entity: &Entity) -> Result<Vec<Str
 }
 
 /// Fields the stores keep for themselves; entity_get shows them in their own lines.
-pub(crate) const INTERNAL_FIELDS: [&str; 3] = ["anchors", "is_self", "auto_created"];
+pub(crate) const INTERNAL_FIELDS: [&str; 5] = ["anchors", "is_self", "auto_created", "synced_title", "started_how"];
 
 async fn entity_get(state: &AppState, a: EntityGetArgs) -> Result<String, String> {
     const CONTENT_PREVIEW: usize = 1_500;
@@ -1677,5 +1753,96 @@ mod tests {
         assert_eq!(to_datetime("2026-11-20"), "2026-11-20T00:00:00Z");
         assert!(since_arg(Some("90d")).is_ok());
         assert!(since_arg(Some("xd")).is_err());
+    }
+
+    // ── Conversations ────────────────────────────────────────────────────────
+
+    const SESSION: &str = "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5c";
+
+    struct World {
+        _dir:    tempfile::TempDir,
+        state:   AppState,
+        project: String,
+    }
+
+    async fn world() -> World {
+        let dir = tempfile::TempDir::new().unwrap();
+        let state = AppState::for_tests(dir.path()).await;
+        let project = state.projects.create(elodyne_memory::NewProject {
+            user_id: state.user_id.clone(), name: "Albi".into(), color: None, path: None,
+            description: None, stack: None, conventions: None,
+        }).await.unwrap().id;
+        World { _dir: dir, state, project }
+    }
+
+    fn save_args(value: Value) -> EntitySaveArgs {
+        serde_json::from_value(value).unwrap()
+    }
+
+    async fn conversations_of(w: &World) -> Vec<Entity> {
+        w.state.entities.find_conversations(&w.state.user_id, &[SESSION.to_string()]).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_is_saved_with_a_session_is_tied_to_that_conversation() {
+        let w = world().await;
+        let first = entity_save(&w.state, save_args(json!({
+            "kind": "decision", "title": "Use weighted score", "project": w.project, "session": SESSION,
+        }))).await.unwrap();
+        assert!(first.contains("Tied to its conversation"), "{first}");
+        entity_save(&w.state, save_args(json!({
+            "kind": "task", "title": "Write the migration", "project": w.project, "session": SESSION,
+        }))).await.unwrap();
+
+        let conversations = conversations_of(&w).await;
+        assert_eq!(conversations.len(), 1, "both came from one conversation");
+        let from = w.state.entities.connections(&w.state.user_id, &conversations[0].id).await.unwrap();
+        let titles: HashSet<String> = from.iter().filter_map(|c| c.other.as_ref().map(|e| e.title.clone())).collect();
+        assert_eq!(titles, HashSet::from(["Use weighted score".to_string(), "Write the migration".to_string()]));
+        assert!(from.iter().all(|c| c.relation.relation == "came_from"));
+    }
+
+    #[tokio::test]
+    async fn without_a_session_nothing_is_tied_and_a_bad_session_is_refused() {
+        let w = world().await;
+        let out = entity_save(&w.state, save_args(json!({
+            "kind": "decision", "title": "Use weighted score", "project": w.project,
+        }))).await.unwrap();
+        assert!(!out.contains("conversation"), "{out}");
+        assert!(conversations_of(&w).await.is_empty(), "nothing is guessed");
+
+        let e = entity_save(&w.state, save_args(json!({
+            "kind": "decision", "title": "Another", "project": w.project, "session": "../../etc/passwd",
+        }))).await.unwrap_err();
+        assert!(e.contains("session"), "{e}");
+        assert!(w.state.entities.find_conversation(&w.state.user_id, SESSION).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_summary_of_a_conversation_updates_the_entity_the_conversation_already_has() {
+        let w = world().await;
+        let (hooked, _) = crate::routes::conversations::register(&w.state, &w.project, SESSION, Some("startup")).await.unwrap();
+
+        let out = entity_save(&w.state, save_args(json!({
+            "kind": "source", "subtype": "conversation", "project": w.project, "session": SESSION,
+            "summary": "We chose the weighted score.",
+        }))).await.unwrap();
+        assert!(out.starts_with("Updated"), "{out}");
+
+        let conversations = conversations_of(&w).await;
+        assert_eq!(conversations.len(), 1, "not a second entity");
+        assert_eq!(conversations[0].id, hooked.id);
+        assert_eq!(conversations[0].summary, "We chose the weighted score.");
+        assert_eq!(conversations[0].fields["session_id"], SESSION);
+    }
+
+    #[tokio::test]
+    async fn people_and_components_ignore_the_session() {
+        let w = world().await;
+        let out = entity_save(&w.state, save_args(json!({
+            "kind": "person", "title": "Ana Pérez", "session": SESSION,
+        }))).await.unwrap();
+        assert!(!out.contains("conversation"), "{out}");
+        assert!(conversations_of(&w).await.is_empty());
     }
 }

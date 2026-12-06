@@ -38,7 +38,7 @@ D:\proyectos\dinnovos\elodyne\          ← THIS repo
 │       ├── canvas.rs                   ← Canvas WebSocket (app sync, refresh events)
 │       ├── entities.rs                 ← Memory REST (the app saves by hand, dates a fact)
 │       ├── history.rs                  ← History widget: timeline, thread, connections
-│       ├── conversations.rs            ← Conversations widget: the project's Claude Code sessions (read-only)
+│       ├── conversations.rs            ← Conversations widget: the project's Claude Code sessions (files read-only; each gets an entity)
 │       ├── mcp.rs                      ← The twelve MCP tools
 │       └── mcp_http.rs                 ← MCP endpoint (POST /mcp)
 ├── src/                                ← React + Vite frontend

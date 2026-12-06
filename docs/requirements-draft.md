@@ -279,9 +279,21 @@ folder), `canvas_open_project`,
    list is read-only from Claude Code's own folder (`~/.claude/projects/<project folder>/<id>.jsonl`,
    only the start and the end of each file, nothing copied to the database); a conversation counts
    when its recorded folder is the project's primary folder and the person typed something in it.
-   The editor's context blocks (`<ide_opened_file>`…) are not part of what was typed. Not yet: the
-   tree of decisions, doubts and tasks per conversation, reminders before Claude compacts, and
-   searching inside conversations.
+   The editor's context blocks (`<ide_opened_file>`…) are not part of what was typed.
+   **Conversations are entities too** (agreed 2026-12-06): a `source/conversation` entity per
+   Claude Code session, identified by `fields.session_id`. The SessionStart hook creates it
+   (idempotent by session id, so resume/clear/compact/fork add nothing), and listing the
+   conversations creates the ones that began before Elodyne knew them, dated when they started,
+   and keeps the title of the entities whose title Elodyne wrote (`fields.synced_title`) equal to
+   the one Claude Code gives. The briefing tells Claude its session id (`[THIS CONVERSATION]`);
+   `entity_save` takes an optional `session`: what Claude saves is tied to that conversation with
+   `came_from` (never guessed: without `session`, nothing is tied), and `kind=source
+   subtype=conversation` + `session` saves the summary on the entity the hook already made. The
+   widget shows how many things came out of each conversation and, unfolded, the tree grouped by
+   kind; the History's relations view offers **Abrir la conversación** (a new terminal that resumes
+   it). Every conversation gets an entity, including empty ones and `claude -p` runs. Not yet:
+   reminders before Claude compacts, searching inside conversations, and a chip in the timeline
+   to hide conversations.
 5. Later, if the real test asks for it: actions on the timeline, a whole-project graph.
 
 ### 5.1 App shell, onboarding and projects — agreed (one point open)

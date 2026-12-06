@@ -217,7 +217,7 @@ port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://loc
 | **Admin (development)** | `POST /api/v1/admin/reset` with the body `{"confirm": "reset"}` wipes every record; without it nothing is touched (`scripts/reset.ps1` sends it) |
 | **Canvas events** | `/api/v1/canvas/ws` — data changed, agent activity, reset (server → app) |
 | **Terminal** | `GET /api/v1/terminal/ws?session=<widget id>[&project_id=<id>][&resume=<uuid>[&fork=true]]` — the shell outlives the widget and is replayed on reattach; `resume` starts it by continuing a Claude Code conversation (only a UUID is accepted) · `DELETE /api/v1/terminal/sessions/{id}` ends it |
-| **Conversations** | `GET /api/v1/projects/{id}/conversations` (the Claude Code conversations of the project's primary folder, read-only from `~/.claude/projects`: title, first and last message, branch, last activity) |
+| **Conversations** | `GET /api/v1/projects/{id}/conversations` (the Claude Code conversations of the project's primary folder, read-only from `~/.claude/projects`: title, first and last message, branch, last activity, plus the conversation's entity id and how many things came out of it) |
 | **MCP** | `POST /mcp` (agents) · `/api/v1/mcp/tools` · `/api/v1/mcp/call` (debug) |
 
 ---

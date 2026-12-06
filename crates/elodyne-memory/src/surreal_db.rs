@@ -167,6 +167,7 @@ DEFINE INDEX IF NOT EXISTS ent_user_kind_idx ON TABLE entity FIELDS user_id, kin
 DEFINE INDEX IF NOT EXISTS ent_project_idx   ON TABLE entity FIELDS project_id;
 DEFINE INDEX IF NOT EXISTS ent_project_time_idx ON TABLE entity FIELDS project_id, occurred_at;
 DEFINE INDEX IF NOT EXISTS ent_title_idx     ON TABLE entity FIELDS user_id, project_id, kind, title_key;
+DEFINE INDEX IF NOT EXISTS ent_session_idx   ON TABLE entity FIELDS fields.session_id;
 DEFINE ANALYZER IF NOT EXISTS ent_analyzer TOKENIZERS class FILTERS lowercase, ascii;
 DEFINE INDEX IF NOT EXISTS ent_title_fts   ON TABLE entity FIELDS title   SEARCH ANALYZER ent_analyzer BM25;
 DEFINE INDEX IF NOT EXISTS ent_summary_fts ON TABLE entity FIELDS summary SEARCH ANALYZER ent_analyzer BM25;

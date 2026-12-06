@@ -14,7 +14,7 @@
 //
 // Design: docs/requirements-draft.md §4.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,10 @@ pub const MAX_LIST_LIMIT: usize = 200;
 pub const MAX_BROWSE: usize = 2000;
 /// Largest page of `timeline` and `undated`.
 pub const MAX_TIMELINE_LIMIT: usize = 2000;
+/// The subtype of the entities that stand for a Claude Code conversation (kind `source`).
+pub const CONVERSATION_SUBTYPE: &str = "conversation";
+/// Most conversations looked up at once.
+const MAX_CONVERSATION_LOOKUP: usize = 200;
 /// Hops followed when checking that `part_of` stays acyclic.
 const MAX_PART_OF_DEPTH: usize = 64;
 
@@ -122,6 +126,30 @@ pub struct NewEntity {
     pub created_by:      String,
     pub created_by_name: Option<String>,
     pub agent_context:   Option<String>,
+}
+
+/// The conversation an entity is about to stand for.
+#[derive(Debug, Clone)]
+pub struct NewConversation {
+    pub user_id:     String,
+    pub project_id:  String,
+    /// The UUID Claude Code gives the conversation.
+    pub session_id:  String,
+    pub title:       String,
+    /// When it started (RFC 3339).
+    pub occurred_at: String,
+    /// How Claude Code says it began: startup, resume, clear, compact or fork.
+    pub started_how: Option<String>,
+}
+
+/// True for `8-4-4-4-12` hexadecimal digits: the id Claude Code gives a conversation, and the only
+/// text that ever reaches a file path, a command or a lookup as one.
+pub fn is_session_id(text: &str) -> bool {
+    text.len() == 36
+        && text.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
 }
 
 /// A partial update. `None` leaves a field as it is; for the optional fields `Some(None)`
@@ -453,13 +481,21 @@ const SELECT_RELATION: &str = "SELECT *, meta::id(id) AS rid FROM entity_relatio
 pub struct EntityStore {
     db:         SurrealDb,
     catalog:    CatalogStore,
+    /// Held while a conversation is looked up and created, so two requests about the same one
+    /// (the session-start hook and the first thing Claude saves) never create it twice.
+    session_lock: tokio::sync::Mutex<()>,
     /// Dimension of the active vector index, `None` while semantic search is off.
     vector_dim: std::sync::Arc<tokio::sync::RwLock<Option<usize>>>,
 }
 
 impl EntityStore {
     pub fn new(db: SurrealDb) -> Self {
-        Self { catalog: CatalogStore::new(db.clone()), db, vector_dim: std::sync::Arc::default() }
+        Self {
+            catalog: CatalogStore::new(db.clone()),
+            db,
+            session_lock: tokio::sync::Mutex::new(()),
+            vector_dim: std::sync::Arc::default(),
+        }
     }
 
     /// Makes sure the vector index exists for `dim`, reusing the one of a previous run.
@@ -570,6 +606,79 @@ impl EntityStore {
         let rows: Vec<EntityRow> = res.take(1).map_err(|e| storage("create entity deserialize", e))?;
         rows.into_iter().next().map(|r| CreateOutcome::Created(r.into()))
             .ok_or_else(|| MemoryError::Storage("create entity returned no row".into()))
+    }
+
+    // ── Conversations ────────────────────────────────────────────────────────
+
+    /// The entity that stands for the Claude Code conversation `session_id`, if there is one.
+    pub async fn find_conversation(&self, user_id: &str, session_id: &str) -> Result<Option<Entity>, MemoryError> {
+        Ok(self.find_conversations(user_id, &[session_id.to_string()]).await?.into_iter().next())
+    }
+
+    /// The entities of several conversations at once (ids that are not session ids are ignored).
+    pub async fn find_conversations(&self, user_id: &str, session_ids: &[String]) -> Result<Vec<Entity>, MemoryError> {
+        let ids: Vec<String> = session_ids
+            .iter()
+            .filter(|s| is_session_id(s))
+            .take(MAX_CONVERSATION_LOOKUP)
+            .cloned()
+            .collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut res = self.db
+            .query(format!(
+                "{SELECT_ENTITY} WHERE user_id = $uid AND kind = 'source' AND subtype = $subtype AND fields.session_id IN $ids"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("subtype", CONVERSATION_SUBTYPE))
+            .bind(("ids", ids))
+            .await
+            .map_err(|e| storage("conversation lookup failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("conversation lookup deserialize", e))?;
+        Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
+    /// The entity of a conversation, created the first time it is asked for. Returns whether it
+    /// was created. An archived one is returned as it is: archiving it was a decision to keep.
+    pub async fn ensure_conversation(&self, new: NewConversation) -> Result<(Entity, bool), MemoryError> {
+        if !is_session_id(&new.session_id) {
+            return Err(invalid("a conversation id is the UUID Claude Code gives each conversation"));
+        }
+        let _held = self.session_lock.lock().await;
+        if let Some(found) = self.find_conversation(&new.user_id, &new.session_id).await? {
+            return Ok((found, false));
+        }
+        // `synced_title` is the last title Elodyne itself wrote: only while the title still is
+        // that one may Elodyne replace it (a title a person or Claude chose is left alone).
+        let mut fields = json!({ "session_id": new.session_id, "synced_title": new.title });
+        if let Some(how) = &new.started_how {
+            fields["started_how"] = Value::String(how.clone());
+        }
+        let outcome = self.create(
+            NewEntity {
+                user_id:         new.user_id,
+                project_id:      Some(new.project_id),
+                kind:            "source".to_string(),
+                subtype:         Some(CONVERSATION_SUBTYPE.to_string()),
+                title:           new.title,
+                summary:         String::new(),
+                content:         None,
+                status:          None,
+                confirmation:    Confirmation::Confirmed,
+                occurred_at:     Some(new.occurred_at),
+                origin:          json!({ "kind": "conversation", "session": new.session_id }),
+                fields,
+                created_by:      "auto".to_string(),
+                created_by_name: None,
+                agent_context:   None,
+            },
+            true,
+        ).await?;
+        match outcome {
+            CreateOutcome::Created(entity) => Ok((entity, true)),
+            CreateOutcome::Similar(_) => Err(MemoryError::Storage("a duplicate was refused although duplicates are allowed".into())),
+        }
     }
 
     /// Non-archived entities with the same normalized title, kind and project.
@@ -1006,6 +1115,36 @@ impl EntityStore {
             .map_err(|e| storage("relations lookup failed", e))?;
         let rows: Vec<RelationRow> = res.take(0).map_err(|e| storage("relations deserialize", e))?;
         Ok(rows.into_iter().map(Relation::from).collect())
+    }
+
+    /// How many entities point to each of `ids` with `relation` (those with none are absent from
+    /// the answer). One query for all of them.
+    pub async fn incoming_counts(&self, user_id: &str, relation: &str, ids: &[String]) -> Result<HashMap<String, usize>, MemoryError> {
+        #[derive(Deserialize)]
+        struct Row {
+            to_ref: String,
+            n:      usize,
+        }
+        let refs: Vec<String> = ids.iter()
+            .filter_map(|id| Ref::parse(id).ok())
+            .map(|r| r.render())
+            .collect();
+        if refs.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut res = self.db
+            .query(
+                "SELECT to_ref, count() AS n FROM entity_relation
+                 WHERE user_id = $uid AND ended_at = NONE AND relation = $relation AND to_ref IN $refs
+                 GROUP BY to_ref",
+            )
+            .bind(("uid", user_id.to_string()))
+            .bind(("relation", relation.to_string()))
+            .bind(("refs", refs))
+            .await
+            .map_err(|e| storage("relation count failed", e))?;
+        let rows: Vec<Row> = res.take(0).map_err(|e| storage("relation count deserialize", e))?;
+        Ok(rows.into_iter().map(|r| (r.to_ref, r.n)).collect())
     }
 
     /// The connections of an entity, each with the entity at the other end.
@@ -1507,5 +1646,95 @@ mod tests {
         assert!(!s.delete(UID, &decision.id).await.unwrap());
         assert!(s.get(UID, &decision.id).await.unwrap().is_none());
         assert!(s.connections(UID, &module.id).await.unwrap().is_empty(), "the relation went with it");
+    }
+
+    const SESSION: &str = "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5c";
+
+    fn conversation(session: &str) -> NewConversation {
+        NewConversation {
+            user_id:     UID.to_string(),
+            project_id:  PID.to_string(),
+            session_id:  session.to_string(),
+            title:       "Conversation 0b9f3c1e".to_string(),
+            occurred_at: "2026-12-01T10:00:00Z".to_string(),
+            started_how: Some("startup".to_string()),
+        }
+    }
+
+    #[test]
+    fn only_a_uuid_is_a_session_id() {
+        assert!(is_session_id(SESSION));
+        for bad in ["", "abc", "../../etc/passwd", "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5", "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5g", "0b9f3c1e_5a7d_4e2b_9c64_1f8a2d3e4b5c"] {
+            assert!(!is_session_id(bad), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_conversation_is_created_once_and_found_by_its_session() {
+        let (_d, s) = store().await;
+        assert!(s.find_conversation(UID, SESSION).await.unwrap().is_none());
+
+        let (first, created) = s.ensure_conversation(conversation(SESSION)).await.unwrap();
+        assert!(created);
+        assert_eq!((first.kind.as_str(), first.subtype.as_deref()), ("source", Some("conversation")));
+        assert_eq!(first.fields["session_id"], SESSION);
+        assert_eq!(first.fields["started_how"], "startup");
+        assert_eq!(first.fields["synced_title"], first.title.as_str());
+        assert_eq!(first.created_by, "auto");
+        assert_eq!(first.confirmation, "confirmed");
+
+        let (again, created) = s.ensure_conversation(conversation(SESSION)).await.unwrap();
+        assert!(!created);
+        assert_eq!(again.id, first.id);
+        assert_eq!(s.find_conversation(UID, SESSION).await.unwrap().unwrap().id, first.id);
+        assert!(s.find_conversation("other", SESSION).await.unwrap().is_none(), "scoped to the user");
+    }
+
+    #[tokio::test]
+    async fn many_conversations_are_found_at_once_and_bad_ids_are_ignored() {
+        let (_d, s) = store().await;
+        let other = "11111111-2222-4333-8444-555555555555";
+        s.ensure_conversation(conversation(SESSION)).await.unwrap();
+        s.ensure_conversation(conversation(other)).await.unwrap();
+        let found = s.find_conversations(UID, &[SESSION.to_string(), other.to_string(), "nope".to_string()]).await.unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(s.find_conversations(UID, &["nope".to_string()]).await.unwrap().is_empty());
+        assert!(s.ensure_conversation(conversation("nope")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn incoming_counts_say_how_many_point_to_each_entity() {
+        let (_d, s) = store().await;
+        let (a, _) = s.ensure_conversation(conversation(SESSION)).await.unwrap();
+        let (b, _) = s.ensure_conversation(conversation("11111111-2222-4333-8444-555555555555")).await.unwrap();
+        for title in ["One", "Two"] {
+            let decision = save(&s, "decision", title).await;
+            s.add_relation(rel(&decision, "came_from", &a.id)).await.unwrap();
+        }
+        let counts = s.incoming_counts(UID, "came_from", &[a.id.clone(), b.id.clone()]).await.unwrap();
+        assert_eq!(counts.get(&a.id), Some(&2));
+        assert_eq!(counts.get(&b.id), None);
+        assert!(s.incoming_counts("other", "came_from", std::slice::from_ref(&a.id)).await.unwrap().is_empty());
+        assert!(s.incoming_counts(UID, "came_from", &[]).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_requests_about_the_same_conversation_create_one() {
+        let (_d, s) = store().await;
+        let s = std::sync::Arc::new(s);
+        let tasks: Vec<_> = (0..8)
+            .map(|_| {
+                let s = s.clone();
+                tokio::spawn(async move { s.ensure_conversation(conversation(SESSION)).await.unwrap() })
+            })
+            .collect();
+        let mut created = 0;
+        for t in tasks {
+            if t.await.unwrap().1 {
+                created += 1;
+            }
+        }
+        assert_eq!(created, 1);
+        assert_eq!(s.find_conversations(UID, &[SESSION.to_string()]).await.unwrap().len(), 1);
     }
 }

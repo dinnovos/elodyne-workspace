@@ -10,18 +10,24 @@ vi.mock("../../canvas/layout/store", () => ({
   useDesktopProjectId: () => project.id,
   useDesktopStore: (select: (s: { addWidget: typeof addWidget }) => unknown) => select({ addWidget }),
 }));
+vi.mock("../history/api", async importOriginal => {
+  const real = await importOriginal<typeof import("../history/api")>();
+  return { ...real, fetchConnections: vi.fn() };
+});
 vi.mock("./api", async importOriginal => {
   const real = await importOriginal<typeof import("./api")>();
   return { ...real, fetchConversations: vi.fn() };
 });
 
 import * as api from "./api";
+import * as historyApi from "../history/api";
 import type { Conversation } from "./api";
-import { deferred } from "../history/fixtures";
+import { deferred, entity } from "../history/fixtures";
 import { advance, flush } from "../history/testing";
 import { ConversationsWidget } from "./ConversationsWidget";
 
 const fetchConversations = vi.mocked(api.fetchConversations);
+const fetchConnections = vi.mocked(historyApi.fetchConnections);
 
 const ID_A = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
 const ID_B = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb";
@@ -36,6 +42,8 @@ function conversation(id: string, over: Partial<Conversation> = {}): Conversatio
     last_activity: new Date(Date.now() - 3 * 3600_000).toISOString(),
     git_branch: "main",
     size_bytes: 1000,
+    entity_id: null,
+    linked: 0,
     ...over,
   };
 }
@@ -52,6 +60,7 @@ beforeEach(() => {
   project.id = "p1";
   addWidget.mockReset();
   fetchConversations.mockReset();
+  fetchConnections.mockReset();
   fetchConversations.mockResolvedValue({
     items: [conversation(ID_A), conversation(ID_B, { title: null, first_prompt: "Qué hacemos con los reembolsos", last_prompt: null, git_branch: null })],
   });
@@ -326,5 +335,67 @@ describe("staying current", () => {
     view.rerender(<ConversationsWidget id="w1" config={{}} />);
     await flush();
     expect(document.querySelector(".cv-panel")).toBeNull();
+  });
+});
+
+describe("what came out of a conversation", () => {
+  const decision = entity("d1", "Usar puntaje ponderado", null, { kind: "decision" });
+  const task = entity("t1", "Escribir la migración", null, { kind: "task" });
+  const other = entity("t2", "Probar en staging", null, { kind: "task" });
+  const link = (relation: string, direction: "incoming" | "outgoing", item: ReturnType<typeof entity>) => ({
+    relation, direction, confirmation: "confirmed", ref: item.id, other: item, commit: null,
+  });
+
+  it("counts them on the row and lists them, grouped by kind, when it is opened", async () => {
+    fetchConversations.mockResolvedValue({ items: [conversation(ID_A, { entity_id: "entity:a", linked: 3 })] });
+    fetchConnections.mockResolvedValue({
+      entity: entity("entity:a", "x", null),
+      truncated: false,
+      connections: [link("came_from", "incoming", decision), link("came_from", "incoming", task), link("came_from", "incoming", other)],
+    });
+    mount();
+    await flush();
+    expect(rows()[0].querySelector(".cv-meta")?.textContent).toContain("3 cosas");
+    expect(fetchConnections).not.toHaveBeenCalled();
+
+    await click(/Arreglar el inicio/);
+    expect(fetchConnections).toHaveBeenCalledWith("entity:a");
+    const tree = document.querySelector(".cv-tree")?.textContent ?? "";
+    expect(tree).toContain("Decisión (1)");
+    expect(tree).toContain("Tarea (2)");
+    expect(tree).toContain("Escribir la migración");
+    expect(tree).toContain("Probar en staging");
+  });
+
+  it("ignores what is only related, and says so when nothing came out of it", async () => {
+    fetchConversations.mockResolvedValue({ items: [conversation(ID_A, { entity_id: "entity:a", linked: 0 })] });
+    fetchConnections.mockResolvedValue({
+      entity: entity("entity:a", "x", null), truncated: false, connections: [link("related_to", "incoming", decision), link("came_from", "outgoing", task)],
+    });
+    mount();
+    await flush();
+    expect(rows()[0].querySelector(".cv-meta")?.textContent).not.toContain("cosa");
+    await click(/Arreglar el inicio/);
+    screen.getByText(/Todavía no se ha guardado nada que venga de esta conversación/);
+    expect(document.querySelector(".cv-tree")).toBeNull();
+  });
+
+  it("says why it could not read them, and says '1 cosa' in the singular", async () => {
+    fetchConversations.mockResolvedValue({ items: [conversation(ID_A, { entity_id: "entity:a", linked: 1 })] });
+    fetchConnections.mockRejectedValue(new Error("sin red"));
+    mount();
+    await flush();
+    expect(rows()[0].querySelector(".cv-meta")?.textContent).toContain("1 cosa");
+    expect(rows()[0].querySelector(".cv-meta")?.textContent).not.toContain("1 cosas");
+    await click(/Arreglar el inicio/);
+    screen.getByText(/No pude leer lo que salió de esta conversación: sin red/);
+  });
+
+  it("shows no tree for a conversation the memory does not know", async () => {
+    mount();
+    await flush();
+    await click(/Arreglar el inicio/);
+    expect(fetchConnections).not.toHaveBeenCalled();
+    expect(screen.queryByText("Salió de aquí")).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { fetchConnections, type Connection, type Connections, type Entity } from "./api";
 import { entityDate, kindColor, kindLabel, own, shortSha, statusColor, statusLabel } from "./format";
 import { Detail } from "./Detail";
+import { useResume } from "../conversations/useResume";
 
 type Side = "left" | "right" | "chain";
 
@@ -88,10 +89,29 @@ interface Props {
   onSearch?: () => void;
 }
 
+/** The Claude Code session of a conversation's entity, or null for anything else. */
+function sessionOf(entity: Entity): string | null {
+  const id = entity.fields?.session_id;
+  return entity.kind === "source" && entity.subtype === "conversation" && typeof id === "string" ? id : null;
+}
+
+/** Which conversation to resume from here: the entity itself when it is one, else the one it came from. */
+export function conversationOf(entity: Entity, connections: Connection[]): { session: string; itself: boolean } | null {
+  const itself = sessionOf(entity);
+  if (itself) return { session: itself, itself: true };
+  for (const c of connections) {
+    if (c.relation !== "came_from" || c.direction !== "outgoing" || !c.other) continue;
+    const session = sessionOf(c.other);
+    if (session) return { session, itself: false };
+  }
+  return null;
+}
+
 export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline, onShowPerson, onSearch }: Props) {
   const [data, setData] = useState<Connections | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [titles, setTitles] = useState<Record<string, string>>({});
+  const resume = useResume();
 
   useEffect(() => {
     let alive = true;
@@ -127,6 +147,7 @@ export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline, o
 
   const e = data && data.entity.id === centerId ? data.entity : null;
   const sides = data && e ? arrange(data.connections) : null;
+  const conversation = data && e ? conversationOf(e, data.connections) : null;
 
   return (
     <div className="hw-relations">
@@ -139,6 +160,16 @@ export function Relations({ centerId, trail, onOpen, onBack, onShowInTimeline, o
           </span>
         ))}
         {onSearch && <button type="button" className="hw-ghost hw-bordered" onClick={onSearch}>Buscar otra cosa</button>}
+        {conversation && (
+          <button
+            type="button"
+            className="hw-ghost hw-bordered"
+            title="Abre un terminal nuevo que continúa esa conversación de Claude."
+            onClick={() => resume(conversation.session, false)}
+          >
+            {conversation.itself ? "Retomar esta conversación" : "Abrir la conversación"}
+          </button>
+        )}
         {e?.occurred_at && (
           <button type="button" className="hw-link-button" onClick={() => onShowInTimeline(e)}>Ver su hilo en la línea de tiempo</button>
         )}

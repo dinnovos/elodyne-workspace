@@ -29,6 +29,9 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
 use serde_json::Value;
 
+use elodyne_memory::{Entity, EntityPatch, MemoryError, NewConversation};
+
+use crate::routes::canvas::broadcast_data_changed;
 use crate::routes::claude_integration::home_dir;
 use crate::routes::terminal::primary_folder;
 use crate::state::AppState;
@@ -63,6 +66,10 @@ pub struct Conversation {
     pub last_activity: String,
     pub git_branch:    Option<String>,
     pub size_bytes:    u64,
+    /// The conversation's entity in the memory (every listed conversation gets one).
+    pub entity_id:     Option<String>,
+    /// How many things (decisions, tasks...) came out of it.
+    pub linked:        usize,
 }
 
 /// Everything read from one file, kept while the file does not change.
@@ -84,13 +91,110 @@ struct CacheEntry {
 
 static CACHE: LazyLock<Mutex<HashMap<PathBuf, CacheEntry>>> = LazyLock::new(Default::default);
 
-/// True for `8-4-4-4-12` hexadecimal digits: the only ids that reach a file path or a command.
+/// Letters of the session id that make the default title ("Conversación 0b9f3c1e").
+const TITLE_ID_CHARS: usize = 8;
+
+/// The entity of a conversation, created the first time Elodyne hears of it (the session-start
+/// hook, or Claude saving something with its session). The title is a placeholder until the real
+/// one is read from the conversation's file.
+pub(crate) async fn register(
+    state:      &AppState,
+    project_id: &str,
+    session_id: &str,
+    how:        Option<&str>,
+) -> Result<(Entity, bool), MemoryError> {
+    let result = state.entities.ensure_conversation(NewConversation {
+        user_id:     state.user_id.clone(),
+        project_id:  project_id.to_string(),
+        session_id:  session_id.to_string(),
+        title:       placeholder_title(session_id),
+        occurred_at: chrono::Utc::now().to_rfc3339(),
+        started_how: how.map(str::to_string),
+    }).await?;
+    if result.1 {
+        broadcast_data_changed(&state.canvas_channel, "memory");
+    }
+    Ok(result)
+}
+
+fn placeholder_title(session_id: &str) -> String {
+    let short: String = session_id.chars().take(TITLE_ID_CHARS).collect();
+    format!("Conversación {short}")
+}
+
+/// The title of a conversation's entity: the one Claude Code gave it, or how it began.
+fn wanted_title(conversation: &Conversation) -> String {
+    if let Some(title) = &conversation.title {
+        return title.clone();
+    }
+    let mut text: String = conversation.first_prompt.chars().take(MAX_TITLE_CHARS).collect();
+    if conversation.first_prompt.chars().count() > MAX_TITLE_CHARS {
+        text.push('…');
+    }
+    text
+}
+
+/// Gives every listed conversation its entity (those that began before Elodyne knew about them
+/// get one now, dated when they started), keeps the title of the ones whose title Elodyne wrote
+/// up to date with the file, and counts what came out of each. Writes only what changed.
+async fn attach_entities(state: &AppState, project_id: &str, items: &mut [Conversation]) -> Result<(), MemoryError> {
+    let user = &state.user_id;
+    let ids: Vec<String> = items.iter().map(|c| c.id.clone()).collect();
+    let mut known: HashMap<String, Entity> = state.entities.find_conversations(user, &ids).await?
+        .into_iter()
+        .filter_map(|e| e.fields["session_id"].as_str().map(str::to_string).map(|session| (session, e)))
+        .collect();
+    let mut changed = false;
+
+    for conversation in items.iter() {
+        let wanted = wanted_title(conversation);
+        match known.get(&conversation.id) {
+            None => {
+                let (entity, created) = state.entities.ensure_conversation(NewConversation {
+                    user_id:     user.clone(),
+                    project_id:  project_id.to_string(),
+                    session_id:  conversation.id.clone(),
+                    title:       wanted,
+                    occurred_at: conversation.started_at.clone().unwrap_or_else(|| conversation.last_activity.clone()),
+                    started_how: None,
+                }).await?;
+                changed |= created;
+                known.insert(conversation.id.clone(), entity);
+            }
+            Some(entity) => {
+                let ours = entity.fields["synced_title"].as_str() == Some(entity.title.as_str());
+                if ours && entity.title != wanted {
+                    let patch = EntityPatch {
+                        title: Some(wanted.clone()),
+                        fields: Some(serde_json::json!({ "synced_title": wanted })),
+                        ..Default::default()
+                    };
+                    if let Some(updated) = state.entities.update(user, &entity.id, patch).await? {
+                        changed = true;
+                        known.insert(conversation.id.clone(), updated);
+                    }
+                }
+            }
+        }
+    }
+
+    let entity_ids: Vec<String> = known.values().map(|e| e.id.clone()).collect();
+    let counts = state.entities.incoming_counts(user, "came_from", &entity_ids).await?;
+    for conversation in items.iter_mut() {
+        if let Some(entity) = known.get(&conversation.id) {
+            conversation.entity_id = Some(entity.id.clone());
+            conversation.linked = counts.get(&entity.id).copied().unwrap_or(0);
+        }
+    }
+    if changed {
+        broadcast_data_changed(&state.canvas_channel, "memory");
+    }
+    Ok(())
+}
+
+/// True for the id Claude Code gives a conversation: the only ids that reach a file path or a command.
 pub fn is_uuid(text: &str) -> bool {
-    text.len() == 36
-        && text.char_indices().all(|(i, c)| match i {
-            8 | 13 | 18 | 23 => c == '-',
-            _ => c.is_ascii_hexdigit(),
-        })
+    elodyne_memory::is_session_id(text)
 }
 
 /// The name Claude Code gives a project's folder: every character that is not a letter or a
@@ -310,6 +414,8 @@ fn list_in(dir: &Path, project_path: &str) -> Vec<Conversation> {
                     last_activity: rfc3339(modified),
                     git_branch: p.git_branch.clone(),
                     size_bytes: len,
+                    entity_id: None,
+                    linked: 0,
                 });
             }
         }
@@ -341,7 +447,14 @@ pub async fn list(State(state): State<AppState>, AxumPath(project_id): AxumPath<
     let project_path = folder.to_string_lossy().into_owned();
     let dir = conversations_dir(&home, &project_path);
     match tokio::task::spawn_blocking(move || list_in(&dir, &project_path)).await {
-        Ok(items) => Json(serde_json::json!({ "items": items })).into_response(),
+        Ok(mut items) => {
+            // The list is the files' truth; the memory only adds to it, so a failure here costs
+            // the links, never the list.
+            if let Err(e) = attach_entities(&state, &project.id, &mut items).await {
+                tracing::warn!(error = %e, "could not tie the conversations to the memory");
+            }
+            Json(serde_json::json!({ "items": items })).into_response()
+        }
         Err(e) => {
             tracing::error!(error = %e, "listing conversations failed");
             json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
@@ -579,5 +692,87 @@ revisa esto") } })).as_deref(),
         assert_eq!(response.status(), StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), serde_json::json!({ "items": [] }));
+    }
+
+    // ── Entities ─────────────────────────────────────────────────────────────
+
+    fn listed(id: &str, title: Option<&str>, prompt: &str) -> Conversation {
+        Conversation {
+            id: id.to_string(), title: title.map(str::to_string), first_prompt: prompt.to_string(), last_prompt: None,
+            started_at: Some("2026-11-01T10:00:00Z".to_string()), last_activity: "2026-11-02T10:00:00Z".to_string(),
+            git_branch: None, size_bytes: 1, entity_id: None, linked: 0,
+        }
+    }
+
+    async fn world() -> (tempfile::TempDir, AppState, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::for_tests(dir.path()).await;
+        let project = state.projects.create(elodyne_memory::NewProject {
+            user_id: state.user_id.clone(), name: "Albi".into(), color: None, path: None,
+            description: None, stack: None, conventions: None,
+        }).await.unwrap().id;
+        (dir, state, project)
+    }
+
+    #[tokio::test]
+    async fn listing_gives_each_old_conversation_its_entity_dated_when_it_started() {
+        let (_dir, state, project) = world().await;
+        let mut items = vec![listed(ID_A, Some("Fix the login"), "first words"), listed(ID_B, None, "How do I deploy?")];
+        attach_entities(&state, &project, &mut items).await.unwrap();
+
+        let a = state.entities.find_conversation(&state.user_id, ID_A).await.unwrap().unwrap();
+        assert_eq!(a.title, "Fix the login");
+        assert_eq!(a.occurred_at.as_deref().map(|d| &d[..10]), Some("2026-11-01"));
+        assert_eq!(items[0].entity_id.as_deref(), Some(a.id.as_str()));
+        let b = state.entities.find_conversation(&state.user_id, ID_B).await.unwrap().unwrap();
+        assert_eq!(b.title, "How do I deploy?", "without a title of its own, how it began");
+
+        // Listing again creates nothing new.
+        let mut again = vec![listed(ID_A, Some("Fix the login"), "first words")];
+        attach_entities(&state, &project, &mut again).await.unwrap();
+        assert_eq!(again[0].entity_id.as_deref(), Some(a.id.as_str()));
+    }
+
+    #[tokio::test]
+    async fn the_title_follows_the_file_until_someone_chooses_another() {
+        let (_dir, state, project) = world().await;
+        let (hooked, _) = register(&state, &project, ID_A, None).await.unwrap();
+        assert_eq!(hooked.title, "Conversación aaaaaaaa");
+
+        // Claude Code names the conversation after it started: the placeholder gives way.
+        attach_entities(&state, &project, &mut [listed(ID_A, Some("Fix the login"), "x")]).await.unwrap();
+        let named = state.entities.get(&state.user_id, &hooked.id).await.unwrap().unwrap();
+        assert_eq!(named.title, "Fix the login");
+        attach_entities(&state, &project, &mut [listed(ID_A, Some("Fix the login page"), "x")]).await.unwrap();
+        assert_eq!(state.entities.get(&state.user_id, &hooked.id).await.unwrap().unwrap().title, "Fix the login page");
+
+        // A title somebody else chose is not overwritten.
+        state.entities.update(&state.user_id, &hooked.id, EntityPatch { title: Some("Login rework".into()), ..Default::default() }).await.unwrap();
+        attach_entities(&state, &project, &mut [listed(ID_A, Some("Something new"), "x")]).await.unwrap();
+        assert_eq!(state.entities.get(&state.user_id, &hooked.id).await.unwrap().unwrap().title, "Login rework");
+    }
+
+    #[tokio::test]
+    async fn listing_counts_what_came_out_of_each_conversation() {
+        let (_dir, state, project) = world().await;
+        let (hooked, _) = register(&state, &project, ID_A, None).await.unwrap();
+        for title in ["One", "Two"] {
+            let created = state.entities.create(elodyne_memory::NewEntity {
+                user_id: state.user_id.clone(), project_id: Some(project.clone()), kind: "decision".into(), subtype: None,
+                title: title.into(), summary: String::new(), content: None, status: None,
+                confirmation: elodyne_memory::Confirmation::Confirmed, occurred_at: None,
+                origin: serde_json::json!({}), fields: serde_json::json!({}),
+                created_by: "agent".into(), created_by_name: None, agent_context: None,
+            }, false).await.unwrap();
+            let elodyne_memory::CreateOutcome::Created(decision) = created else { panic!("duplicate") };
+            state.entities.add_relation(elodyne_memory::NewRelation {
+                user_id: state.user_id.clone(), from: decision.id, to: hooked.id.clone(), relation: "came_from".into(),
+                asserted_by: "agent".into(), asserted_by_name: None,
+                confirmation: elodyne_memory::Confirmation::Confirmed, note: None,
+            }).await.unwrap();
+        }
+        let mut items = vec![listed(ID_A, None, "x"), listed(ID_B, None, "y")];
+        attach_entities(&state, &project, &mut items).await.unwrap();
+        assert_eq!((items[0].linked, items[1].linked), (2, 0));
     }
 }

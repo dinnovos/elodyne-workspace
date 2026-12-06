@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const resume = vi.hoisted(() => vi.fn());
+vi.mock("../conversations/useResume", () => ({ useResume: () => resume }));
 vi.mock("./api", async importOriginal => {
   const real = await importOriginal<typeof import("./api")>();
   return { ...real, fetchConnections: vi.fn(), fetchDetail: vi.fn() };
@@ -37,6 +39,7 @@ function show(props: Partial<React.ComponentProps<typeof Relations>> = {}) {
 }
 
 beforeEach(() => {
+  resume.mockReset();
   fetchConnections.mockReset();
   fetchDetail.mockReset();
   fetchDetail.mockResolvedValue(detail({ fields: { priority: "high" } }));
@@ -302,3 +305,35 @@ describe("going to look for another thing", () => {
   });
 });
 
+describe("the conversation it came from", () => {
+  const SESSION = "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5c";
+  const conversation = entity("v", "Arreglar el login", "2026-11-10T10:00:00+00:00", {
+    kind: "source", subtype: "conversation", fields: { session_id: SESSION },
+  });
+
+  it("offers to open the conversation a decision came from, in a new terminal", async () => {
+    fetchConnections.mockResolvedValue(connections([connection("came_from", "outgoing", conversation)]));
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Abrir la conversación" }));
+    expect(resume).toHaveBeenCalledExactlyOnceWith(SESSION, false);
+  });
+
+  it("offers to resume the conversation when it is the one in the middle", async () => {
+    fetchConnections.mockResolvedValue({ entity: conversation, connections: [], truncated: false });
+    show({ centerId: conversation.id });
+    fireEvent.click(await screen.findByRole("button", { name: "Retomar esta conversación" }));
+    expect(resume).toHaveBeenCalledExactlyOnceWith(SESSION, false);
+  });
+
+  it("offers nothing when it came from a meeting, or from a conversation without a session", async () => {
+    const noSession = entity("w", "Otra", null, { kind: "source", subtype: "conversation", fields: {} });
+    fetchConnections.mockResolvedValue(connections([
+      connection("came_from", "outgoing", meeting),
+      connection("came_from", "outgoing", noSession),
+      connection("came_from", "incoming", conversation),
+    ]));
+    show();
+    await screen.findAllByText("Asignación por zona");
+    expect(screen.queryByRole("button", { name: /conversación/ })).toBeNull();
+  });
+});

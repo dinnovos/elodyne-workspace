@@ -5,7 +5,10 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const project = vi.hoisted(() => ({ id: "p1" as string | null }));
-vi.mock("../../canvas/layout/store", () => ({ useDesktopProjectId: () => project.id }));
+vi.mock("../../canvas/layout/store", () => ({
+  useDesktopProjectId: () => project.id,
+  useDesktopStore: (select: (s: { addWidget: () => void }) => unknown) => select({ addWidget: () => {} }),
+}));
 vi.mock("./api", async importOriginal => {
   const real = await importOriginal<typeof import("./api")>();
   return {

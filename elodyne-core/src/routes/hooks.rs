@@ -7,7 +7,8 @@
 // is already in Claude Code's hook output format: the project briefing as
 // `hookSpecificOutput.additionalContext` — the project, its lessons and active decisions, the
 // latest conversation summaries and what waits in the review inbox. An empty answer adds
-// nothing. Nothing is recorded here.
+// nothing. The only thing recorded here is the entity of the conversation that is starting
+// (idempotent by session id), so what Claude saves later can be tied to it.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -21,6 +22,8 @@ use crate::state::AppState;
 
 /// How many conversation summaries the briefing shows.
 const RECENT_CONVERSATIONS: usize = 3;
+/// How many of the newest conversations are looked at to find that many with a summary.
+const RECENT_CONVERSATIONS_SCANNED: usize = 30;
 /// Claude Code caps a hook's additionalContext at 10,000 characters.
 const MAX_BRIEFING_CHARS: usize = 9_500;
 
@@ -67,11 +70,24 @@ pub async fn session_start(
         },
     };
 
+    // The conversation gets its entity now, so what comes out of it can be tied to it. A failure
+    // here must never cost the briefing.
+    let current = match req.session_id.as_deref().filter(|s| elodyne_memory::is_session_id(s)) {
+        Some(session) => match crate::routes::conversations::register(&state, &pid, session, req.source.as_deref()).await {
+            Ok((entity, _)) => Some((session.to_string(), entity)),
+            Err(e) => {
+                tracing::warn!(error = %e, "session-start: could not register the conversation");
+                None
+            }
+        },
+        None => None,
+    };
+
     let (project, lessons, decisions, conversations, open_reviews) = tokio::join!(
         async { state.projects.get(&pid).await.ok().flatten() },
         active_entities(&state, &pid, "lesson"),
         active_entities(&state, &pid, "decision"),
-        recent_conversations(&state, &pid),
+        recent_conversations(&state, &pid, current.as_ref().map(|(session, _)| session.as_str())),
         state.reviews.count_open(&state.user_id, &pid),
     );
     let Some(project) = project else {
@@ -86,6 +102,7 @@ pub async fn session_start(
         &lessons.unwrap_or_default(),
         &decisions.unwrap_or_default(),
         &conversations,
+        current.as_ref().map(|(session, entity)| (session.as_str(), entity.id.as_str())),
         open_reviews.unwrap_or(0),
     );
     Json(serde_json::json!({
@@ -120,16 +137,22 @@ async fn resolve_project(state: &AppState, folder: Option<&str>) -> Option<Strin
     state.projects.resolve(ProjectRef::Path(folder?), &state.user_id).await.ok()
 }
 
-/// The newest conversation summaries saved for the project.
-async fn recent_conversations(state: &AppState, project_id: &str) -> Vec<Entity> {
-    state.entities.list(EntityFilter {
+/// The newest conversations that have a summary (the ones nobody summarized say nothing), except
+/// the one that is starting.
+async fn recent_conversations(state: &AppState, project_id: &str, current_session: Option<&str>) -> Vec<Entity> {
+    let newest = state.entities.list(EntityFilter {
         user_id:    state.user_id.clone(),
         project_id: Some(project_id.to_string()),
         kind:       Some("source".to_string()),
         subtype:    Some("conversation".to_string()),
-        limit:      Some(RECENT_CONVERSATIONS),
+        limit:      Some(RECENT_CONVERSATIONS_SCANNED),
         ..Default::default()
-    }).await.unwrap_or_default()
+    }).await.unwrap_or_default();
+    newest.into_iter()
+        .filter(|c| !c.summary.trim().is_empty())
+        .filter(|c| current_session.is_none_or(|s| c.fields["session_id"].as_str() != Some(s)))
+        .take(RECENT_CONVERSATIONS)
+        .collect()
 }
 
 fn build_briefing(
@@ -137,6 +160,7 @@ fn build_briefing(
     lessons:       &[Entity],
     decisions:     &[Entity],
     conversations: &[Entity],
+    current:       Option<(&str, &str)>,
     open_reviews:  usize,
 ) -> String {
     let mut sections: Vec<String> = Vec::new();
@@ -178,6 +202,16 @@ fn build_briefing(
         sections.push(format!("[RECENT CONVERSATIONS]\n{}", lines.join("\n")));
     }
 
+    // Which conversation this is, so what Claude saves can be tied to it.
+    if let Some((session, entity)) = current {
+        sections.push(format!(
+            "[THIS CONVERSATION] session {session} (entity {entity}). When you save a decision, task, \
+             error, idea, question or lesson with entity_save, pass session=\"{session}\" so Elodyne \
+             ties it to this conversation. When it ends, or the user asks for a summary, save it with \
+             entity_save kind=source subtype=conversation session=\"{session}\"."
+        ));
+    }
+
     if open_reviews > 0 {
         sections.push(format!("[REVIEW INBOX] {open_reviews} item(s) waiting for the user"));
     }
@@ -197,7 +231,74 @@ fn excerpt(entity: &Entity) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::cap;
+    use super::*;
+
+    const SESSION: &str = "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5c";
+    const OTHER_SESSION: &str = "11111111-2222-4333-8444-555555555555";
+
+    async fn world() -> (tempfile::TempDir, AppState, String) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let state = AppState::for_tests(dir.path()).await;
+        let project = state.projects.create(elodyne_memory::NewProject {
+            user_id: state.user_id.clone(), name: "Albi".into(), color: None, path: None,
+            description: None, stack: None, conventions: None,
+        }).await.unwrap().id;
+        (dir, state, project)
+    }
+
+    async fn briefing_of(state: &AppState, project: &str, session: &str) -> String {
+        let request = SessionStartRequest { session_id: Some(session.to_string()), source: Some("startup".into()), ..Default::default() };
+        let response = session_start(
+            State(state.clone()),
+            Query(SessionStartQuery { project_id: Some(project.to_string()) }),
+            Some(Json(request)),
+        ).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        json["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_string()
+    }
+
+    async fn summarize(state: &AppState, project: &str, session: &str, summary: &str) {
+        let (conversation, _) = crate::routes::conversations::register(state, project, session, None).await.unwrap();
+        state.entities.update(&state.user_id, &conversation.id, elodyne_memory::EntityPatch {
+            summary: Some(summary.into()), ..Default::default()
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn starting_a_session_registers_its_conversation_once_and_tells_claude_its_id() {
+        let (_dir, state, project) = world().await;
+        let first = briefing_of(&state, &project, SESSION).await;
+        assert!(first.contains(&format!("session {SESSION}")), "{first}");
+        briefing_of(&state, &project, SESSION).await;
+        let found = state.entities.find_conversations(&state.user_id, &[SESSION.to_string()]).await.unwrap();
+        assert_eq!(found.len(), 1, "a resume or compact of the same session adds nothing");
+        assert!(first.contains(&found[0].id));
+    }
+
+    #[tokio::test]
+    async fn the_recent_conversations_skip_the_empty_ones_and_the_current_one() {
+        let (_dir, state, project) = world().await;
+        summarize(&state, &project, OTHER_SESSION, "We chose the weighted score.").await;
+        summarize(&state, &project, SESSION, "Summary of the one that is starting.").await;
+
+        let briefing = briefing_of(&state, &project, SESSION).await;
+        assert!(briefing.contains("We chose the weighted score."), "{briefing}");
+        assert!(!briefing.contains("Summary of the one that is starting."), "{briefing}");
+
+        // A conversation nobody summarized says nothing, so it takes no place.
+        crate::routes::conversations::register(&state, &project, "22222222-3333-4444-8555-666666666666", None).await.unwrap();
+        let briefing = briefing_of(&state, &project, SESSION).await;
+        assert_eq!(briefing.matches("— ").count(), 1, "{briefing}");
+    }
+
+    #[tokio::test]
+    async fn a_session_that_is_not_an_id_registers_nothing() {
+        let (_dir, state, project) = world().await;
+        let briefing = briefing_of(&state, &project, "../../x").await;
+        assert!(!briefing.contains("[THIS CONVERSATION]"), "{briefing}");
+    }
 
     #[test]
     fn a_long_briefing_stays_under_claude_codes_limit() {

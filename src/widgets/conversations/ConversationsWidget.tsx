@@ -5,18 +5,16 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WidgetProps } from "../../canvas/registry/types";
-import { registry } from "../../canvas/registry/registry";
-import { useDesktopProjectId, useDesktopStore } from "../../canvas/layout/store";
+import { useDesktopProjectId } from "../../canvas/layout/store";
 import { dayLabel, localDay, localTime, timeAgo } from "../history/format";
 import type { Conversation } from "./api";
 import { ORDER_LABEL, readOrder, saveOrder, sortConversations, type Order } from "./sort";
+import { ConversationTree } from "./ConversationTree";
 import { useConversations } from "./useConversations";
+import { useResume } from "./useResume";
 import "../semantic-colors.css";
 import "./ConversationsWidget.css";
 
-/** Where the terminal that resumes a conversation appears: near the middle, a little off each time. */
-const TERMINAL_OFFSET_STEP = 28;
-const TERMINAL_OFFSET_CYCLE = 6;
 const COPIED_FOR_MS = 2_000;
 
 function when(iso: string): string {
@@ -31,26 +29,19 @@ function shownDate(conversation: Conversation, order: Order): string {
 export function ConversationsWidget(_props: WidgetProps) {
   const projectId = useDesktopProjectId();
   const { items, loading, error, reload } = useConversations(projectId);
-  const addWidget = useDesktopStore(s => s.addWidget);
+  const resumeConversation = useResume();
   const [order, setOrder] = useState<Order>(readOrder);
   const sorted = useMemo(() => sortConversations(items, order), [items, order]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [copyFailed, setCopyFailed] = useState(false);
-  const opened = useRef(0);
   const copiedTimer = useRef<number | null>(null);
 
   useEffect(() => () => { if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current); }, []);
   // Another project's conversations are another list: nothing stays open from the last one.
   useEffect(() => { setOpenId(null); }, [projectId]);
 
-  const resume = (conversation: Conversation, fork: boolean) => {
-    const size = registry.get("terminal")?.defaultSize ?? [790, 460];
-    const shift = (opened.current++ % TERMINAL_OFFSET_CYCLE) * TERMINAL_OFFSET_STEP;
-    const x = Math.max(40, Math.round((window.innerWidth - size[0]) / 2) + shift);
-    const y = Math.max(40, Math.round((window.innerHeight - size[1]) / 2) + shift);
-    addWidget("terminal", [x, y], size, { resumeSessionId: conversation.id, resumeFork: fork });
-  };
+  const resume = (conversation: Conversation, fork: boolean) => resumeConversation(conversation.id, fork);
 
   const chooseOrder = (next: Order) => {
     setOrder(next);
@@ -135,6 +126,7 @@ export function ConversationsWidget(_props: WidgetProps) {
                   <span className="cv-meta" title={shownDate(conversation, order)}>
                     {order === "created" && conversation.started_at ? `creada ${timeAgo(conversation.started_at)}` : timeAgo(conversation.last_activity)}
                     {conversation.git_branch ? ` · ${conversation.git_branch}` : ""}
+                    {conversation.linked > 0 ? ` · ${conversation.linked} ${conversation.linked === 1 ? "cosa" : "cosas"}` : ""}
                   </span>
                 </button>
 
@@ -149,6 +141,12 @@ export function ConversationsWidget(_props: WidgetProps) {
                       <>
                         <p className="cv-fact"><span className="cv-label">Último mensaje</span></p>
                         <p className="cv-quote">{conversation.last_prompt}</p>
+                      </>
+                    )}
+                    {conversation.entity_id && (
+                      <>
+                        <p className="cv-fact"><span className="cv-label">Salió de aquí</span></p>
+                        <ConversationTree entityId={conversation.entity_id} />
                       </>
                     )}
                     <div className="cv-actions">

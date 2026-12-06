@@ -5,7 +5,7 @@ import type { Conversation } from "./api";
 import { readOrder, saveOrder, sortConversations } from "./sort";
 
 function conversation(id: string, started: string | null, last: string): Conversation {
-  return { id, title: id, first_prompt: id, last_prompt: null, started_at: started, last_activity: last, git_branch: null, size_bytes: 1 };
+  return { id, title: id, first_prompt: id, last_prompt: null, started_at: started, last_activity: last, git_branch: null, size_bytes: 1, entity_id: null, linked: 0 };
 }
 
 // Created first but talked in last, and the other way round.

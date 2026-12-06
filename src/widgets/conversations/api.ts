@@ -14,6 +14,10 @@ export interface Conversation {
   last_activity: string;
   git_branch: string | null;
   size_bytes: number;
+  /** The conversation's entity in the memory; null only if the memory could not be reached. */
+  entity_id: string | null;
+  /** How many things (decisions, tasks...) came out of it. */
+  linked: number;
 }
 
 export interface ConversationList {
