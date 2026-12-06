@@ -1,11 +1,15 @@
 // Terminal — PTY sessions that outlive their widget.
 //
-//   GET    /api/v1/terminal/ws?session=<key>[&project_id=<id>]
+//   GET    /api/v1/terminal/ws?session=<key>[&project_id=<id>][&resume=<uuid>[&fork=true]]
 //       WebSocket attached to the session named <key> (the widget's id). The first attach
 //       starts the shell — in the project's primary folder when project_id is given; the client
 //       sends an id, never a path. Later attaches (its desktop shown again, the app reloaded)
 //       replay the recent output and continue the same shell, so a Claude Code session keeps
 //       running while its widget is off screen. One client is attached at a time.
+//       `resume` makes the new shell start by continuing that Claude Code conversation (`fork`:
+//       as a copy); it needs the project's folder, which is where Claude Code looks for it, and
+//       only a UUID is accepted, so no other text ever reaches the shell. It is ignored when
+//       the session already exists.
 //   DELETE /api/v1/terminal/sessions/{key}
 //       Ends the session: the user closed its widget.
 //
@@ -288,10 +292,22 @@ async fn drive(
 pub struct TerminalQuery {
     session:    Option<String>,
     project_id: Option<String>,
+    resume:     Option<String>,
+    fork:       Option<bool>,
+}
+
+/// The line typed into a new shell to continue a Claude Code conversation. Only a UUID gets in.
+fn startup_command(resume: Option<&str>, fork: bool) -> Result<Option<String>, &'static str> {
+    let Some(id) = resume else { return Ok(None) };
+    if !crate::routes::conversations::is_uuid(id) {
+        return Err("invalid conversation id");
+    }
+    let fork_flag = if fork { " --fork-session" } else { "" };
+    Ok(Some(format!("claude --resume {id}{fork_flag}\r")))
 }
 
 /// Where a project's terminal starts: its primary folder, if it still exists on disk.
-fn primary_folder(project: &Project) -> Option<PathBuf> {
+pub(crate) fn primary_folder(project: &Project) -> Option<PathBuf> {
     let primary = project.roots.iter().find(|r| r.role == RootRole::Primary)?;
     let dir = PathBuf::from(&primary.path);
     dir.is_dir().then_some(dir)
@@ -313,6 +329,10 @@ pub async fn terminal_ws_handler(
         None => format!("anonymous-{}", NEXT_ID.fetch_add(1, Ordering::Relaxed)),
     };
 
+    let startup = match startup_command(query.resume.as_deref(), query.fork.unwrap_or(false)) {
+        Ok(command) => command,
+        Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
+    };
     let existing = SESSIONS.lock().ok().and_then(|map| map.get(&key).cloned());
     let session = if let Some(s) = existing { s } else {
         // An unknown project or a missing folder is not an error: the shell starts where it
@@ -321,6 +341,9 @@ pub async fn terminal_ws_handler(
             Some(id) => state.projects.get(id).await.ok().flatten().as_ref().and_then(primary_folder),
             None => None,
         };
+        if startup.is_some() && working_dir.is_none() {
+            return (StatusCode::BAD_REQUEST, "resuming a conversation needs the project's folder").into_response();
+        }
         let Ok(mut map) = SESSIONS.lock() else {
             return (StatusCode::INTERNAL_SERVER_ERROR, "terminal registry unavailable").into_response();
         };
@@ -333,6 +356,12 @@ pub async fn terminal_ws_handler(
             }
             match start_session(&key, working_dir) {
                 Ok(s) => {
+                    if let Some(command) = startup {
+                        // The shell reads it once it is ready: the terminal buffers input.
+                        if s.input.try_send(command.into_bytes()).is_err() {
+                            tracing::warn!(session = %key, "could not queue the command that resumes a conversation");
+                        }
+                    }
                     map.insert(key.clone(), Arc::clone(&s));
                     tracing::info!(session = %key, active = map.len(), "terminal session started");
                     s
@@ -498,6 +527,19 @@ mod tests {
             conventions: None,
             created_at: String::new(),
             updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_a_conversation_id_can_become_a_command() {
+        const ID: &str = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
+        assert_eq!(startup_command(None, false), Ok(None));
+        assert_eq!(startup_command(None, true), Ok(None));
+        assert_eq!(startup_command(Some(ID), false), Ok(Some(format!("claude --resume {ID}\r"))));
+        assert_eq!(startup_command(Some(ID), true), Ok(Some(format!("claude --resume {ID} --fork-session\r"))));
+        for bad in ["", "x", "claude; calc", "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa & calc", "$(whoami)", "..\\..\\x",
+                    "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa\r"] {
+            assert_eq!(startup_command(Some(bad), false), Err("invalid conversation id"), "{bad:?}");
         }
     }
 

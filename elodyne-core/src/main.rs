@@ -29,7 +29,7 @@ mod routes;
 mod skills;
 mod state;
 
-use routes::{activity, admin, reviews, canvas, claude_integration, entities, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
+use routes::{activity, admin, reviews, canvas, claude_integration, conversations, entities, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
 use state::AppState;
 
 #[tokio::main]
@@ -128,6 +128,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/activity",   get(activity::list))
         .route("/api/v1/projects/{id}/activity/refresh", post(activity::refresh))
         .route("/api/v1/projects/{id}/branches",   get(activity::branches))
+        .route("/api/v1/projects/{id}/conversations", get(conversations::list))
         .route("/api/v1/projects/{id}/reviews",    get(reviews::list))
         .route("/api/v1/projects/{id}/reviews/count", get(reviews::count))
         .route("/api/v1/reviews/{id}/resolve",     post(reviews::resolve))

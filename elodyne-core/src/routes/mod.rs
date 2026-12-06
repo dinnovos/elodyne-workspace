@@ -3,6 +3,7 @@ pub mod admin;
 pub mod canvas;
 pub mod reviews;
 pub mod claude_integration;
+pub mod conversations;
 pub mod entities;
 pub mod history;
 pub mod hooks;
