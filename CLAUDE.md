@@ -38,6 +38,7 @@ D:\proyectos\dinnovos\elodyne\          ← THIS repo
 │       ├── canvas.rs                   ← Canvas WebSocket (app sync, refresh events)
 │       ├── entities.rs                 ← Memory REST (the app saves by hand, dates a fact)
 │       ├── history.rs                  ← History widget: timeline, thread, connections
+│       ├── conversations.rs            ← Conversations widget: the project's Claude Code sessions (read-only)
 │       ├── mcp.rs                      ← The twelve MCP tools
 │       └── mcp_http.rs                 ← MCP endpoint (POST /mcp)
 ├── src/                                ← React + Vite frontend
@@ -267,16 +268,18 @@ layout belongs to the app (saved locally); the server never stores or sends it.
 { "type": "event", "event_type": "system.reset",   "payload": {} }
 ```
 
-**Terminal** (`/api/v1/terminal/ws?session=<widget id>[&project_id=<id>]`) — the shell lives on
+**Terminal** (`/api/v1/terminal/ws?session=<widget id>[&project_id=<id>][&resume=<uuid>[&fork=true]]`) — the shell lives on
 the server under the widget's id, so hiding the widget (another desktop, a reload) only
 detaches; showing it again replays the recent output (256 KB) and continues the same shell. A
 Claude Code session keeps running while its widget is off screen. Closing the widget calls
 `DELETE /api/v1/terminal/sessions/{id}` (`endTerminalSessions`), which ends the shell and its
-children. Input frames are capped at 64 KB, so the client splits large pastes.
+children. Input frames are capped at 64 KB, so the client splits large pastes. `resume` makes a
+new shell start with `claude --resume <uuid>` (`fork`: as a copy); only a UUID is accepted, the
+project's folder is required, and it is ignored when the session already exists.
 
 ### Widget types
 
-`terminal`, `note`, `settings`
+`terminal`, `note`, `settings`, `history`, `review`, `conversations`
 
 Adding a new widget type requires:
 1. A widget component in `src/widgets/<type>/`

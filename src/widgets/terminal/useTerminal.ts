@@ -13,6 +13,12 @@ import type { Theme } from "../../hooks/themeStore";
 
 export type TerminalStatus = "connecting" | "connected" | "exited" | "error";
 
+/** A Claude Code conversation the new shell continues; `fork` continues a copy of it. */
+export interface ResumeConversation {
+  id: string;
+  fork: boolean;
+}
+
 export interface SelectionAnchor {
   x: number;
   y: number;
@@ -168,17 +174,40 @@ function buildXtermTheme(theme: Theme): ITheme {
 const DRAG_IDLE: DragState = { active: false, x: 0, y: 0, text: "" };
 
 /**
+ * Where a terminal connects. `resume` is only used by a new shell: one that already exists keeps
+ * what it was running.
+ */
+export function terminalSocketUrl(sessionKey: string, projectId: string | null, resume: ResumeConversation | null): string {
+  const params = new URLSearchParams({ session: sessionKey });
+  if (projectId) params.set("project_id", projectId);
+  if (resume) {
+    params.set("resume", resume.id);
+    if (resume.fork) params.set("fork", "true");
+  }
+  return SERVER_URL.replace(/^http/, "ws") + "/api/v1/terminal/ws?" + params.toString();
+}
+
+/** What the conversations widget leaves in the config of the terminal it opens. */
+export function resumeFrom(config: Record<string, unknown>): ResumeConversation | null {
+  const id = config.resumeSessionId;
+  return typeof id === "string" && id !== "" ? { id, fork: config.resumeFork === true } : null;
+}
+
+/**
  * `sessionKey`: the widget's id. The shell lives on the server under that key, so hiding the
  * widget (another desktop, a reload) only detaches; showing it again replays the recent output
  * and continues the same shell. Closing the widget ends it (see `endTerminalSessions`).
  * `projectId`: the shell starts in that project's folder (the server resolves the id; the
  * client never sends a path). `null` keeps the default shell location.
+ * `resume`: a new shell starts by continuing that Claude Code conversation (the server only
+ * accepts a UUID, and only when it knows the project's folder).
  */
 export function useTerminal(
   containerRef: RefObject<HTMLDivElement | null>,
   onDrop: (text: string, x: number, y: number) => void,
   sessionKey: string,
   projectId: string | null = null,
+  resume: ResumeConversation | null = null,
 ): UseTerminalResult {
   const [status, setStatus]             = useState<TerminalStatus>("connecting");
   const [title, setTitle]               = useState("");
@@ -193,6 +222,8 @@ export function useTerminal(
   // Read when a session opens, so a project change never tears down a running shell.
   const projectIdRef     = useRef(projectId);
   projectIdRef.current = projectId;
+  const resumeRef        = useRef(resume);
+  resumeRef.current = resume;
 
   const clearSelection = () => {
     termRef.current?.clearSelection();
@@ -241,10 +272,7 @@ export function useTerminal(
     termRef.current = term;
 
     // ── WebSocket ──────────────────────────────────────────────────────────────
-    const params = new URLSearchParams({ session: sessionKey });
-    if (projectIdRef.current) params.set("project_id", projectIdRef.current);
-    const wsUrl = SERVER_URL.replace(/^http/, "ws") + "/api/v1/terminal/ws?" + params.toString();
-    const ws    = new WebSocket(wsUrl);
+    const ws = new WebSocket(terminalSocketUrl(sessionKey, projectIdRef.current, resumeRef.current));
     ws.binaryType = "arraybuffer";
 
     const sendInput = (data: string) => {

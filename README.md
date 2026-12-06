@@ -216,7 +216,8 @@ port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://loc
 | **Hooks** | `POST /api/v1/hooks/session-start` (the project briefing) |
 | **Admin (development)** | `POST /api/v1/admin/reset` with the body `{"confirm": "reset"}` wipes every record; without it nothing is touched (`scripts/reset.ps1` sends it) |
 | **Canvas events** | `/api/v1/canvas/ws` — data changed, agent activity, reset (server → app) |
-| **Terminal** | `GET /api/v1/terminal/ws?session=<widget id>[&project_id=<id>]` — the shell outlives the widget and is replayed on reattach · `DELETE /api/v1/terminal/sessions/{id}` ends it |
+| **Terminal** | `GET /api/v1/terminal/ws?session=<widget id>[&project_id=<id>][&resume=<uuid>[&fork=true]]` — the shell outlives the widget and is replayed on reattach; `resume` starts it by continuing a Claude Code conversation (only a UUID is accepted) · `DELETE /api/v1/terminal/sessions/{id}` ends it |
+| **Conversations** | `GET /api/v1/projects/{id}/conversations` (the Claude Code conversations of the project's primary folder, read-only from `~/.claude/projects`: title, first and last message, branch, last activity) |
 | **MCP** | `POST /mcp` (agents) · `/api/v1/mcp/tools` · `/api/v1/mcp/call` (debug) |
 
 ---
@@ -437,6 +438,7 @@ elodyne-core/
       projects.rs         — Projects and their folders
       activity.rs         — Git import and activity API
       reviews.rs          — Review inbox
+      conversations.rs    — The project's Claude Code conversations (read-only)
       people.rs           — People
       terminal.rs         — Terminal WebSocket (PTY)
       canvas.rs           — Events to the app (data changed, agent activity)
@@ -454,7 +456,7 @@ src/                      — React + Vite frontend
     renderer/             — Backgrounds, world renderer
   components/             — Desktop tabs, new-project dialog, onboarding, dock, toast
   hooks/                  — Theme, opacity, SFX, click-outside, toast
-  widgets/                — terminal, history, review (Por revisar), note, settings
+  widgets/                — terminal, history, review (Por revisar), conversations, note, settings
 
 src-tauri/                — Tauri shell (sidecar launch, tray icon, updater)
 docs/                     — Requirements draft and design notes

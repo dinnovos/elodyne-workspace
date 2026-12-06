@@ -1,8 +1,8 @@
-/* Colors that carry meaning, shared by the History widget (.hw-root) and the review widget (.rv-root).
+/* Colors that carry meaning, shared by the History widget (.hw-root), the review widget (.rv-root) and the conversations widget (.cv-root).
    Each theme gets a set that reads at 4.5:1 or more on every background a widget can have;
    theme.test.ts checks them against the real backgrounds and against every use. */
 
-.hw-root, .rv-root {
+.hw-root, .rv-root, .cv-root {
   /* Colors that carry meaning. Light ones for the dark theme; the light theme gets darker
      ones further down (each reads at 4.5:1 or more on white, #edede9 and the idle widget's
      #e2ddd7, which a test checks). The theme's own --warning, --success and --accent-bright
@@ -30,7 +30,7 @@
   --hw-warn-wash: rgba(220, 220, 170, 0.05);
 }
 
-.theme-light .hw-root, .theme-light .rv-root {
+.theme-light .hw-root, .theme-light .rv-root, .theme-light .cv-root {
 
   --hw-decision: #0d6495;
   --hw-source: #8d4487;

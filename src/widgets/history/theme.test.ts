@@ -8,6 +8,7 @@ import semantic from "../semantic-colors.css?raw";
 import historyCss from "./HistoryWidget.css?raw";
 import reviewCss from "../review/ReviewWidget.css?raw";
 import badgeCss from "../review/ReviewBadge.css?raw";
+import conversationsCss from "../conversations/ConversationsWidget.css?raw";
 import tokens from "../../design/tokens.css?raw";
 import formatSource from "./format.ts?raw";
 import timelineSource from "./Timeline.tsx?raw";
@@ -18,6 +19,7 @@ import searchSource from "./EntitySearch.tsx?raw";
 import reviewCardSource from "../review/ReviewCard.tsx?raw";
 import reviewWidgetSource from "../review/ReviewWidget.tsx?raw";
 import reviewBadgeSource from "../review/ReviewBadge.tsx?raw";
+import conversationsSource from "../conversations/ConversationsWidget.tsx?raw";
 
 const MIN_TEXT = 4.5;
 const MIN_GRAPHIC = 3;
@@ -43,8 +45,8 @@ function declarations(source: string, selector: string): Record<string, string> 
   return out;
 }
 
-const dark = declarations(semantic, ".hw-root, .rv-root");
-const light = declarations(semantic, ".theme-light .hw-root, .theme-light .rv-root");
+const dark = declarations(semantic, ".hw-root, .rv-root, .cv-root");
+const light = declarations(semantic, ".theme-light .hw-root, .theme-light .rv-root, .theme-light .cv-root");
 const accentDark = /--accent:\s*(#[0-9a-fA-F]{6})/.exec(tokens)![1];
 
 // Backgrounds a widget can have: focused and idle, in each theme.
@@ -85,7 +87,7 @@ describe("the colors that carry meaning", () => {
   });
 });
 
-const STYLESHEETS: [string, string][] = [["HistoryWidget.css", historyCss], ["ReviewWidget.css", reviewCss], ["ReviewBadge.css", badgeCss]];
+const STYLESHEETS: [string, string][] = [["HistoryWidget.css", historyCss], ["ReviewWidget.css", reviewCss], ["ReviewBadge.css", badgeCss], ["ConversationsWidget.css", conversationsCss]];
 
 describe.each(STYLESHEETS)("%s", (_name, css) => {
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ selector: m[1].trim(), body: m[2] }));
@@ -117,6 +119,7 @@ describe("the code", () => {
   const SOURCES: [string, string][] = [
     ["format.ts", formatSource], ["Timeline.tsx", timelineSource], ["Relations.tsx", relationsSource], ["HistoryWidget.tsx", widgetSource], ["Detail.tsx", detailSource], ["EntitySearch.tsx", searchSource],
     ["ReviewCard.tsx", reviewCardSource], ["ReviewWidget.tsx", reviewWidgetSource], ["ReviewBadge.tsx", reviewBadgeSource],
+    ["ConversationsWidget.tsx", conversationsSource],
   ];
 
   it("has no fixed colors: they come from the variables", () => {

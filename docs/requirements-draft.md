@@ -271,7 +271,18 @@ folder), `canvas_open_project`,
    removes those links. An item is claimed before its decision is applied (the app and an agent
    resolving at once cannot both win) and reopened if applying fails. A doubt on a full inbox
    (200 open) saves nothing, so no entity is left with nobody to resolve it.
-4. Later, if the real test asks for it: actions on the timeline, a whole-project graph.
+4. **The conversations widget** — agreed 2026-12-06, step one of "no losing what comes up during a
+   session". A list of the project's Claude Code conversations, newest first (title Claude gave
+   it, when, branch); clicking one unfolds its first and last message, with **Retomar** (a new
+   terminal that continues it), **Retomar como copia** (`--fork-session`) and **Copiar id**.
+   It never uses a terminal that is already open, which may be in the middle of something. The
+   list is read-only from Claude Code's own folder (`~/.claude/projects/<project folder>/<id>.jsonl`,
+   only the start and the end of each file, nothing copied to the database); a conversation counts
+   when its recorded folder is the project's primary folder and the person typed something in it.
+   The editor's context blocks (`<ide_opened_file>`…) are not part of what was typed. Not yet: the
+   tree of decisions, doubts and tasks per conversation, reminders before Claude compacts, and
+   searching inside conversations.
+5. Later, if the real test asks for it: actions on the timeline, a whole-project graph.
 
 ### 5.1 App shell, onboarding and projects — agreed (one point open)
 

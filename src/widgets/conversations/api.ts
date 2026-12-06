@@ -1,0 +1,25 @@
+// Types and calls of the conversations widget (route in elodyne-core/src/routes/conversations.rs).
+
+import { apiGet } from "../../lib/api/client";
+
+export interface Conversation {
+  /** The Claude Code session id (a UUID): what resuming a conversation takes. */
+  id: string;
+  /** The title Claude gave it, when it has one. */
+  title: string | null;
+  first_prompt: string;
+  /** Null when the conversation has a single message. */
+  last_prompt: string | null;
+  started_at: string | null;
+  last_activity: string;
+  git_branch: string | null;
+  size_bytes: number;
+}
+
+export interface ConversationList {
+  items: Conversation[];
+}
+
+export function fetchConversations(projectId: string): Promise<ConversationList> {
+  return apiGet<ConversationList>(`/api/v1/projects/${encodeURIComponent(projectId)}/conversations`);
+}
