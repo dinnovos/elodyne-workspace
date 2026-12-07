@@ -20,6 +20,8 @@ use elodyne_memory::{Entity, EntityFilter, Project, ProjectRef};
 use crate::agent_config::{active_entities, memory_line, LESSON_GROUPS};
 use crate::state::AppState;
 
+/// What the canvas is told when a terminal learns which conversation runs in it.
+const TERMINAL_RESOURCE: &str = "terminal";
 /// How many conversation summaries the briefing shows.
 const RECENT_CONVERSATIONS: usize = 3;
 /// How many of the newest conversations are looked at to find that many with a summary.
@@ -49,6 +51,9 @@ pub struct SessionStartRequest {
 pub struct SessionStartQuery {
     /// Embedded in the installed hook, so the project never depends on the folder.
     pub project_id: Option<String>,
+    /// The terminal widget the session runs in (`ELODYNE_TERMINAL`, which the hook passes on).
+    /// Absent, empty or not expanded when Claude runs somewhere else, such as VS Code.
+    pub terminal: Option<String>,
 }
 
 pub async fn session_start(
@@ -82,6 +87,14 @@ pub async fn session_start(
         },
         None => None,
     };
+
+    // Which terminal widget this conversation belongs to, so its side panel can show it. Only
+    // what the hook handed over is believed: nothing is guessed from folders or times.
+    if let (Some(terminal), Some((session, _))) = (query.terminal.as_deref(), current.as_ref()) {
+        if crate::routes::terminal::note_conversation(terminal, session) {
+            crate::routes::canvas::broadcast_data_changed(&state.canvas_channel, TERMINAL_RESOURCE);
+        }
+    }
 
     let (project, lessons, decisions, conversations, open_reviews) = tokio::join!(
         async { state.projects.get(&pid).await.ok().flatten() },
@@ -207,8 +220,10 @@ fn build_briefing(
         sections.push(format!(
             "[THIS CONVERSATION] session {session} (entity {entity}). When you save a decision, task, \
              error, idea, question or lesson with entity_save, pass session=\"{session}\" so Elodyne \
-             ties it to this conversation. When it ends, or the user asks for a summary, save it with \
-             entity_save kind=source subtype=conversation session=\"{session}\"."
+             ties it to this conversation. If you list decisions, questions or tasks that are pending or \
+             settled in this conversation, save them in the same turn. When it ends, or the user asks \
+             for a summary, save it with entity_save kind=source subtype=conversation \
+             session=\"{session}\"."
         ));
     }
 
@@ -250,7 +265,7 @@ mod tests {
         let request = SessionStartRequest { session_id: Some(session.to_string()), source: Some("startup".into()), ..Default::default() };
         let response = session_start(
             State(state.clone()),
-            Query(SessionStartQuery { project_id: Some(project.to_string()) }),
+            Query(SessionStartQuery { project_id: Some(project.to_string()), terminal: None }),
             Some(Json(request)),
         ).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -307,5 +322,58 @@ mod tests {
         assert!(out.chars().count() <= 10_000, "{} chars", out.chars().count());
         assert!(out.ends_with("(more in Elodyne: entity_find)"));
         assert_eq!(cap("short".to_string()), "short");
+    }
+
+    async fn start_in_terminal(state: &AppState, project: &str, session: &str, terminal: Option<&str>) {
+        let request = SessionStartRequest { session_id: Some(session.to_string()), source: Some("startup".into()), ..Default::default() };
+        session_start(
+            State(state.clone()),
+            Query(SessionStartQuery { project_id: Some(project.to_string()), terminal: terminal.map(str::to_string) }),
+            Some(Json(request)),
+        ).await;
+    }
+
+    async fn terminal_conversations(state: &AppState, key: &str) -> Vec<(String, String)> {
+        let response = crate::routes::terminal::session_conversations(State(state.clone()), axum::extract::Path(key.to_string())).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        json["items"].as_array().unwrap().iter()
+            .map(|i| (i["session_id"].as_str().unwrap().to_string(), i["title"].as_str().unwrap().to_string()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_terminal_a_session_started_in_learns_its_conversation() {
+        let (_dir, state, project) = world().await;
+        crate::routes::terminal::tests::register_idle_session("hook-term-a");
+        crate::routes::terminal::tests::register_idle_session("hook-term-b");
+        let mut events = state.canvas_channel.subscribe();
+
+        start_in_terminal(&state, &project, SESSION, Some("hook-term-a")).await;
+        start_in_terminal(&state, &project, OTHER_SESSION, Some("hook-term-b")).await;
+
+        let a = terminal_conversations(&state, "hook-term-a").await;
+        assert_eq!(a.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), [SESSION], "only its own conversation");
+        assert_eq!(a[0].1, "Conversación 0b9f3c1e");
+        let b = terminal_conversations(&state, "hook-term-b").await;
+        assert_eq!(b.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), [OTHER_SESSION]);
+
+        let mut told = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            told.push(event);
+        }
+        assert!(told.iter().any(|e| e.contains("\"terminal\"")), "the canvas is told a terminal changed: {told:?}");
+    }
+
+    #[tokio::test]
+    async fn a_session_with_no_terminal_or_a_made_up_one_is_tied_to_none() {
+        let (_dir, state, project) = world().await;
+        crate::routes::terminal::tests::register_idle_session("hook-term-c");
+        start_in_terminal(&state, &project, SESSION, None).await;
+        start_in_terminal(&state, &project, SESSION, Some("")).await;
+        start_in_terminal(&state, &project, SESSION, Some("$ELODYNE_TERMINAL")).await;
+        start_in_terminal(&state, &project, SESSION, Some("hook-term-nobody")).await;
+        assert!(terminal_conversations(&state, "hook-term-c").await.is_empty());
     }
 }

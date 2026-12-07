@@ -275,7 +275,17 @@ Claude Code session keeps running while its widget is off screen. Closing the wi
 `DELETE /api/v1/terminal/sessions/{id}` (`endTerminalSessions`), which ends the shell and its
 children. Input frames are capped at 64 KB, so the client splits large pastes. `resume` makes a
 new shell start with `claude --resume <uuid>` (`fork`: as a copy); only a UUID is accepted, the
-project's folder is required, and it is ignored when the session already exists.
+project's folder is required, and it is ignored when the session already exists. Every shell
+carries `ELODYNE_TERMINAL=<widget id>`; the SessionStart hook sends it back
+(`session-start?terminal=$ELODYNE_TERMINAL`) with the conversation's id, the server remembers
+which conversations ran in which shell, and `GET /api/v1/terminal/sessions/{id}/conversations`
+(newest first, with their entities) feeds the terminal's side panel — a `data.changed` for the
+resource `terminal` says one was learned. Nothing is guessed from folders or times; an unknown
+or malformed key is ignored. The panel's second tab shows the conversation's messages as blocks (paragraph, list item,
+heading, code) read from `GET /api/v1/projects/{id}/conversations/{session}/messages` (last 4 MiB,
+newest 300, only text), and saves a block through `POST /api/v1/entities` with `session`, `message`
+(`<record>#<n>`) and `occurred_at`: it is tied to the conversation and shown as saved. Text is never HTML. The server refreshes an Elodyne hook an earlier version installed
+(same port only) when it starts.
 
 ### Widget types
 

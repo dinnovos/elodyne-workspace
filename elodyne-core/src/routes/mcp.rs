@@ -24,6 +24,7 @@ use elodyne_memory::{
     ResolveError, ReviewKind, ReviewState, RootRole,
 };
 
+use crate::routes::conversations;
 use crate::routes::reviews::{resolve_item, ReviewAction};
 use crate::state::AppState;
 
@@ -858,9 +859,6 @@ async fn update_entity(state: &AppState, id: &str, a: &EntitySaveArgs) -> Result
         .ok_or_else(|| format!("'{id}' could not be read back"))
 }
 
-/// Kinds that come out of a conversation (people, components and sources do not).
-const FROM_A_CONVERSATION: &[&str] = &["decision", "requirement", "task", "error", "idea", "question", "lesson"];
-
 /// The session id a call carries, checked: it is the only text that identifies a conversation.
 fn session_of(a: &EntitySaveArgs) -> Result<Option<&str>, String> {
     match a.session.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -875,45 +873,6 @@ fn is_conversation_summary(a: &EntitySaveArgs) -> bool {
     a.kind.as_deref().map(str::trim) == Some("source") && a.subtype.as_deref().map(str::trim) == Some("conversation")
 }
 
-/// The entity of the conversation `session`, created if Elodyne has not heard of it yet.
-async fn conversation_entity(state: &AppState, project_id: Option<&str>, session: &str) -> Result<Option<Entity>, String> {
-    if let Some(found) = state.entities.find_conversation(&state.user_id, session).await.map_err(err)? {
-        return Ok(Some(found));
-    }
-    match project_id {
-        Some(pid) => Ok(Some(crate::routes::conversations::register(state, pid, session, None).await.map_err(err)?.0)),
-        None => Ok(None),
-    }
-}
-
-/// Ties what came out of a conversation to it (`came_from`). Returns a line to tell Claude, or
-/// nothing when the kind does not come from a conversation. It never guesses: without a session
-/// nothing is tied.
-async fn tie_to_conversation(state: &AppState, entity: &Entity, session: &str, confirmation: Confirmation) -> Option<String> {
-    if !FROM_A_CONVERSATION.contains(&entity.kind.as_str()) {
-        return None;
-    }
-    let conversation = match conversation_entity(state, entity.project_id.as_deref(), session).await {
-        Ok(Some(c)) => c,
-        Ok(None) => return Some("Not tied to the conversation: Elodyne does not know it yet and this has no project.".to_string()),
-        Err(e) => return Some(format!("Not tied to the conversation: {e}")),
-    };
-    let result = state.entities.add_relation(NewRelation {
-        user_id: state.user_id.clone(),
-        from: entity.id.clone(),
-        to: conversation.id.clone(),
-        relation: "came_from".to_string(),
-        asserted_by: "agent".to_string(),
-        asserted_by_name: Some(AGENT_NAME.to_string()),
-        confirmation,
-        note: None,
-    }).await;
-    Some(match result {
-        Ok(_) => format!("Tied to its conversation «{}».", conversation.title),
-        Err(e) => format!("Not tied to the conversation: {e}"),
-    })
-}
-
 async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, String> {
     let uid = &state.user_id;
     let session = session_of(&a)?;
@@ -926,7 +885,7 @@ async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, Stri
     let conversation_id = match session {
         Some(session) if a.id.is_none() && is_conversation_summary(&a) => {
             let project = project.as_ref().ok_or("pass project (the folder you work in) to save a conversation")?;
-            let entity = conversation_entity(state, Some(&project.id), session).await?
+            let entity = conversations::conversation_entity(state, Some(&project.id), session).await.map_err(err)?
                 .ok_or("the conversation could not be created")?;
             Some(entity.id)
         }
@@ -980,7 +939,7 @@ async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, Stri
 
     if let Some(session) = session {
         let confirmation = if a.doubt.is_some() { Confirmation::Suggested } else { Confirmation::Confirmed };
-        out.extend(tie_to_conversation(state, &entity, session, confirmation).await);
+        out.extend(conversations::tie_to_conversation(state, &entity, session, confirmation, "agent", Some(AGENT_NAME)).await);
     }
 
     for link in a.links.unwrap_or_default() {

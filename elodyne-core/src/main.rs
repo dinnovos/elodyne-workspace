@@ -93,6 +93,9 @@ async fn main() -> anyhow::Result<()> {
 
     // Local skill copies installed by an earlier version follow this version's text.
     routes::claude_integration::refresh_local_skills();
+    if let Some(home) = routes::claude_integration::home_dir() {
+        agent_config::refresh_global_hook(&home, port).await;
+    }
 
     // Verifying the embedding provider may wait on Ollama; never delay serving for it.
     {
@@ -138,6 +141,8 @@ async fn main() -> anyhow::Result<()> {
         // Terminal PTY
         .route("/api/v1/terminal/ws",                     get(terminal::terminal_ws_handler))
         .route("/api/v1/terminal/sessions/{key}",         axum::routing::delete(terminal::close_session))
+        .route("/api/v1/terminal/sessions/{key}/conversations", get(terminal::session_conversations))
+        .route("/api/v1/projects/{id}/conversations/{session}/messages", get(conversations::messages))
         // MCP endpoint for agents (Streamable HTTP)
         .route("/mcp", post(mcp_http::post).get(mcp_http::not_allowed).delete(mcp_http::not_allowed)
             .layer(DefaultBodyLimit::max(256 * 1024)))

@@ -12,6 +12,11 @@
 //       the session already exists.
 //   DELETE /api/v1/terminal/sessions/{key}
 //       Ends the session: the user closed its widget.
+//   GET    /api/v1/terminal/sessions/{key}/conversations
+//       The Claude Code conversations that have run in that shell, newest first, each with its
+//       entity in the memory. The shell carries `ELODYNE_TERMINAL=<key>`; the SessionStart hook
+//       sends it back with the conversation's id (`note_conversation`), so the link is never
+//       guessed. Empty while nothing has started.
 //
 // Messages (frontend → backend, JSON text frames):
 //   { "type": "input",  "data": "<string>" }   keyboard input
@@ -51,6 +56,10 @@ const MAX_ROWS: u16 = 300;
 /// Recent output kept per session and replayed when a widget attaches again.
 const REPLAY_BYTES: usize = 256 * 1024;
 const MAX_SESSION_KEY_LEN: usize = 64;
+/// The variable every shell carries with its session key: Claude Code's hooks inherit it.
+pub(crate) const TERMINAL_ENV: &str = "ELODYNE_TERMINAL";
+/// Conversations remembered per shell (each `/clear` starts another).
+const MAX_CONVERSATIONS_PER_TERMINAL: usize = 50;
 // Coalesces bursts of resizes (ResizeObserver, widget drag) into a single SIGWINCH so TUI
 // apps (Claude Code, vim, htop…) don't redraw on every animation frame.
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(200);
@@ -108,6 +117,8 @@ struct Session {
     input:   mpsc::Sender<Vec<u8>>,
     control: mpsc::Sender<Control>,
     shared:  Mutex<Shared>,
+    /// Ids of the Claude Code conversations that started in this shell, oldest first.
+    conversations: Mutex<Vec<String>>,
 }
 
 impl Session {
@@ -125,6 +136,55 @@ fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= MAX_SESSION_KEY_LEN
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Records that the Claude Code conversation `conversation_id` runs in the shell `key`. Returns
+/// whether something changed; an unknown shell or a malformed key or id changes nothing (the key
+/// comes from an environment variable any program could have rewritten).
+pub(crate) fn note_conversation(key: &str, conversation_id: &str) -> bool {
+    if !valid_key(key) || !elodyne_memory::is_session_id(conversation_id) {
+        return false;
+    }
+    let Some(session) = SESSIONS.lock().ok().and_then(|map| map.get(key).cloned()) else {
+        return false;
+    };
+    let Ok(mut known) = session.conversations.lock() else { return false };
+    if known.last().is_some_and(|last| last == conversation_id) {
+        return false;
+    }
+    known.retain(|id| id != conversation_id);
+    known.push(conversation_id.to_string());
+    if known.len() > MAX_CONVERSATIONS_PER_TERMINAL {
+        known.remove(0);
+    }
+    true
+}
+
+/// The conversations that ran in the shell `key`, newest first.
+fn conversations_of(key: &str) -> Vec<String> {
+    let session = SESSIONS.lock().ok().and_then(|map| map.get(key).cloned());
+    let known = session.and_then(|s| s.conversations.lock().ok().map(|k| k.clone())).unwrap_or_default();
+    known.into_iter().rev().collect()
+}
+
+/// GET /api/v1/terminal/sessions/{key}/conversations
+pub async fn session_conversations(State(state): State<AppState>, Path(key): Path<String>) -> Response {
+    if !valid_key(&key) {
+        return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({ "error": "invalid session key" }))).into_response();
+    }
+    let ids = conversations_of(&key);
+    let entities = match state.entities.find_conversations(&state.user_id, &ids).await {
+        Ok(entities) => entities,
+        Err(e) => {
+            tracing::error!(error = %e, "could not read the conversations of a terminal");
+            return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(serde_json::json!({ "error": "internal error" }))).into_response();
+        }
+    };
+    let items: Vec<serde_json::Value> = ids.iter().filter_map(|id| {
+        let entity = entities.iter().find(|e| e.fields["session_id"].as_str() == Some(id.as_str()))?;
+        Some(serde_json::json!({ "session_id": id, "entity_id": entity.id, "title": entity.title }))
+    }).collect();
+    axum::Json(serde_json::json!({ "items": items })).into_response()
 }
 
 /// Removes `session` from the registry if it is still the one registered under `key`.
@@ -148,6 +208,7 @@ fn start_session(key: &str, working_dir: Option<PathBuf>) -> anyhow::Result<Arc<
     let mut cmd = CommandBuilder::new(default_shell());
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
+    cmd.env(TERMINAL_ENV, key);
     // Claude Code's fullscreen mode (`"tui": "fullscreen"`) draws on the alternate screen and
     // scrolls with mouse-wheel events, which Windows' ConPTY does not pass on: inside Elodyne the
     // wheel did nothing and a resize reprinted the whole conversation. Its normal mode keeps the
@@ -203,6 +264,7 @@ fn start_session(key: &str, working_dir: Option<PathBuf>) -> anyhow::Result<Arc<
             client: None,
             last_activity: Instant::now(),
         }),
+        conversations: Mutex::new(Vec::new()),
     });
     tokio::spawn(drive(key.to_string(), Arc::clone(&session), pair.master, pair.slave, child_pid, out_rx, exit_rx, control_rx));
     Ok(session)
@@ -509,7 +571,7 @@ fn default_shell() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use elodyne_memory::project_roots::primary_root_from_path;
     use elodyne_memory::ProjectRoot;
@@ -568,5 +630,55 @@ mod tests {
         for bad in ["", "a b", "../x", "x;y", &"k".repeat(65)] {
             assert!(!valid_key(bad), "{bad} should be refused");
         }
+    }
+
+    /// A session with no shell behind it, registered under `key`: enough to test what is noted.
+    pub(crate) fn register_idle_session(key: &str) {
+        let (input, _) = mpsc::channel(1);
+        let (control, _) = mpsc::channel(1);
+        let session = Arc::new(Session {
+            input,
+            control,
+            shared: Mutex::new(Shared { replay: VecDeque::new(), trimmed: false, client: None, last_activity: Instant::now() }),
+            conversations: Mutex::new(Vec::new()),
+        });
+        SESSIONS.lock().unwrap().insert(key.to_string(), session);
+    }
+
+    const FIRST: &str = "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5c";
+    const SECOND: &str = "11111111-2222-4333-8444-555555555555";
+
+    #[test]
+    fn a_terminal_remembers_its_conversations_newest_first() {
+        register_idle_session("note-order");
+        assert!(note_conversation("note-order", FIRST));
+        assert!(!note_conversation("note-order", FIRST), "the same one again changes nothing");
+        assert!(note_conversation("note-order", SECOND));
+        assert_eq!(conversations_of("note-order"), [SECOND, FIRST]);
+        // Going back to an earlier one (a resume) makes it the newest again, without a duplicate.
+        assert!(note_conversation("note-order", FIRST));
+        assert_eq!(conversations_of("note-order"), [FIRST, SECOND]);
+    }
+
+    #[test]
+    fn nothing_is_noted_for_an_unknown_terminal_or_a_malformed_key_or_id() {
+        register_idle_session("note-known");
+        assert!(!note_conversation("note-nobody", FIRST), "no such shell");
+        assert!(!note_conversation("$ELODYNE_TERMINAL", FIRST), "a variable the shell did not expand");
+        assert!(!note_conversation("", FIRST));
+        assert!(!note_conversation("note-known", "../../etc/passwd"));
+        assert!(conversations_of("note-known").is_empty());
+        assert!(conversations_of("note-nobody").is_empty());
+    }
+
+    #[test]
+    fn a_terminal_forgets_the_oldest_conversation_past_the_limit() {
+        register_idle_session("note-limit");
+        for i in 0..=MAX_CONVERSATIONS_PER_TERMINAL {
+            assert!(note_conversation("note-limit", &format!("00000000-0000-4000-8000-{i:012}")));
+        }
+        let kept = conversations_of("note-limit");
+        assert_eq!(kept.len(), MAX_CONVERSATIONS_PER_TERMINAL);
+        assert!(!kept.iter().any(|id| id.ends_with("000000000000")), "the first one was dropped");
     }
 }

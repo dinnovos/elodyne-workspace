@@ -406,6 +406,9 @@ one entity per decision, task, error, idea or question in it, each linked to the
 - During normal work, save on your own only what is clearly worth keeping and that the code \
 will not show later: a decision with its reason, a lesson learned the hard way. Not routine \
 changes, not what git already records.
+- When you list for the user what is pending, open or settled in this conversation (decisions \
+to take, questions, tasks), save those items in the same turn, or say you did not. A list that \
+only exists in the chat is lost when the conversation ends.
 
 Rules:
 - Pass project = the folder you are working in.
@@ -420,7 +423,7 @@ so what you save is tied to the conversation it came from.
 - Never edit the project's own files to record any of this.
 - After saving, tell the user in one line per item what you saved.
 
-Step-by-step workflows are skills — load the one that fits: register-source (a meeting, email or document into the memory), answer-why, save-decision, review-inbox. They are elodyne:<name> when served by this server, elodyne-<name> when installed locally.";
+Step-by-step workflows are skills — load the one that fits: register-source (a meeting, email or document into the memory), answer-why, save-decision, review-inbox, save-pending (what this conversation left open or settled). They are elodyne:<name> when served by this server, elodyne-<name> when installed locally.";
 
 /// The instructions an agent receives when it connects.
 fn elodyne_instructions() -> String {

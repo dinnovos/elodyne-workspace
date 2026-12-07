@@ -122,10 +122,50 @@
 
 /* ── Terminal viewport ──────────────────────────────────────────────────────── */
 
+/* The terminal and, when a conversation runs in it, its side panel. */
+.tw-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
 .tw-terminal {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   padding: 4px 6px;
+}
+
+/* ── Conversation panel ─────────────────────────────────────────────────────── */
+
+.tw-panel-btn {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--border-default);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.tw-panel-btn:hover { background: var(--bg-hover); }
+.tw-panel-btn[aria-pressed="true"] { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-strong); }
+
+.tw-panel {
+  flex: 0 0 var(--tw-panel-width, 260px);
+  min-width: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-left: 1px solid var(--border-default);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+}
+.tw-panel-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 /* Let xterm.js fill the full space */
@@ -299,3 +339,31 @@
   color: var(--success, #4ec9b0);
   text-align: center;
 }
+
+/* The conversation tab of the side panel */
+.tb-tabs { display: flex; gap: 4px; margin: 0 0 8px; }
+.tb-root { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-height: 0; }
+.tb-list { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.tb-message { border-left: 2px solid var(--border-default); padding-left: 6px; }
+.tb-user { border-left-color: var(--border-strong); }
+.tb-message-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
+.tb-block { position: relative; padding: 3px 4px 3px 22px; border-radius: var(--radius-sm, 4px); overflow-wrap: anywhere; }
+.tb-block:hover, .tb-block:focus-within { background: var(--bg-hover); }
+.tb-picked { background: var(--bg-hover); outline: 1px solid var(--border-strong); }
+.tb-saved { opacity: 0.75; }
+.tb-check { position: absolute; left: 4px; top: 5px; margin: 0; }
+.tb-text { white-space: pre-wrap; line-height: 1.45; }
+.tb-heading { font-weight: 600; }
+.tb-code { margin: 0; padding: 4px 6px; overflow-x: auto; font-size: 11.5px; background: var(--bg-base, transparent); border: 1px solid var(--border-default); border-radius: var(--radius-sm, 4px); }
+.tb-actions { display: none; gap: 3px; margin-top: 3px; flex-wrap: wrap; }
+.tb-block:hover .tb-actions, .tb-block:focus-within .tb-actions { display: flex; }
+.tb-badge { display: block; margin-top: 2px; font-size: 11px; font-weight: 600; }
+.tb-older { margin: 0; }
+.tb-notice { margin: 0; font-size: 11.5px; color: var(--text-secondary); }
+.tb-bar { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm, 4px); background: var(--bg-raised); }
+.tb-bar-kinds { display: flex; flex-wrap: wrap; gap: 3px; }
+.tw-panel-wide { flex-basis: var(--tw-panel-wide-width, 380px); display: flex; flex-direction: column; overflow: hidden; }
+.tw-panel-wide > .tb-tabs, .tw-panel-wide > .tw-panel-title { flex: 0 0 auto; }
+.tb-clamped { max-height: 7.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+.tb-more { background: none; border: 0; padding: 0; color: var(--text-secondary); font-size: 11px; cursor: pointer; text-decoration: underline; }
+.tb-notice { flex: 0 0 auto; }

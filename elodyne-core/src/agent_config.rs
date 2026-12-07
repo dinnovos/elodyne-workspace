@@ -39,10 +39,16 @@ const MCP_SERVER_NAME: &str = "elodyne";
 /// prints the server's answer, already in Claude Code's hook output format. 127.0.0.1 and a
 /// short connect timeout keep a stopped Elodyne from delaying Claude's start (Windows retries a
 /// refused connection for ~2 s otherwise); the session then starts without the briefing.
+///
+/// `?terminal=$ELODYNE_TERMINAL` hands back the variable every Elodyne terminal sets, so the
+/// server knows which terminal widget the conversation runs in. Outside an Elodyne terminal (VS
+/// Code, another shell) it is empty — or, in a shell that does not expand it, literal text the
+/// server ignores because it is not a valid key.
 fn global_hook_command(port: u16) -> String {
+    let env = crate::routes::terminal::TERMINAL_ENV;
     format!(
         "curl -sf --connect-timeout 0.3 --max-time 5 -X POST -H \"Content-Type: application/json\" \
-         --data-binary @- \"http://127.0.0.1:{port}/api/v1/hooks/session-start\" || exit 0"
+         --data-binary @- \"http://127.0.0.1:{port}/api/v1/hooks/session-start?terminal=${env}\" || exit 0"
     )
 }
 
@@ -63,6 +69,38 @@ pub async fn install_global_hook(home: &Path, port: u16) -> Result<(), String> {
     let merged = merge_elodyne_hooks(existing, &global_hook_config(port))?;
     let content = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
     write_atomic(&path, &content).await
+}
+
+/// Brings the hook an earlier version installed for this port up to date. Nothing is installed
+/// for someone who never connected Claude Code, and a hook for another port (another Elodyne,
+/// a test server) is left alone. Returns whether the settings were rewritten.
+pub async fn refresh_global_hook(home: &Path, port: u16) -> bool {
+    if global_hook_installed(home, port).await || !hook_installed_for_port(home, port).await {
+        return false;
+    }
+    match install_global_hook(home, port).await {
+        Ok(()) => {
+            tracing::info!("the Claude Code hook was brought up to date");
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "could not bring the Claude Code hook up to date");
+            false
+        }
+    }
+}
+
+/// True when the user's settings hold an Elodyne SessionStart hook for `port`, whatever its text.
+async fn hook_installed_for_port(home: &Path, port: u16) -> bool {
+    let Ok(Some(settings)) = read_json_object(&user_settings_path(home)).await else { return false };
+    let ours = format!("127.0.0.1:{port}{ELODYNE_HOOK_MARKER}");
+    settings.get("hooks").and_then(|h| h.get("SessionStart")).and_then(Value::as_array).is_some_and(|groups| {
+        groups.iter().any(|g| {
+            g.get("hooks").and_then(Value::as_array).is_some_and(|hooks| {
+                hooks.iter().any(|h| h.get("command").and_then(Value::as_str).is_some_and(|c| c.contains(&ours)))
+            })
+        })
+    })
 }
 
 /// True when the user's Claude Code settings hold exactly the current hook.
@@ -315,6 +353,38 @@ mod tests {
         assert!(cmd.contains("http://127.0.0.1:3335/api/v1/hooks/session-start"));
         assert!(global_hook_installed(home.path(), 3335).await);
         assert!(!global_hook_installed(home.path(), 3399).await, "another port counts as not installed");
+    }
+
+    #[tokio::test]
+    async fn the_hook_hands_back_the_terminal_the_session_runs_in() {
+        let cmd = global_hook_command(3335);
+        assert!(cmd.contains("session-start?terminal=$ELODYNE_TERMINAL\""), "{cmd}");
+    }
+
+    #[tokio::test]
+    async fn an_older_hook_is_refreshed_for_its_own_port_only() {
+        let home = TempDir::new().unwrap();
+        let path = user_settings_path(home.path());
+
+        // Never connected: nothing is installed for them.
+        assert!(!refresh_global_hook(home.path(), 3335).await);
+        assert!(!path.exists());
+
+        // Connected by an earlier version: same endpoint, no terminal in the address.
+        let mut old = foreign_settings();
+        old["hooks"]["SessionStart"] = json!([{ "matcher": "", "hooks": [{ "type": "command",
+            "command": "curl -sf -X POST --data-binary @- \"http://127.0.0.1:3335/api/v1/hooks/session-start\" || exit 0" }] }]);
+        write_atomic(&path, &old.to_string()).await.unwrap();
+        assert!(!global_hook_installed(home.path(), 3335).await);
+        assert!(!refresh_global_hook(home.path(), 3399).await, "another Elodyne's hook is not ours to rewrite");
+        assert!(refresh_global_hook(home.path(), 3335).await);
+        assert!(global_hook_installed(home.path(), 3335).await);
+        let merged = read(&path).await;
+        assert_eq!(merged["hooks"]["PostToolUse"], foreign_settings()["hooks"]["PostToolUse"], "the user's hooks kept");
+        assert_eq!(merged["hooks"]["SessionStart"].as_array().unwrap().len(), 1);
+
+        // Already current: nothing is rewritten.
+        assert!(!refresh_global_hook(home.path(), 3335).await);
     }
 
     #[tokio::test]

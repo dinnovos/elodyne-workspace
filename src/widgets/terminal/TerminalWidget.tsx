@@ -1,9 +1,11 @@
-import { useRef, useCallback } from "react";
+import { useRef, useCallback, useState } from "react";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
 import { resumeFrom, useTerminal } from "./useTerminal";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { DragGhost } from "./DragGhost";
+import { ConversationPanel } from "./ConversationPanel";
+import { useTerminalConversation } from "./useTerminalConversation";
 import "./TerminalWidget.css";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -33,7 +35,10 @@ export function TerminalWidget({ id, config }: WidgetProps) {
 
   const { status, title, selectedText, selectionAnchor, dragState, clearSelection, reconnect } =
     useTerminal(containerRef, onDrop, id, projectId, resumeFrom(config));
-
+  const conversation = useTerminalConversation(id);
+  // Open by default once there is a conversation to show; a choice of the person wins afterwards.
+  const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
+  const panelOpen = conversation !== null && (panelChoice ?? true);
 
   return (
     <div className="tw-root">
@@ -44,6 +49,17 @@ export function TerminalWidget({ id, config }: WidgetProps) {
         {title && status === "connected" && (
           <span className="tw-title" title={title}>{title}</span>
         )}
+        {conversation && (
+          <button
+            type="button"
+            className="tw-panel-btn"
+            aria-pressed={panelOpen}
+            title="Lo que ha salido de esta conversación: decisiones, tareas, dudas…"
+            onClick={() => setPanelChoice(!panelOpen)}
+          >
+            Conversación
+          </button>
+        )}
         {(status === "exited" || status === "error") && (
           <button className="tw-reconnect-btn" onClick={reconnect}>
             Reconectar
@@ -51,11 +67,14 @@ export function TerminalWidget({ id, config }: WidgetProps) {
         )}
       </div>
 
-      {/* xterm.js mount point */}
-      <div
-        className={`tw-terminal${dragState.active ? " tw-terminal--dragging" : ""}`}
-        ref={containerRef}
-      />
+      <div className="tw-body">
+        {/* xterm.js mount point */}
+        <div
+          className={`tw-terminal${dragState.active ? " tw-terminal--dragging" : ""}`}
+          ref={containerRef}
+        />
+        {panelOpen && conversation && <ConversationPanel conversation={conversation} projectId={projectId} />}
+      </div>
 
       {/* Selection toolbar — appears on text selection */}
       {selectedText && selectionAnchor && !dragState.active && (

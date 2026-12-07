@@ -1,0 +1,48 @@
+// What came out of one conversation (what points to it with `came_from`), read when the
+// conversation changes and again, shortly after, whenever the memory does.
+
+import { useEffect, useState } from "react";
+import { fetchConnections, type Entity } from "../history/api";
+
+const REFRESH_MS = 800;
+
+/** The things that point to the conversation with `came_from`, in the order the server gives them. */
+function cameFrom(entities: { relation: string; direction: string; other: Entity | null }[]): Entity[] {
+  return entities
+    .filter(c => c.relation === "came_from" && c.direction === "incoming" && c.other)
+    .map(c => c.other as Entity);
+}
+
+export function useConversationItems(entityId: string): { items: Entity[] | null; error: string | null } {
+  const [items, setItems] = useState<Entity[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    let sequence = 0;
+    let timer: number | undefined;
+    setItems(null);
+    setError(null);
+    const load = () => {
+      const mine = ++sequence;
+      fetchConnections(entityId)
+        .then(d => { if (alive && mine === sequence) { setItems(cameFrom(d.connections)); setError(null); } })
+        .catch(e => { if (alive && mine === sequence) setError(e instanceof Error ? e.message : String(e)); });
+    };
+    load();
+    const onChange = (e: Event) => {
+      const resource = (e as CustomEvent<{ resource?: string }>).detail?.resource;
+      if (resource !== "memory" && resource !== "*") return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(load, REFRESH_MS);
+    };
+    window.addEventListener("elodyne:data-changed", onChange);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      window.removeEventListener("elodyne:data-changed", onChange);
+    };
+  }, [entityId]);
+
+  return { items, error };
+}

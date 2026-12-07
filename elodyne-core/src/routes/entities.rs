@@ -26,6 +26,13 @@ pub struct CreateBody {
     pub content:    Option<String>,
     pub subtype:    Option<String>,
     pub project_id: Option<String>,
+    /// When it happened (`YYYY-MM-DD` or RFC 3339): for a block of a conversation, when it was said.
+    pub occurred_at: Option<String>,
+    /// The Claude Code conversation it came from: it is tied to it (`came_from`) and its origin
+    /// says so. Needs `project_id`.
+    pub session:    Option<String>,
+    /// Which message of that conversation (and which block of it) it was taken from.
+    pub message:    Option<String>,
 }
 
 /// Only what the app lets the user correct by hand; the rest is the agent's job.
@@ -57,6 +64,29 @@ fn error_response(e: &MemoryError) -> Response {
     (status, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
 }
 
+/// Longest `message` reference accepted: a record id and a block number.
+const MAX_MESSAGE_REF_CHARS: usize = 64;
+
+/// The conversation a save names, checked: its id must be a session id and it needs a project.
+fn checked_session(body: &CreateBody) -> Result<Option<&str>, MemoryError> {
+    let Some(session) = body.session.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if !elodyne_memory::is_session_id(session) {
+        return Err(MemoryError::Invalid("session is the conversation's id (a UUID)".into()));
+    }
+    if body.project_id.is_none() {
+        return Err(MemoryError::Invalid("a conversation belongs to a project: pass project_id".into()));
+    }
+    if let Some(message) = &body.message {
+        let plain = message.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '#');
+        if message.is_empty() || message.len() > MAX_MESSAGE_REF_CHARS || !plain {
+            return Err(MemoryError::Invalid("message names a record and a block, like <id>#<n>".into()));
+        }
+    }
+    Ok(Some(session))
+}
+
 /// POST /api/v1/entities — something the user saved by hand.
 pub async fn create(State(state): State<AppState>, Json(body): Json<CreateBody>) -> impl IntoResponse {
     if let Some(pid) = &body.project_id {
@@ -66,6 +96,14 @@ pub async fn create(State(state): State<AppState>, Json(body): Json<CreateBody>)
             Err(e) => return error_response(&e),
         }
     }
+    let session = match checked_session(&body) {
+        Ok(session) => session.map(str::to_string),
+        Err(e) => return error_response(&e),
+    };
+    let origin = match &session {
+        Some(session) => serde_json::json!({ "kind": "conversation", "session": session, "message": body.message }),
+        None => serde_json::json!({ "kind": "app" }),
+    };
     let new = NewEntity {
         user_id: state.user_id.clone(),
         project_id: body.project_id,
@@ -76,8 +114,8 @@ pub async fn create(State(state): State<AppState>, Json(body): Json<CreateBody>)
         content: body.content,
         status: None,
         confirmation: Confirmation::Confirmed,
-        occurred_at: None,
-        origin: serde_json::json!({ "kind": "app" }),
+        occurred_at: body.occurred_at,
+        origin,
         fields: serde_json::json!({}),
         created_by: "user".to_string(),
         created_by_name: None,
@@ -85,8 +123,16 @@ pub async fn create(State(state): State<AppState>, Json(body): Json<CreateBody>)
     };
     match state.entities.create(new, false).await {
         Ok(CreateOutcome::Created(entity)) => {
+            let mut answer = serde_json::json!(entity);
+            if let Some(session) = &session {
+                // What the person saves from a conversation is theirs: confirmed, asserted by them.
+                let note = crate::routes::conversations::tie_to_conversation(
+                    &state, &entity, session, Confirmation::Confirmed, "user", None,
+                ).await;
+                answer["tied"] = serde_json::json!(note.as_deref().is_some_and(|n| n.starts_with("Tied")));
+            }
             broadcast_data_changed(&state.canvas_channel, "memory");
-            (StatusCode::CREATED, Json(serde_json::json!(entity))).into_response()
+            (StatusCode::CREATED, Json(answer)).into_response()
         }
         Ok(CreateOutcome::Similar(existing)) => (
             StatusCode::CONFLICT,
@@ -109,5 +155,88 @@ pub async fn update(State(state): State<AppState>, Path(id): Path<String>, Json(
         }
         Ok(None) => error_response(&MemoryError::NotFound(format!("entity '{id}'"))),
         Err(e) => error_response(&e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SESSION: &str = "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5c";
+
+    async fn world() -> (tempfile::TempDir, AppState, String) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let state = AppState::for_tests(dir.path()).await;
+        let project = state.projects.create(elodyne_memory::NewProject {
+            user_id: state.user_id.clone(), name: "Albi".into(), color: None, path: None,
+            description: None, stack: None, conventions: None,
+        }).await.unwrap().id;
+        (dir, state, project)
+    }
+
+    fn body(project: Option<&str>, session: Option<&str>, title: &str) -> CreateBody {
+        CreateBody {
+            kind: "question".into(), title: title.into(), summary: String::new(), content: Some("the whole block".into()),
+            subtype: None, project_id: project.map(str::to_string), occurred_at: Some("2026-12-06T10:30:00-05:00".into()),
+            session: session.map(str::to_string), message: Some("abc-123#2".into()),
+        }
+    }
+
+    async fn answer(response: impl IntoResponse) -> (StatusCode, serde_json::Value) {
+        let response = response.into_response();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_block_saved_from_a_conversation_is_dated_traced_and_tied_to_it() {
+        let (_dir, state, project) = world().await;
+        let (status, saved) = answer(create(State(state.clone()), Json(body(Some(&project), Some(SESSION), "Which date rules?"))).await).await;
+        assert_eq!(status, StatusCode::CREATED, "{saved}");
+        assert_eq!(saved["tied"], true);
+        assert_eq!(saved["origin"], serde_json::json!({ "kind": "conversation", "session": SESSION, "message": "abc-123#2" }));
+        assert_eq!(saved["created_by"], "user");
+        assert_eq!(saved["confirmation"], "confirmed");
+        assert!(saved["occurred_at"].as_str().unwrap().starts_with("2026-12-06T15:30"), "the day it was said, in UTC: {saved}");
+
+        let conversation = state.entities.find_conversation(&state.user_id, SESSION).await.unwrap().unwrap();
+        let counts = state.entities.incoming_counts(&state.user_id, "came_from", std::slice::from_ref(&conversation.id)).await.unwrap();
+        assert_eq!(counts.get(&conversation.id), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn a_save_without_a_session_stays_what_it_was() {
+        let (_dir, state, project) = world().await;
+        let (status, saved) = answer(create(State(state.clone()), Json(body(Some(&project), None, "Loose idea"))).await).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(saved["origin"], serde_json::json!({ "kind": "app" }));
+        assert!(saved.get("tied").is_none());
+        assert!(state.entities.find_conversation(&state.user_id, SESSION).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_bad_session_or_one_without_a_project_saves_nothing() {
+        let (_dir, state, project) = world().await;
+        for (project, session, message) in [
+            (Some(project.as_str()), Some("../../etc/passwd"), "abc#1"),
+            (None, Some(SESSION), "abc#1"),
+            (Some(project.as_str()), Some(SESSION), "../escape"),
+        ] {
+            let mut b = body(project, session, "Never saved");
+            b.message = Some(message.into());
+            let (status, _) = answer(create(State(state.clone()), Json(b)).await).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session:?} {message:?}");
+        }
+        assert!(state.entities.find_conversation(&state.user_id, SESSION).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn the_same_title_is_not_saved_twice() {
+        let (_dir, state, project) = world().await;
+        let (first, _) = answer(create(State(state.clone()), Json(body(Some(&project), Some(SESSION), "Same title"))).await).await;
+        assert_eq!(first, StatusCode::CREATED);
+        let (status, _) = answer(create(State(state.clone()), Json(body(Some(&project), Some(SESSION), "Same title"))).await).await;
+        assert_eq!(status, StatusCode::CONFLICT);
     }
 }

@@ -182,9 +182,11 @@ now ship skills (Skills extension, beta since 2026-11-24, requires spec 2026-07-
    ids, errors that say how to fix the call. Read-only tools are marked `readOnlyHint` (Claude
    runs them in parallel); `entity_save` and `entity_find` carry `anthropic/alwaysLoad`.
 3. **Skills — the workflows** (`register-source`, `answer-why`, `save-decision`,
-   `review-inbox`): register a source (meeting, email, document → decisions, tasks,
+   `review-inbox`, `save-pending`): register a source (meeting, email, document → decisions, tasks,
    errors, people, with save policy C), answer "why did X change?", save a decision, work
-   through the review inbox. Written once and delivered two ways: over MCP where the account
+   through the review inbox, and save what a conversation left open or settled (the user asks
+   for it with `/elodyne-save-pending`; the briefing and the server instructions also ask Claude
+   to save, in the same turn, any list of pending or settled items it gives the user). Written once and delivered two ways: over MCP where the account
    allows it (Pro/Max/Ultra, or Team/Enterprise when the organisation enables it; not in
    `claude -p`), and as local skill files otherwise. The content is the same.
 
@@ -291,7 +293,11 @@ folder), `canvas_open_project`,
    subtype=conversation` + `session` saves the summary on the entity the hook already made. The
    widget shows how many things came out of each conversation and, unfolded, the tree grouped by
    kind; the History's relations view offers **Abrir la conversación** (a new terminal that resumes
-   it). Every conversation gets an entity, including empty ones and `claude -p` runs. Not yet:
+   it). **The terminal's side panel** (read-only): every Elodyne shell carries
+   `ELODYNE_TERMINAL=<widget id>`, the SessionStart hook returns it with the conversation's id,
+   and the terminal shows the tree of what came out of the conversation running in it (the newest
+   one after a `/clear`). Opened by default once there is a conversation, and it can be hidden.
+   A session started outside an Elodyne terminal (VS Code) simply has no panel. Every conversation gets an entity, including empty ones and `claude -p` runs. Not yet:
    reminders before Claude compacts, searching inside conversations, and a chip in the timeline
    to hide conversations.
 5. Later, if the real test asks for it: actions on the timeline, a whole-project graph.

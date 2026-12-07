@@ -183,9 +183,10 @@ Code can run them in parallel.
 
 ### Skills
 
-Four step-by-step workflows over those tools, in `elodyne-core/skills/<name>/SKILL.md`:
+Five step-by-step workflows over those tools, in `elodyne-core/skills/<name>/SKILL.md`:
 `register-source` (a meeting, email or document into the memory), `answer-why`,
-`save-decision` and `review-inbox`. The same text reaches Claude two ways:
+`save-decision`, `review-inbox` and `save-pending` (what a conversation left open or settled,
+saved with its `session`; locally `/elodyne-save-pending`). The same text reaches Claude two ways:
 
 - **Over MCP** (Skills extension, MCP 2026-07-28) as `elodyne:<name>` — Claude Code shows them
   when the account enables MCP skills (Pro, Max or Ultra; Team and Enterprise when the
@@ -216,7 +217,7 @@ port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://loc
 | **Hooks** | `POST /api/v1/hooks/session-start` (the project briefing) |
 | **Admin (development)** | `POST /api/v1/admin/reset` with the body `{"confirm": "reset"}` wipes every record; without it nothing is touched (`scripts/reset.ps1` sends it) |
 | **Canvas events** | `/api/v1/canvas/ws` — data changed, agent activity, reset (server → app) |
-| **Terminal** | `GET /api/v1/terminal/ws?session=<widget id>[&project_id=<id>][&resume=<uuid>[&fork=true]]` — the shell outlives the widget and is replayed on reattach; `resume` starts it by continuing a Claude Code conversation (only a UUID is accepted) · `DELETE /api/v1/terminal/sessions/{id}` ends it |
+| **Terminal** | `GET /api/v1/terminal/ws?session=<widget id>[&project_id=<id>][&resume=<uuid>[&fork=true]]` — the shell outlives the widget and is replayed on reattach; `resume` starts it by continuing a Claude Code conversation (only a UUID is accepted) · `DELETE /api/v1/terminal/sessions/{id}` ends it · `GET /api/v1/terminal/sessions/{id}/conversations` the Claude Code conversations that ran in that shell (the hook reports them through `ELODYNE_TERMINAL`) · `GET /api/v1/projects/{id}/conversations/{session}/messages` the messages of one conversation, as text, for the panel's block-saving tab |
 | **Conversations** | `GET /api/v1/projects/{id}/conversations` (the Claude Code conversations of the project's primary folder, read-only from `~/.claude/projects`: title, first and last message, branch, last activity, plus the conversation's entity id and how many things came out of it) |
 | **MCP** | `POST /mcp` (agents) · `/api/v1/mcp/tools` · `/api/v1/mcp/call` (debug) |
 
