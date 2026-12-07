@@ -198,3 +198,15 @@ export function setOccurredAt(id: string, day: string, time: string | null): Pro
   }
   return apiPatch<Entity>(`/api/v1/entities/${encodeURIComponent(id)}`, { occurred_at: value });
 }
+
+/** What a person can reword by hand: the kind never changes. `content: null` clears the full text. */
+export interface EntityEdit {
+  title?: string;
+  summary?: string;
+  content?: string | null;
+  status?: string;
+}
+
+export function updateEntity(id: string, edit: EntityEdit): Promise<Entity> {
+  return apiPatch<Entity>(`/api/v1/entities/${encodeURIComponent(id)}`, edit);
+}

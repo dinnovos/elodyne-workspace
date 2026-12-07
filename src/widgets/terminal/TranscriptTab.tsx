@@ -1,13 +1,14 @@
 // The conversation, message by message and block by block, so a block can be saved as an idea,
 // decision, question, task, error or lesson without retyping it. Text only; nothing is HTML.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { kindColor, kindLabel } from "../history/format";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { blockId, blockTitle, splitBlocks, type Block } from "./blocks";
+import { KindIcon } from "./kindIcons";
 import { RichText } from "./RichText";
 import {
-  DUPLICATE_ERROR, SAVE_KINDS, fetchMessages, saveBlock,
+  DUPLICATE_ERROR, SAVE_KINDS, SAVE_LABEL, fetchMessages, saveBlock,
   type Message, type SaveKind, type Transcript,
 } from "./transcriptApi";
 import type { TerminalConversation } from "./useTerminalConversation";
@@ -18,12 +19,6 @@ const LONG_BLOCK_CHARS = 400;
 /** The most blocks one save takes: each is a request and a row in the memory. */
 export const MAX_BLOCKS_PER_SAVE = 20;
 
-const KIND_ICON: Record<SaveKind, string> = {
-  idea: "💡", decision: "✅", question: "❓", task: "📋", error: "🐞", lesson: "📚",
-};
-const KIND_BUTTON: Record<SaveKind, string> = {
-  idea: "Idea", decision: "Decisión", question: "Pregunta", task: "Tarea", error: "Error", lesson: "Conocimiento",
-};
 
 interface Row { message: Message; blocks: Block[] }
 type Mode = "each" | "joined";
@@ -186,7 +181,7 @@ export function TranscriptTab({ projectId, conversation }: { projectId: string; 
                     onClick={e => toggle(id, e.shiftKey)}
                   />
                   <div className={block.text.length > LONG_BLOCK_CHARS && !expanded.has(id) ? "tb-clamped" : undefined}>
-                    <RichText kind={block.kind} text={block.text} />
+                    <RichText text={block.text} />
                   </div>
                   {block.text.length > LONG_BLOCK_CHARS && (
                     <button type="button" className="tb-more" onClick={() => setExpanded(prev => { const next = new Set(prev); if (!next.delete(id)) next.add(id); return next; })}>
@@ -194,15 +189,16 @@ export function TranscriptTab({ projectId, conversation }: { projectId: string; 
                     </button>
                   )}
                   {kind ? (
-                    <span className="tb-badge" style={{ color: kindColor(kind) }}>Guardado: {kindLabel(kind)}</span>
+                    <span className="tb-badge" style={{ color: kindColor(kind) }}><KindIcon kind={kind} /> Guardado: {kindLabel(kind)}</span>
                   ) : (
                     <div className="tb-actions" role="group" aria-label="Guardar este bloque como">
                       {SAVE_KINDS.map(k => (
                         <button
                           key={k} type="button" className="tw-panel-btn" disabled={saving}
-                          title={`Guardar como ${KIND_BUTTON[k].toLowerCase()}`}
+                          title={`Guardar como ${SAVE_LABEL[k].toLowerCase()}`}
+                          aria-label={`Guardar como ${SAVE_LABEL[k].toLowerCase()}`}
                           onClick={() => void save([id], k, "each")}
-                        >{KIND_ICON[k]}</button>
+                        ><KindIcon kind={k} /></button>
                       ))}
                     </div>
                   )}
@@ -220,9 +216,10 @@ export function TranscriptTab({ projectId, conversation }: { projectId: string; 
           </div>
           <div className="tb-bar-kinds">
             {SAVE_KINDS.map(k => (
-              <button key={k} type="button" className="tw-panel-btn" disabled={saving}
+              <button key={k} type="button" className="tw-panel-btn tb-kind-btn" disabled={saving}
+                style={{ "--tb-kind": kindColor(k) } as CSSProperties}
                 onClick={() => void save(order.filter(id => selected.has(id)), k, mode)}
-              >{KIND_ICON[k]} {KIND_BUTTON[k]}</button>
+              ><KindIcon kind={k} /> {SAVE_LABEL[k]}</button>
             ))}
           </div>
           <label><input type="radio" name="tb-mode" checked={mode === "each"} onChange={() => setMode("each")} /> Cada uno por separado</label>

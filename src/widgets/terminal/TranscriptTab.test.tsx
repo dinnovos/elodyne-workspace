@@ -55,24 +55,38 @@ describe("the conversation tab", () => {
     vi.useRealTimers();
   });
 
+  it("draws markdown without ever running what the text carries", async () => {
+    fetchMessages.mockResolvedValue({ items: [{
+      ...reply,
+      text: ["| a | b |", "|---|---|", "| 1 | 2 |", "", "[click](javascript:alert(1)) ![pic](http://x/y.png)"].join("\n"),
+    }], older: false });
+    await open();
+    expect(document.querySelector("table")).not.toBeNull();
+    expect(document.querySelector("a")).toBeNull();
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getByText("click").tagName).toBe("SPAN");
+    screen.getByText("[imagen: pic]");
+    vi.useRealTimers();
+  });
+
   it("saves one block from its hover button, dated and traced to its message", async () => {
     await open();
-    fireEvent.click(within(block("- Primera idea")).getByTitle("Guardar como decisión"));
+    fireEvent.click(within(block("Primera idea")).getByTitle("Guardar como decisión"));
     await flush();
     expect(saveBlock).toHaveBeenCalledTimes(1);
     expect(saveBlock).toHaveBeenCalledWith(expect.objectContaining({
       kind: "decision", title: "Primera idea", content: "- Primera idea", projectId: "p1",
       session: "s", message: "m1#1", occurredAt: "2026-12-06T15:30:00Z",
     }));
-    within(block("- Primera idea")).getByText(/Guardado: Decisión/);
+    within(block("Primera idea")).getByText(/Guardado: Decisión/);
     vi.useRealTimers();
   });
 
   it("marks a saved block from the conversation's own items and does not save it twice", async () => {
     fetchConnections.mockResolvedValue(connections([entity("d", "Primera idea", null, { kind: "idea", origin: { kind: "conversation", message: "m1#1" } })]));
     await open();
-    within(block("- Primera idea")).getByText(/Guardado: Idea/);
-    expect((within(block("- Primera idea")).getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
+    within(block("Primera idea")).getByText(/Guardado: Idea/);
+    expect((within(block("Primera idea")).getByRole("checkbox") as HTMLInputElement).disabled).toBe(true);
     vi.useRealTimers();
   });
 

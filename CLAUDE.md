@@ -284,7 +284,9 @@ resource `terminal` says one was learned. Nothing is guessed from folders or tim
 or malformed key is ignored. The panel's second tab shows the conversation's messages as blocks (paragraph, list item,
 heading, code) read from `GET /api/v1/projects/{id}/conversations/{session}/messages` (last 4 MiB,
 newest 300, only text), and saves a block through `POST /api/v1/entities` with `session`, `message`
-(`<record>#<n>`) and `occurred_at`: it is tied to the conversation and shown as saved. Text is never HTML. The server refreshes an Elodyne hook an earlier version installed
+(`<record>#<n>`) and `occurred_at`: it is tied to the conversation and shown as saved. Text is never HTML. The first tab shows what was saved as cards grouped by kind; a card opens the item in a modal
+that reads its markdown and can reword it (title, summary, text, state) through `PATCH /api/v1/entities/{id}`.
+The panel's width is dragged by its edge or moved with the arrow keys and remembered (`usePanelWidth`). The server refreshes an Elodyne hook an earlier version installed
 (same port only) when it starts.
 
 ### Widget types

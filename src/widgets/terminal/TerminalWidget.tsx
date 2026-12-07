@@ -1,4 +1,5 @@
 import { useRef, useCallback, useState } from "react";
+import { PANEL_MIN_PX, usePanelWidth } from "./usePanelWidth";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
 import { resumeFrom, useTerminal } from "./useTerminal";
@@ -22,6 +23,7 @@ const NOTE_H      = 200;
 
 export function TerminalWidget({ id, config }: WidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const bodyRef      = useRef<HTMLDivElement>(null);
   const addWidget    = useDesktopStore(s => s.addWidget);
   // On a project desktop the shell opens in the project's folder.
   const projectId    = useDesktopProjectId();
@@ -39,6 +41,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
   // Open by default once there is a conversation to show; a choice of the person wins afterwards.
   const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
   const panelOpen = conversation !== null && (panelChoice ?? true);
+  const resizer = usePanelWidth(bodyRef);
 
   return (
     <div className="tw-root">
@@ -67,13 +70,28 @@ export function TerminalWidget({ id, config }: WidgetProps) {
         )}
       </div>
 
-      <div className="tw-body">
+      <div className="tw-body" ref={bodyRef}>
         {/* xterm.js mount point */}
         <div
           className={`tw-terminal${dragState.active ? " tw-terminal--dragging" : ""}`}
           ref={containerRef}
         />
-        {panelOpen && conversation && <ConversationPanel conversation={conversation} projectId={projectId} />}
+        {panelOpen && conversation && (
+          <>
+            <div
+              className={`tw-resizer${resizer.dragging ? " tw-resizer--active" : ""}`}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Ancho del panel de la conversación"
+              aria-valuemin={PANEL_MIN_PX}
+              aria-valuemax={resizer.max}
+              aria-valuenow={resizer.width}
+              tabIndex={0}
+              {...resizer.separatorProps}
+            />
+            <ConversationPanel conversation={conversation} projectId={projectId} width={resizer.width} />
+          </>
+        )}
       </div>
 
       {/* Selection toolbar — appears on text selection */}
@@ -81,6 +99,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
         <SelectionToolbar
           text={selectedText}
           anchor={selectionAnchor}
+          session={conversation?.session_id ?? null}
           onDismiss={clearSelection}
         />
       )}

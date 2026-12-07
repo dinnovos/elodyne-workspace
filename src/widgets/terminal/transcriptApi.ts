@@ -21,6 +21,11 @@ export interface Transcript {
 export const SAVE_KINDS = ["idea", "decision", "question", "task", "error", "lesson"] as const;
 export type SaveKind = (typeof SAVE_KINDS)[number];
 
+/** The names the buttons that save use (the memory itself calls a lesson a "Lección"). */
+export const SAVE_LABEL: Record<SaveKind, string> = {
+  idea: "Idea", decision: "Decisión", question: "Pregunta", task: "Tarea", error: "Error", lesson: "Conocimiento",
+};
+
 /** What the server answers when something with that title is already saved. */
 export const DUPLICATE_ERROR = "something with that title already exists";
 

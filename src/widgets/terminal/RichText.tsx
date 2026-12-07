@@ -1,24 +1,26 @@
-// A block's text as React elements: **bold**, `code` and fenced code. Everything else is shown as
-// written. Never HTML: the text of a conversation is untrusted, so it only ever becomes text nodes.
+// A block's text as a markdown preview. Never raw HTML: the text of a conversation is untrusted, so
+// the markdown parser only ever produces React elements (HTML written in the text is shown as text),
+// links are inert and images are replaced by their description.
 
-import type { ReactNode } from "react";
-import type { BlockKind } from "./blocks";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 
-const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
-
-function inline(text: string): ReactNode[] {
-  return text.split(INLINE).map((part, i) => {
-    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
-    if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) return <code key={i}>{part.slice(1, -1)}</code>;
-    return part;
-  });
+function InertLink({ href, children }: ComponentPropsWithoutRef<"a">): ReactNode {
+  return <span className="tb-link" title={href}>{children}</span>;
 }
 
-export function RichText({ kind, text }: { kind: BlockKind; text: string }) {
-  if (kind === "code") {
-    const lines = text.split("\n");
-    const body = lines.slice(1, /^\s*(```|~~~)\s*$/.test(lines[lines.length - 1]) && lines.length > 1 ? -1 : undefined);
-    return <pre className="tb-code">{body.join("\n")}</pre>;
-  }
-  return <div className={kind === "heading" ? "tb-text tb-heading" : "tb-text"}>{inline(kind === "heading" ? text.replace(/^\s*#{1,6}\s+/, "") : text)}</div>;
+function ImageAlt({ alt }: ComponentPropsWithoutRef<"img">): ReactNode {
+  return <span className="tb-image-alt">{alt ? `[imagen: ${alt}]` : "[imagen]"}</span>;
+}
+
+const COMPONENTS: Components = { a: InertLink, img: ImageAlt };
+const PLUGINS = [remarkGfm];
+
+export function RichText({ text }: { text: string }) {
+  return (
+    <div className="tb-md">
+      <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>{text}</ReactMarkdown>
+    </div>
+  );
 }

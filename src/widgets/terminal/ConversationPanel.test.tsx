@@ -25,17 +25,17 @@ describe("the side panel of a terminal", () => {
       entity: entity("entity:a", "x", null), truncated: false,
       connections: [{ relation: "came_from", direction: "incoming", confirmation: "confirmed", ref: "d1", other: decision, commit: null }],
     });
-    render(<ConversationPanel projectId="p1" conversation={{ session_id: "s", entity_id: "entity:a", title: "Arreglar el login" }} />);
+    render(<ConversationPanel width={360} projectId="p1" conversation={{ session_id: "s", entity_id: "entity:a", title: "Arreglar el login" }} />);
     await flush();
     expect(fetchConnections).toHaveBeenCalledWith("entity:a");
     screen.getByRole("heading", { name: "Arreglar el login" });
-    expect(document.querySelector(".cv-tree")?.textContent).toContain("Usar puntaje ponderado");
+    expect(document.querySelector(".sc-root")?.textContent).toContain("Usar puntaje ponderado");
     vi.useRealTimers();
   });
 
   it("says nothing has come out yet instead of showing an empty box", async () => {
     fetchConnections.mockResolvedValue({ entity: entity("entity:a", "x", null), truncated: false, connections: [] });
-    render(<ConversationPanel projectId="p1" conversation={{ session_id: "s", entity_id: "entity:a", title: "Nueva" }} />);
+    render(<ConversationPanel width={360} projectId="p1" conversation={{ session_id: "s", entity_id: "entity:a", title: "Nueva" }} />);
     await flush();
     screen.getByText(/Todavía no se ha guardado nada que venga de esta conversación/);
     vi.useRealTimers();

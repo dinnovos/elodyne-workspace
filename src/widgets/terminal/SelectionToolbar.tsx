@@ -2,15 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiPost } from "../../lib/api/client";
 import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
+import { StickyNote } from "lucide-react";
+import { ICON_PX, KindIcon } from "./kindIcons";
+import { SAVE_KINDS, SAVE_LABEL, type SaveKind } from "./transcriptApi";
 import type { SelectionAnchor } from "./useTerminal";
+import "../semantic-colors.css";
 
 interface Props {
   text: string;
   anchor: SelectionAnchor;
+  /** The Claude Code conversation running in this terminal, when it is known: what is saved is tied to it. */
+  session?: string | null;
   onDismiss: () => void;
 }
 
-type Action = "idea" | null;
+type Action = SaveKind | null;
 
 interface QuickFormProps {
   label: string;
@@ -21,7 +27,7 @@ interface QuickFormProps {
 
 // Conservative estimates for overflow clamping without needing to measure the
 // element first (avoids the visibility:hidden flicker pattern).
-const TOOLBAR_MIN_W  = 240;
+const TOOLBAR_MIN_W  = 600;
 const TOOLBAR_MAX_H  = 44;
 const EDGE_MARGIN    = 8;
 const GAP_ABOVE      = 6; // px gap between toolbar bottom edge and mouseup point
@@ -113,7 +119,7 @@ function QuickForm({ label, defaultTitle, onConfirm, onCancel }: QuickFormProps)
   );
 }
 
-export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
+export function SelectionToolbar({ text, anchor, session, onDismiss }: Props) {
   const [action, setAction]     = useState<Action>(null);
   const [toast, setToast]       = useState<string | null>(null);
   const rootRef                 = useRef<HTMLDivElement>(null);
@@ -155,15 +161,18 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
     onDismiss();
   };
 
-  // ── Save as an idea in the project memory ───────────────────────────────────────────────────────
-  const saveIdea = async (title: string) => {
+  // ── Save in the project memory, as the kind the person picked ────────────────────────────────────
+  const save = async (kind: SaveKind, title: string) => {
     try {
       await apiPost("/api/v1/entities", {
-        kind: "idea", title, content: text, ...(projectId ? { project_id: projectId } : {}),
+        kind, title, content: text,
+        ...(projectId ? { project_id: projectId } : {}),
+        // A conversation belongs to a project: without one the save stays loose.
+        ...(projectId && session ? { session } : {}),
       });
-      showToast("Guardado como idea ✓");
+      showToast(`Guardado como ${SAVE_LABEL[kind].toLowerCase()} ✓`);
     } catch (e) {
-      console.error("saving the idea failed", e);
+      console.error("saving the selection failed", e);
       showToast("Error al guardar");
     }
   };
@@ -177,24 +186,30 @@ export function SelectionToolbar({ text, anchor, onDismiss }: Props) {
   // the viewport, not the canvas world layer (which has a CSS transform for
   // pan/zoom and would otherwise shift all fixed-positioned children).
   return createPortal(
-    <div ref={rootRef} className="sel-toolbar-root" style={style}>
+    <div ref={rootRef} className="cv-root sel-toolbar-root" style={style}>
       {toast ? (
         <div className="sel-toolbar-toast">{toast}</div>
-      ) : action === "idea" ? (
+      ) : action ? (
         <QuickForm
-          label="Título de la idea"
+          label={`Título de ${SAVE_LABEL[action].toLowerCase()}`}
           defaultTitle={defaultTitle.slice(0, 60)}
-          onConfirm={saveIdea}
+          onConfirm={title => save(action, title)}
           onCancel={() => setAction(null)}
         />
       ) : (
         <div className="sel-toolbar-buttons">
           <button className="sel-toolbar-btn" onClick={handleNote} title="Crear nota en el canvas">
-            <span>📌</span> Nota
+            <StickyNote size={ICON_PX} aria-hidden="true" /> Nota
           </button>
-          <button className="sel-toolbar-btn" onClick={() => setAction("idea")} title="Guardar como idea en Elodyne">
-            <span>💡</span> Guardar idea
-          </button>
+          <span className="sel-toolbar-sep" aria-hidden="true" />
+          {SAVE_KINDS.map(kind => (
+            <button
+              key={kind} className="sel-toolbar-btn" onClick={() => setAction(kind)}
+              title={`Guardar como ${SAVE_LABEL[kind].toLowerCase()} en Elodyne`}
+            >
+              <KindIcon kind={kind} /> {SAVE_LABEL[kind]}
+            </button>
+          ))}
         </div>
       )}
     </div>,

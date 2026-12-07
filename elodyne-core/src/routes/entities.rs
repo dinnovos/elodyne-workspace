@@ -3,8 +3,9 @@
 //   POST /api/v1/entities   create an entity: {"kind", "title", "summary"?, "content"?,
 //                           "subtype"?, "project_id"?}. 201 with the entity, or 409 with the
 //                           entities that already carry that title (nothing is duplicated).
-//   PATCH /api/v1/entities/{id}   {"occurred_at"?: "YYYY-MM-DD" | RFC 3339 | null, "status"?}:
-//                           the corrections the History widget offers (date a fact, close it).
+//   PATCH /api/v1/entities/{id}   {"occurred_at"?: "YYYY-MM-DD" | RFC 3339 | null, "status"?,
+//                           "title"?, "summary"?, "content"?: text | null}: what a person corrects
+//                           by hand (date a fact, close it, reword it). The kind never changes.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -44,6 +45,11 @@ pub struct UpdateBody {
     #[serde(default, deserialize_with = "present")]
     pub occurred_at: Option<Option<String>>,
     pub status:      Option<String>,
+    pub title:       Option<String>,
+    pub summary:     Option<String>,
+    /// The full text; present and `null` clears it.
+    #[serde(default, deserialize_with = "present")]
+    pub content:     Option<Option<String>>,
 }
 
 /// Tells a field sent as `null` (`Some(None)`) from a field left out (`None`).
@@ -144,10 +150,15 @@ pub async fn create(State(state): State<AppState>, Json(body): Json<CreateBody>)
 
 /// PATCH /api/v1/entities/{id}
 pub async fn update(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<UpdateBody>) -> impl IntoResponse {
-    if body.occurred_at.is_none() && body.status.is_none() {
+    if body.occurred_at.is_none() && body.status.is_none() && body.title.is_none()
+        && body.summary.is_none() && body.content.is_none()
+    {
         return error_response(&MemoryError::Invalid("nothing to change".into()));
     }
-    let patch = EntityPatch { occurred_at: body.occurred_at, status: body.status, ..Default::default() };
+    let patch = EntityPatch {
+        occurred_at: body.occurred_at, status: body.status, title: body.title,
+        summary: body.summary, content: body.content, ..Default::default()
+    };
     match state.entities.update(&state.user_id, &id, patch).await {
         Ok(Some(entity)) => {
             broadcast_data_changed(&state.canvas_channel, "memory");
@@ -238,5 +249,26 @@ mod tests {
         assert_eq!(first, StatusCode::CREATED);
         let (status, _) = answer(create(State(state.clone()), Json(body(Some(&project), Some(SESSION), "Same title"))).await).await;
         assert_eq!(status, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn a_person_can_reword_an_entity_and_clear_its_text() {
+        let (_dir, state, project) = world().await;
+        let (_, saved) = answer(create(State(state.clone()), Json(body(Some(&project), None, "Old title"))).await).await;
+        let id = saved["id"].as_str().unwrap().to_string();
+        let edit: UpdateBody = serde_json::from_value(serde_json::json!({ "title": "New title", "summary": "Why it matters", "content": "Longer text" })).unwrap();
+        let (status, edited) = answer(update(State(state.clone()), Path(id.clone()), Json(edit)).await).await;
+        assert_eq!(status, StatusCode::OK, "{edited}");
+        assert_eq!((edited["title"].as_str(), edited["summary"].as_str(), edited["content"].as_str()), (Some("New title"), Some("Why it matters"), Some("Longer text")));
+        assert_eq!(edited["kind"], "question", "the kind is not editable");
+
+        let clear: UpdateBody = serde_json::from_value(serde_json::json!({ "content": null })).unwrap();
+        let (_, cleared) = answer(update(State(state.clone()), Path(id.clone()), Json(clear)).await).await;
+        assert!(cleared["content"].is_null());
+        assert_eq!(cleared["title"], "New title");
+
+        let blank: UpdateBody = serde_json::from_value(serde_json::json!({ "title": "   " })).unwrap();
+        let (status, _) = answer(update(State(state.clone()), Path(id), Json(blank)).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

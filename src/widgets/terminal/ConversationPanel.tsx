@@ -2,7 +2,7 @@
 // stays current while Claude saves) and the conversation itself, to save its blocks. All text.
 
 import { useState } from "react";
-import { ConversationTree } from "../conversations/ConversationTree";
+import { SavedCards } from "./SavedCards";
 import { TranscriptTab } from "./TranscriptTab";
 import type { TerminalConversation } from "./useTerminalConversation";
 import "../semantic-colors.css";
@@ -10,10 +10,10 @@ import "../conversations/ConversationsWidget.css";
 
 type Tab = "saved" | "conversation";
 
-export function ConversationPanel({ conversation, projectId }: { conversation: TerminalConversation; projectId: string | null }) {
+export function ConversationPanel({ conversation, projectId, width }: { conversation: TerminalConversation; projectId: string | null; width: number }) {
   const [tab, setTab] = useState<Tab>("saved");
   return (
-    <aside className={`cv-root tw-panel${tab === "conversation" && projectId ? " tw-panel-wide" : ""}`} aria-label="Lo que salió de esta conversación">
+    <aside className={`cv-root tw-panel${tab === "conversation" && projectId ? " tw-panel-wide" : ""}`} style={{ flexBasis: width }} aria-label="Lo que salió de esta conversación">
       <h3 className="tw-panel-title" title={conversation.title}>{conversation.title}</h3>
       <div className="tb-tabs" role="tablist">
         <button type="button" role="tab" className="tw-panel-btn" aria-selected={tab === "saved"} aria-pressed={tab === "saved"} onClick={() => setTab("saved")}>Lo guardado</button>
@@ -22,7 +22,7 @@ export function ConversationPanel({ conversation, projectId }: { conversation: T
         )}
       </div>
       {tab === "saved" || !projectId
-        ? <ConversationTree entityId={conversation.entity_id} />
+        ? <SavedCards entityId={conversation.entity_id} />
         : <TranscriptTab projectId={projectId} conversation={conversation} />}
     </aside>
   );
