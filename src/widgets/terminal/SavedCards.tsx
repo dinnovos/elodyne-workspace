@@ -1,16 +1,18 @@
 // What came out of the conversation, as compact rows. What is still open is grouped by kind (decisions
 // first); what was attended to goes, struck through, to a group of its own at the end; what was
 // archived only shows when asked. Each row closes in one click (or a key: D, A, Supr) with a way back,
-// and opens the item in a modal.
+// opens the item in a modal, and can be taken up by Claude: typed at the terminal's prompt with a button,
+// R, or by dragging the row onto the terminal.
 
 import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Archive, ArchiveRestore, Check, ChevronDown, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Check, ChevronDown, MessageSquareShare, RotateCcw, Trash2 } from "lucide-react";
 import type { Entity } from "../history/api";
 import { dayLabel, kindColor, kindLabel, localDay, localTime } from "../history/format";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { EntityModal } from "./EntityModal";
 import { KindIcon } from "./kindIcons";
 import { useItemActions, type ItemActions } from "./useItemActions";
+import type { Retake } from "./retake";
 
 /** What matters most to find again goes first; any other kind follows in the order it came. */
 const KIND_ORDER = ["decision", "task", "question", "error", "requirement", "idea", "lesson", "source"];
@@ -37,7 +39,9 @@ function instant(entity: Entity): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-function ItemRow({ entity, status, actions, onOpen }: { entity: Entity; status: string; actions: ItemActions; onOpen: () => void }) {
+function ItemRow({ entity, status, actions, retake, onRetake, onOpen }: {
+  entity: Entity; status: string; actions: ItemActions; retake?: Retake; onRetake: () => void; onOpen: () => void;
+}) {
   const when = shortWhen(entity);
   const closed = CLOSED.has(status);
   const archived = status === "archived";
@@ -45,17 +49,19 @@ function ItemRow({ entity, status, actions, onOpen }: { entity: Entity; status: 
   const toggleArchive = () => actions.setStatus(entity, archived ? "active" : "archived");
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     const key = e.key.toLowerCase();
     if (key === "d") { e.preventDefault(); toggleDone(); }
     else if (key === "a") { e.preventDefault(); toggleArchive(); }
     else if (e.key === "Delete") { e.preventDefault(); actions.remove(entity); }
+    else if (key === "r" && retake) { e.preventDefault(); onRetake(); }
   };
 
   return (
     <li className={`sc-row${closed ? " sc-closed" : ""}${archived ? " sc-archived" : ""}`}>
       <button type="button" className="sc-card" title={entity.title} onClick={onOpen} onKeyDown={onKeyDown}
-        aria-keyshortcuts="D A Delete">
+        aria-keyshortcuts={retake ? "R D A Delete" : "D A Delete"}
+        onPointerDown={retake ? e => retake.beginDrag(entity, e, onRetake) : undefined}>
         <span className="sc-title">{entity.title}</span>
         {when && <time className="sc-when" dateTime={entity.occurred_at ?? undefined}>{when}</time>}
         {entity.summary && <span className="sc-summary">{entity.summary}</span>}
@@ -67,6 +73,12 @@ function ItemRow({ entity, status, actions, onOpen }: { entity: Entity; status: 
         )}
       </button>
       <span className="sc-actions">
+        {retake && (
+          <button type="button" className="sc-act sc-act-main" onClick={onRetake}
+            aria-label={`Retomar «${entity.title}» en Claude`} title="Retomar en Claude (R, o arrástralo a la terminal)">
+            <MessageSquareShare size={14} aria-hidden="true" />
+          </button>
+        )}
         <button type="button" className="sc-act" onClick={toggleDone}
           aria-label={status === "done" ? `Reabrir «${entity.title}»` : `Marcar «${entity.title}» como atendido`}
           title={status === "done" ? "Reabrir (D)" : "Marcar como atendido (D)"}>
@@ -103,8 +115,8 @@ function Group({ id, label, icon, color, entities, folded, onToggle, children }:
   );
 }
 
-export function SavedCards({ entityId }: { entityId: string }) {
-  const { items, error } = useConversationItems(entityId, true);
+export function SavedCards({ entityId, retake }: { entityId: string; retake?: Retake }) {
+  const { items, truncated, error } = useConversationItems(entityId, true);
   const actions = useItemActions(items);
   const [openId, setOpenId] = useState<string | null>(null);
   /** The done group starts folded; the others open. */
@@ -127,6 +139,15 @@ export function SavedCards({ entityId }: { entityId: string }) {
   const ordered = [...open.entries()].sort(([a], [b]) => rank(a) - rank(b));
   const opened = visible.find(entity => entity.id === openId) ?? null;
 
+  /** Types the item at the terminal's prompt and says so; true when it got there. */
+  const takeUp = (entity: Entity): boolean => {
+    if (!retake) return false;
+    const typed = retake.send(entity);
+    if (typed) actions.notify("Escrito en la terminal. Pulsa Enter para que Claude lo retome.");
+    else actions.notify("La terminal no está conectada: reconéctala y vuelve a intentarlo.", true);
+    return typed;
+  };
+
   const isFolded = (group: string) => (group === DONE_GROUP) !== toggled.has(group);
   const toggle = (group: string) => setToggled(prev => {
     const next = new Set(prev);
@@ -134,7 +155,8 @@ export function SavedCards({ entityId }: { entityId: string }) {
     return next;
   });
   const rows = (entities: Entity[]) => entities.map(entity => (
-    <ItemRow key={entity.id} entity={entity} status={actions.statusOf(entity)} actions={actions} onOpen={() => setOpenId(entity.id)} />
+    <ItemRow key={entity.id} entity={entity} status={actions.statusOf(entity)} actions={actions} retake={retake}
+      onRetake={() => { takeUp(entity); }} onOpen={() => setOpenId(entity.id)} />
   ));
   const listId = (group: string) => `sc-${entityId}-${group}`;
 
@@ -169,6 +191,9 @@ export function SavedCards({ entityId }: { entityId: string }) {
       ) : (
         <button type="button" className="sc-more" onClick={() => setShowArchived(true)}>Mostrar archivados ({archived.length})</button>
       ))}
+      {truncated && (
+        <p className="cv-muted sc-truncated">Hay más elementos de los que caben aquí: se muestran los más recientes.</p>
+      )}
       {actions.toast && (
         <div className={`sc-toast${actions.toast.error ? " sc-toast-error" : ""}`} role={actions.toast.error ? "alert" : "status"}>
           <span>{actions.toast.text}</span>
@@ -185,6 +210,7 @@ export function SavedCards({ entityId }: { entityId: string }) {
             if (status !== "active") setOpenId(null);
           }}
           onDelete={() => { actions.remove(opened); setOpenId(null); }}
+          onRetake={retake ? () => { takeUp(opened); setOpenId(null); } : undefined}
           onClose={() => setOpenId(null)}
         />
       )}

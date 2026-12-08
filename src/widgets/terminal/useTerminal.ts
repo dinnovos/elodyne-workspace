@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Terminal } from "@xterm/xterm";
 import type { ITheme } from "@xterm/xterm";
@@ -40,6 +40,11 @@ export interface UseTerminalResult {
   dragState: DragState;
   clearSelection: () => void;
   reconnect: () => void;
+  /**
+   * Types text at the terminal's prompt as a paste: it is never submitted (no Enter), so the person
+   * reads it first. False when the shell is not connected, and nothing is typed.
+   */
+  typeText: (text: string) => boolean;
 }
 
 const DRAG_THRESHOLD    = 8;
@@ -233,6 +238,19 @@ export function useTerminal(
 
   const reconnect = () => setConnection(k => k + 1);
 
+  // The socket itself, not the status: a socket the server closed cleanly leaves the status at
+  // "connected", and typing into it would drop the text and start a reconnect.
+  const socketRef = useRef<WebSocket | null>(null);
+  // `paste` wraps the text in bracketed-paste marks when the program asked for them (Claude Code
+  // does), so a newline or a "/" at the start is not taken as a command.
+  const typeText = useCallback((text: string): boolean => {
+    const term = termRef.current;
+    if (!term || socketRef.current?.readyState !== WebSocket.OPEN) return false;
+    term.paste(text);
+    term.focus();
+    return true;
+  }, []);
+
   // Subscribe to theme changes and update xterm colours without reconnecting.
   useEffect(() => {
     return subscribeTheme((theme) => {
@@ -274,6 +292,7 @@ export function useTerminal(
     // ── WebSocket ──────────────────────────────────────────────────────────────
     const ws = new WebSocket(terminalSocketUrl(sessionKey, projectIdRef.current, resumeRef.current));
     ws.binaryType = "arraybuffer";
+    socketRef.current = ws;
 
     const sendInput = (data: string) => {
       for (const chunk of inputChunks(data)) {
@@ -484,6 +503,7 @@ export function useTerminal(
       selDispose.dispose();
       titleDispose.dispose();
       detachWs();
+      socketRef.current = null;
       // Detaches only: the shell keeps running on the server.
       ws.close();
       term.dispose();
@@ -492,5 +512,5 @@ export function useTerminal(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containerRef, sessionKey, connection]);
 
-  return { status, title, selectedText, selectionAnchor, dragState, clearSelection, reconnect };
+  return { status, title, selectedText, selectionAnchor, dragState, clearSelection, reconnect, typeText };
 }

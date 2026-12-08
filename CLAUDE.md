@@ -294,7 +294,13 @@ modal it opens, closes the item in one click or key (D attended to, A archive, S
 (`useItemActions`): a status is sent at once and undone by sending the old one; a delete is only sent
 (`DELETE /api/v1/entities/{id}`) once the undo time is over or the panel closes. The modal reads as markdown and each part
 (title, summary, text) is edited where it is with a double click; Enter (Ctrl+Enter in a text) or leaving the field
-saves through `PATCH /api/v1/entities/{id}`, Esc cancels.
+saves through `PATCH /api/v1/entities/{id}`, Esc cancels. "Retomar en Claude" (a row's button, R, or dragging the row onto
+the terminal; `retake.ts`, `useEntityDrag`) types a one-line pointer — the kind and the id, never the title or the content —
+at the terminal's prompt as a paste (`typeText` → `term.paste`, so bracketed when Claude asked for it, and only while the
+socket is really open) and never presses Enter; Claude then reads the item itself through the `resume-item` skill. Nothing
+written by someone else is typed: the line may land at a bare shell prompt, where a title with `$(...)` would run on Enter, so
+kind and id are cut down to letters, digits and `:_.-`. The drag uses pointer events, not the browser's drag and drop (the
+desktop shell takes that one over on Windows).
 The panel's width is dragged by its edge or moved with the arrow keys and remembered (`usePanelWidth`). The server refreshes an Elodyne hook an earlier version installed
 (same port only) when it starts.
 

@@ -17,12 +17,13 @@ pub struct Skill {
     pub source: &'static str,
 }
 
-pub const SKILLS: [Skill; 5] = [
+pub const SKILLS: [Skill; 6] = [
     Skill { name: "register-source", source: include_str!("../skills/register-source/SKILL.md") },
     Skill { name: "answer-why",      source: include_str!("../skills/answer-why/SKILL.md") },
     Skill { name: "save-decision",   source: include_str!("../skills/save-decision/SKILL.md") },
     Skill { name: "review-inbox",    source: include_str!("../skills/review-inbox/SKILL.md") },
     Skill { name: "save-pending",    source: include_str!("../skills/save-pending/SKILL.md") },
+    Skill { name: "resume-item",     source: include_str!("../skills/resume-item/SKILL.md") },
 ];
 
 /// Prefix of the local copies, so they never collide with the user's own skills.

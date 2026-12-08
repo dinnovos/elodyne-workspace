@@ -1,10 +1,13 @@
-import { useRef, useCallback, useState } from "react";
+import { useRef, useCallback, useMemo, useState } from "react";
 import { PANEL_MIN_PX, usePanelWidth } from "./usePanelWidth";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
 import { resumeFrom, useTerminal } from "./useTerminal";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { DragGhost } from "./DragGhost";
+import { EntityDragGhost } from "./EntityDragGhost";
+import { useEntityDrag } from "./useEntityDrag";
+import { retakePrompt, type Retake } from "./retake";
 import { ConversationPanel } from "./ConversationPanel";
 import { useTerminalConversation } from "./useTerminalConversation";
 import "./TerminalWidget.css";
@@ -35,8 +38,14 @@ export function TerminalWidget({ id, config }: WidgetProps) {
     [addWidget],
   );
 
-  const { status, title, selectedText, selectionAnchor, dragState, clearSelection, reconnect } =
+  const { status, title, selectedText, selectionAnchor, dragState, clearSelection, reconnect, typeText } =
     useTerminal(containerRef, onDrop, id, projectId, resumeFrom(config));
+  // A saved item dragged from the side panel onto the terminal, or typed there by a button.
+  const entityDrag = useEntityDrag(containerRef);
+  const retake = useMemo<Retake>(
+    () => ({ send: entity => typeText(retakePrompt(entity)), beginDrag: entityDrag.begin }),
+    [typeText, entityDrag.begin],
+  );
   const conversation = useTerminalConversation(id);
   // Open by default once there is a conversation to show; a choice of the person wins afterwards.
   const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
@@ -73,7 +82,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
       <div className="tw-body" ref={bodyRef}>
         {/* xterm.js mount point */}
         <div
-          className={`tw-terminal${dragState.active ? " tw-terminal--dragging" : ""}`}
+          className={`tw-terminal${dragState.active ? " tw-terminal--dragging" : ""}${entityDrag.drag ? " tw-terminal--retake" : ""}${entityDrag.drag?.over ? " tw-terminal--retake-over" : ""}`}
           ref={containerRef}
         />
         {panelOpen && conversation && (
@@ -89,7 +98,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
               tabIndex={0}
               {...resizer.separatorProps}
             />
-            <ConversationPanel conversation={conversation} projectId={projectId} width={resizer.width} />
+            <ConversationPanel conversation={conversation} projectId={projectId} width={resizer.width} retake={retake} />
           </>
         )}
       </div>
@@ -106,6 +115,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
 
       {/* Drag ghost rendered via portal at cursor position */}
       <DragGhost drag={dragState} />
+      <EntityDragGhost drag={entityDrag.drag} ghostRef={entityDrag.ghostRef} />
     </div>
   );
 }

@@ -5,12 +5,15 @@ import { useState } from "react";
 import { SavedCards } from "./SavedCards";
 import { ConversationReader } from "./ConversationReader";
 import type { TerminalConversation } from "./useTerminalConversation";
+import type { Retake } from "./retake";
 import "../semantic-colors.css";
 import "../conversations/ConversationsWidget.css";
 
 type Tab = "saved" | "conversation";
 
-export function ConversationPanel({ conversation, projectId, width }: { conversation: TerminalConversation; projectId: string | null; width: number }) {
+export function ConversationPanel({ conversation, projectId, width, retake }: {
+  conversation: TerminalConversation; projectId: string | null; width: number; retake?: Retake;
+}) {
   const [tab, setTab] = useState<Tab>("saved");
   return (
     <aside className={`cv-root tw-panel${tab === "conversation" && projectId ? " tw-panel-wide" : ""}`} style={{ flexBasis: width }} aria-label="Lo que salió de esta conversación">
@@ -22,7 +25,7 @@ export function ConversationPanel({ conversation, projectId, width }: { conversa
         )}
       </div>
       {tab === "saved" || !projectId
-        ? <SavedCards entityId={conversation.entity_id} />
+        ? <SavedCards entityId={conversation.entity_id} retake={retake} />
         : <ConversationReader projectId={projectId} conversation={conversation} />}
     </aside>
   );

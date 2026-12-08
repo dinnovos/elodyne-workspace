@@ -2,12 +2,13 @@
 // fields. It reads as a document and each part is edited where it is: a double click (or its pencil)
 // turns the title, the summary or the text into a field; Enter (Ctrl+Enter in a text) or leaving the
 // field saves, Esc cancels, and it reads as markdown again. From the top it is closed in one click or
-// key: attended to (D), archived (A) or deleted (Supr), each with a way back in the panel.
+// key: attended to (D), archived (A) or deleted (Supr), each with a way back in the panel; or taken up
+// by Claude in the terminal (R).
 // Esc leaves editing first, then closes. Focus stays inside and goes back to where it was.
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, Check, Copy, Pencil, RotateCcw, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, Copy, MessageSquareShare, Pencil, RotateCcw, Trash2, X } from "lucide-react";
 import { fetchContent, fetchDetail, updateEntity, type Entity, type EntityDetail, type EntityEdit } from "../history/api";
 import { authorLabel } from "../history/Detail";
 import { entityDate, fieldLabel, fieldValue, kindColor, kindLabel } from "../history/format";
@@ -58,12 +59,14 @@ function Editable({ label, empty, filled, onEdit, children }: {
   );
 }
 
-export function EntityModal({ entity, status, onStatus, onDelete, onClose }: {
+export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onClose }: {
   entity: Entity;
   /** The status shown (the one just chosen, before the server's list catches up). */
   status: string;
   onStatus: (status: string) => void;
   onDelete: () => void;
+  /** Types the item into the terminal for Claude to pick up; absent when there is no terminal to type in. */
+  onRetake?: () => void;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -174,11 +177,12 @@ export function EntityModal({ entity, status, onStatus, onDelete, onClose }: {
       return;
     }
     const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
-    if (!typing && !editing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (!typing && !editing && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const key = e.key.toLowerCase();
       if (key === "d") { e.preventDefault(); toggleDone(); return; }
       if (key === "a") { e.preventDefault(); toggleArchive(); return; }
       if (key === "e") { e.preventDefault(); startEditing("content"); return; }
+      if (key === "r" && onRetake) { e.preventDefault(); onRetake(); return; }
       if (e.key === "Delete") { e.preventDefault(); onDelete(); return; }
     }
     if (e.key !== "Tab" || !dialog.current) return;
@@ -238,7 +242,12 @@ export function EntityModal({ entity, status, onStatus, onDelete, onClose }: {
             {closedNote && <span className="em-state">{closedNote}</span>}
           </span>
           <div className="em-tools">
-            <button type="button" className={`em-tool${status === "done" ? "" : " em-tool-main"}`} onClick={toggleDone}
+            {onRetake && (
+              <button type="button" className="em-tool em-tool-main" onClick={onRetake} title="Escribirlo en la terminal para que Claude lo retome (R)">
+                <MessageSquareShare size={14} aria-hidden="true" /> Retomar en Claude
+              </button>
+            )}
+            <button type="button" className={`em-tool${onRetake || status === "done" ? "" : " em-tool-main"}`} onClick={toggleDone}
               title={status === "done" ? "Reabrir (D)" : "Marcar como atendido (D)"}>
               {status === "done" ? <RotateCcw size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
               {status === "done" ? "Reabrir" : "Atendido"}
@@ -287,7 +296,7 @@ export function EntityModal({ entity, status, onStatus, onDelete, onClose }: {
             </dl>
           )}
         </div>
-        <footer className="em-foot">Doble clic para editar · D atendido · A archivar · Supr eliminar · Esc cerrar</footer>
+        <footer className="em-foot">Doble clic para editar · {onRetake && "R retomar en Claude · "}D atendido · A archivar · Supr eliminar · Esc cerrar</footer>
       </div>
     </div>,
     document.body,

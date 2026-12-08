@@ -242,6 +242,20 @@ describe("closing what was saved", () => {
     vi.useRealTimers();
   });
 
+  it("says so when the server left older items out, and says nothing otherwise", async () => {
+    render(<SavedCards entityId="entity:a" />);
+    await flush();
+    expect(screen.queryByText(/Hay más elementos/)).toBeNull();
+    fetchConnections.mockResolvedValue({
+      entity: entity("entity:a", "x", null), truncated: true,
+      connections: [{ relation: "came_from", direction: "incoming", confirmation: "confirmed", ref: "r", other: saved, commit: null }],
+    });
+    window.dispatchEvent(new CustomEvent("elodyne:data-changed", { detail: { resource: "memory" } }));
+    await advance(1000);
+    screen.getByText(/Hay más elementos de los que caben aquí/);
+    vi.useRealTimers();
+  });
+
   it("keeps archived items out of sight until asked", async () => {
     fetchConnections.mockResolvedValue({
       entity: entity("entity:a", "x", null), truncated: false,
@@ -252,6 +266,99 @@ describe("closing what was saved", () => {
     expect(screen.queryByRole("button", { name: /^Usar puntaje ponderado/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Mostrar archivados (1)" }));
     screen.getByRole("button", { name: "Desarchivar «Usar puntaje ponderado»" });
+    vi.useRealTimers();
+  });
+});
+
+describe("taking an item up in Claude", () => {
+  function retakeOf(typed = true) {
+    return { send: vi.fn().mockReturnValue(typed), beginDrag: vi.fn() };
+  }
+  async function show(retake: ReturnType<typeof retakeOf> | undefined) {
+    render(<SavedCards entityId="entity:a" retake={retake} />);
+    await flush();
+  }
+
+  it("types it at the terminal's prompt with a button, and says Enter is what sends it", async () => {
+    const retake = retakeOf();
+    await show(retake);
+    fireEvent.click(screen.getByRole("button", { name: "Retomar «Usar puntaje ponderado» en Claude" }));
+    expect(retake.send).toHaveBeenCalledWith(expect.objectContaining({ id: "entity:d1" }));
+    expect(screen.getByRole("status").textContent).toContain("Pulsa Enter");
+    vi.useRealTimers();
+  });
+
+  it("says so when the terminal is not connected, and types nothing", async () => {
+    await show(retakeOf(false));
+    fireEvent.click(screen.getByRole("button", { name: "Retomar «Usar puntaje ponderado» en Claude" }));
+    expect(screen.getByRole("alert").textContent).toContain("no está conectada");
+    vi.useRealTimers();
+  });
+
+  it("works with R on the focused row, but not when the key is held down", async () => {
+    const retake = retakeOf();
+    await show(retake);
+    const row = screen.getByRole("button", { name: /^Usar puntaje ponderado/ });
+    fireEvent.keyDown(row, { key: "r" });
+    fireEvent.keyDown(row, { key: "r", repeat: true });
+    fireEvent.keyDown(row, { key: "r", repeat: true });
+    expect(retake.send).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("has no button without a terminal to type in", async () => {
+    await show(undefined);
+    expect(screen.queryByRole("button", { name: /en Claude/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }), { key: "r" });
+    expect(screen.queryByRole("status")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("starts a drag on a press, and dropping on the terminal does the same as the button", async () => {
+    const retake = retakeOf();
+    await show(retake);
+    fireEvent.pointerDown(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }), { button: 0 });
+    expect(retake.beginDrag).toHaveBeenCalledTimes(1);
+    const [dragged, , onDrop] = retake.beginDrag.mock.calls[0];
+    expect(dragged.id).toBe("entity:d1");
+    onDrop();
+    expect(retake.send).toHaveBeenCalledWith(expect.objectContaining({ id: "entity:d1" }));
+    vi.useRealTimers();
+  });
+
+  async function openModal(retake: ReturnType<typeof retakeOf> | undefined) {
+    render(<SavedCards entityId="entity:a" retake={retake} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }));
+    await flush();
+  }
+
+  it("from the modal: types it and closes, so the terminal is in view", async () => {
+    const retake = retakeOf();
+    await openModal(retake);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "r", repeat: true });
+    expect(retake.send).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "r" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(retake.send).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status").textContent).toContain("Pulsa Enter");
+    vi.useRealTimers();
+  });
+
+  it("from the modal when the terminal is not connected: closes too, so the error is not hidden behind it", async () => {
+    await openModal(retakeOf(false));
+    fireEvent.click(screen.getByRole("button", { name: "Retomar en Claude" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("no está conectada");
+    vi.useRealTimers();
+  });
+
+  it("the modal offers nothing about Claude without a terminal, and makes Atendido the main action", async () => {
+    await openModal(undefined);
+    expect(screen.queryByRole("button", { name: "Retomar en Claude" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "r" });
+    screen.getByRole("dialog");
+    expect(screen.getByRole("button", { name: /Atendido/ }).className).toContain("em-tool-main");
     vi.useRealTimers();
   });
 });

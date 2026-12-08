@@ -14,8 +14,10 @@ function cameFrom(entities: { relation: string; direction: string; other: Entity
 }
 
 /** `withArchived`: also what was archived, for a view that lets the person bring it back. */
-export function useConversationItems(entityId: string, withArchived = false): { items: Entity[] | null; error: string | null } {
+export function useConversationItems(entityId: string, withArchived = false): { items: Entity[] | null; truncated: boolean; error: string | null } {
   const [items, setItems] = useState<Entity[] | null>(null);
+  /** The server only sends the most recent connections; older ones are left out. */
+  const [truncated, setTruncated] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -23,11 +25,12 @@ export function useConversationItems(entityId: string, withArchived = false): { 
     let sequence = 0;
     let timer: number | undefined;
     setItems(null);
+    setTruncated(false);
     setError(null);
     const load = () => {
       const mine = ++sequence;
       fetchConnections(entityId, withArchived)
-        .then(d => { if (alive && mine === sequence) { setItems(cameFrom(d.connections)); setError(null); } })
+        .then(d => { if (alive && mine === sequence) { setItems(cameFrom(d.connections)); setTruncated(d.truncated); setError(null); } })
         .catch(e => { if (alive && mine === sequence) setError(e instanceof Error ? e.message : String(e)); });
     };
     load();
@@ -45,5 +48,5 @@ export function useConversationItems(entityId: string, withArchived = false): { 
     };
   }, [entityId, withArchived]);
 
-  return { items, error };
+  return { items, truncated, error };
 }

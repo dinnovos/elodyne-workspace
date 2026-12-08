@@ -33,6 +33,8 @@ export interface ItemActions {
   isHidden: (id: string) => boolean;
   setStatus: (entity: Entity, status: string) => void;
   remove: (entity: Entity) => void;
+  /** A message with nothing to undo. */
+  notify: (text: string, error?: boolean) => void;
   toast: Toast | null;
   dismiss: () => void;
 }
@@ -128,5 +130,7 @@ export function useItemActions(items: Entity[] | null): ItemActions {
     });
   }, [show]);
 
-  return { statusOf, isHidden, setStatus, remove, toast, dismiss: () => setToast(null) };
+  const notify = useCallback((text: string, error = false) => show(text, null, error), [show]);
+
+  return { statusOf, isHidden, setStatus, remove, notify, toast, dismiss: () => setToast(null) };
 }

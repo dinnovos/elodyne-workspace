@@ -183,10 +183,11 @@ Code can run them in parallel.
 
 ### Skills
 
-Five step-by-step workflows over those tools, in `elodyne-core/skills/<name>/SKILL.md`:
+Six step-by-step workflows over those tools, in `elodyne-core/skills/<name>/SKILL.md`:
 `register-source` (a meeting, email or document into the memory), `answer-why`,
 `save-decision`, `review-inbox` and `save-pending` (what a conversation left open or settled,
-saved with its `session`; locally `/elodyne-save-pending`). The same text reaches Claude two ways:
+saved with its `session`; locally `/elodyne-save-pending`) and `resume-item` (pick up a saved item the
+user hands over, e.g. "Retoma esto de Elodyne"). The same text reaches Claude two ways:
 
 - **Over MCP** (Skills extension, MCP 2026-07-28) as `elodyne:<name>` — Claude Code shows them
   when the account enables MCP skills (Pro, Max or Ultra; Team and Enterprise when the

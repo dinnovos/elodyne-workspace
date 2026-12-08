@@ -423,7 +423,7 @@ so what you save is tied to the conversation it came from.
 - Never edit the project's own files to record any of this.
 - After saving, tell the user in one line per item what you saved.
 
-Step-by-step workflows are skills — load the one that fits: register-source (a meeting, email or document into the memory), answer-why, save-decision, review-inbox, save-pending (what this conversation left open or settled). They are elodyne:<name> when served by this server, elodyne-<name> when installed locally.";
+Step-by-step workflows are skills — load the one that fits: register-source (a meeting, email or document into the memory), answer-why, save-decision, review-inbox, save-pending (what this conversation left open or settled), resume-item (pick up a saved item the user hands you, e.g. \"Retoma esto de Elodyne\"). They are elodyne:<name> when served by this server, elodyne-<name> when installed locally.";
 
 /// The instructions an agent receives when it connects.
 fn elodyne_instructions() -> String {
