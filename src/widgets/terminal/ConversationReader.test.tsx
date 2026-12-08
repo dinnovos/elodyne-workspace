@@ -1,0 +1,274 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("./transcriptApi", async importOriginal => {
+  const real = await importOriginal<typeof import("./transcriptApi")>();
+  return { ...real, fetchMessages: vi.fn() };
+});
+vi.mock("./SelectionToolbar", () => ({
+  SelectionToolbar: (props: { text: string; session?: string | null; onDismiss: () => void }) => (
+    <div data-testid="toolbar" data-session={props.session}>{props.text}<button onClick={props.onDismiss}>cerrar</button></div>
+  ),
+}));
+
+import { advance, flush } from "../history/testing";
+import * as api from "./transcriptApi";
+import { ConversationReader, FONT_DEFAULT_PX, FONT_MAX_PX, FONT_STORAGE_KEY, entriesOf, mergeMessages } from "./ConversationReader";
+
+const fetchMessages = vi.mocked(api.fetchMessages);
+const conversation = { session_id: "s", entity_id: "entity:a", title: "T" };
+
+let seq = 0;
+function message(over: Partial<api.Message>): api.Message {
+  return { seq: seq++, id: `m${seq}`, role: "assistant", kind: "message", text: "texto", at: "2026-12-06T15:30:00Z", cut: false, ...over };
+}
+const page = (items: api.Message[], over: Partial<api.MessagePage> = {}): api.MessagePage =>
+  ({ items, total: items.length, page: 0, pages: 1, page_size: 40, copy: { state: "ready" }, ...over });
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  seq = 0;
+  window.localStorage.clear();
+  fetchMessages.mockReset().mockResolvedValue(page([message({ text: "hola" })]));
+});
+
+async function open() {
+  render(<ConversationReader projectId="p1" conversation={conversation} />);
+  await flush();
+}
+
+describe("what the conversation is drawn as", () => {
+  it("puts what the person wrote in a bubble and Claude's words as a document, with the day between", () => {
+    const entries = entriesOf([
+      message({ role: "user", text: "uno", at: "2026-12-05T15:00:00Z" }),
+      message({ text: "dos", at: "2026-12-05T15:01:00Z" }),
+      message({ text: "tres", at: "2026-12-05T15:02:00Z" }),
+      message({ role: "user", text: "cuatro", at: "2026-12-06T15:00:00Z" }),
+    ]);
+    expect(entries.map(e => e.type)).toEqual(["day", "message", "message", "message", "day", "message"]);
+    const headers = entries.filter(e => e.type === "message").map(e => e.type === "message" && e.header);
+    expect(headers, "a header only when the speaker changes").toEqual([true, true, false, true]);
+  });
+
+  it("shows bubbles, a header per speaker and the time", async () => {
+    fetchMessages.mockResolvedValue(page([
+      message({ role: "user", text: "pregunta" }),
+      message({ text: "respuesta" }),
+    ]));
+    await open();
+    expect(screen.getByText("pregunta").closest(".rd-user")).not.toBeNull();
+    expect(screen.getByText("respuesta").closest(".rd-claude")).not.toBeNull();
+    const heads = [...document.querySelectorAll(".rd-who")].map(h => h.textContent);
+    expect(heads).toEqual(["Tú10:30", "Claude10:30"]);
+    vi.useRealTimers();
+  });
+
+  it("folds what Claude did into one line that opens to show it, and marks where it compacted", async () => {
+    fetchMessages.mockResolvedValue(page([
+      message({ kind: "action", text: "Read · a.razor\nRead · b.razor\nEdit · a.razor\nBash" }),
+      message({ kind: "compact", role: "user", text: "This session is being continued" }),
+    ]));
+    await open();
+    const actions = document.querySelector(".rd-actions") as HTMLDetailsElement;
+    expect(actions.open).toBe(false);
+    expect(actions.querySelector("summary")?.textContent).toBe("4 acciones · Read ×2, Edit, Bash");
+    expect(within(actions).getAllByRole("listitem")).toHaveLength(4);
+    screen.getByText(/Claude compactó la conversación aquí/);
+    expect((document.querySelector(".rd-compact") as HTMLDetailsElement).open).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("draws markdown but never runs what the text carries", async () => {
+    fetchMessages.mockResolvedValue(page([message({
+      text: ["| a | b |", "|---|---|", "| 1 | 2 |", "", "[click](javascript:alert(1)) ![pic](http://x/y.png) <img src=x onerror=alert(1)>"].join("\n"),
+    })]));
+    await open();
+    expect(document.querySelector("table")).not.toBeNull();
+    expect(document.querySelector("a")).toBeNull();
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getByText("click").tagName).toBe("SPAN");
+    vi.useRealTimers();
+  });
+
+  it("copies a code block as it is", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    fetchMessages.mockResolvedValue(page([message({ text: "```ts\nconst a = 1;\nconst b = 2;\n```" })]));
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Copiar código" }));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("const a = 1;\nconst b = 2;");
+    screen.getByRole("button", { name: "Copiado" });
+    vi.useRealTimers();
+  });
+});
+
+describe("reading comfortably", () => {
+  it("changes the size of the letters, within limits, and remembers it", async () => {
+    await open();
+    const root = document.querySelector(".rd-root") as HTMLElement;
+    expect(root.style.getPropertyValue("--rd-font")).toBe(`${FONT_DEFAULT_PX}px`);
+    fireEvent.click(screen.getByRole("button", { name: "Letra más grande" }));
+    expect(root.style.getPropertyValue("--rd-font")).toBe(`${FONT_DEFAULT_PX + 1}px`);
+    expect(window.localStorage.getItem(FONT_STORAGE_KEY)).toBe(String(FONT_DEFAULT_PX + 1));
+    for (let i = 0; i < 20; i++) fireEvent.click(screen.getByRole("button", { name: "Letra más grande" }));
+    expect(root.style.getPropertyValue("--rd-font")).toBe(`${FONT_MAX_PX}px`);
+    expect((screen.getByRole("button", { name: "Letra más grande" }) as HTMLButtonElement).disabled).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("starts from the size it remembers", async () => {
+    window.localStorage.setItem(FONT_STORAGE_KEY, "17");
+    await open();
+    expect((document.querySelector(".rd-root") as HTMLElement).style.getPropertyValue("--rd-font")).toBe("17px");
+    vi.useRealTimers();
+  });
+
+  it("offers to keep a piece of text that was selected in it, tied to this conversation", async () => {
+    await open();
+    const target = screen.getByText("hola");
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.mouseUp(target, { clientX: 50, clientY: 60 });
+    const toolbar = screen.getByTestId("toolbar");
+    expect(toolbar.textContent).toContain("hola");
+    expect(toolbar.getAttribute("data-session")).toBe("s");
+    fireEvent.click(screen.getByRole("button", { name: "cerrar" }));
+    expect(screen.queryByTestId("toolbar")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("ignores a selection that started outside the conversation", async () => {
+    await open();
+    const outside = screen.getByText(/entradas/);
+    const range = document.createRange();
+    range.selectNodeContents(outside);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.mouseUp(screen.getByText("hola"));
+    expect(screen.queryByTestId("toolbar")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("ignores a click that selected nothing", async () => {
+    await open();
+    window.getSelection()?.removeAllRanges();
+    fireEvent.mouseUp(screen.getByText("hola"));
+    expect(screen.queryByTestId("toolbar")).toBeNull();
+    vi.useRealTimers();
+  });
+});
+
+describe("putting together what was loaded", () => {
+  it("keeps the same list, and the same messages, when nothing changed", () => {
+    const a = message({ seq: 0 }), b = message({ seq: 1 });
+    const known = [a, b];
+    expect(mergeMessages(known, [{ ...a }, { ...b }])).toBe(known);
+    const grown = { ...b, text: "texto que siguió" };
+    const merged = mergeMessages(known, [grown, message({ seq: 2 })]);
+    expect(merged.map(m => m.seq)).toEqual([0, 1, 2]);
+    expect(merged[0]).toBe(a);
+    expect(merged[1]).toBe(grown);
+  });
+});
+
+describe("a conversation of many pages", () => {
+  it("says how far the copy of a long conversation has got while it is still being read", async () => {
+    fetchMessages.mockResolvedValue(page([message({})], { copy: { state: "copying", done: 250, total: 1000 } }));
+    await open();
+    screen.getByText(/Copiando la conversación · 25 %/);
+    vi.useRealTimers();
+  });
+
+  it("opens at the end and, from the top, brings the earlier messages without moving what is on screen", async () => {
+    fetchMessages.mockImplementation(async (_p, _s, wanted) => {
+      const at = wanted ?? 2;
+      return page([message({ seq: at * 40, text: `texto de la página ${at + 1}` })], { page: at, pages: 3, total: 120 });
+    });
+    await open();
+    expect(fetchMessages).toHaveBeenLastCalledWith("p1", "s");
+    screen.getByText("texto de la página 3");
+    expect(screen.queryByText("Inicio de la conversación")).toBeNull();
+
+    // Each child of the list is 100 px tall, so putting things above it must move the scroll by as much.
+    const list = document.querySelector(".rd-list") as HTMLElement;
+    Object.defineProperty(list, "scrollHeight", { configurable: true, get: () => list.children.length * 100 });
+    list.scrollTop = 0;
+    const before = list.children.length;
+    fireEvent.click(screen.getByRole("button", { name: "Ver mensajes anteriores" }));
+    await flush();
+    expect(fetchMessages).toHaveBeenLastCalledWith("p1", "s", 1);
+    const texts = [...list.querySelectorAll(".rd-message .tb-md")].map(m => m.textContent);
+    expect(texts).toEqual(["texto de la página 2", "texto de la página 3"]);
+    expect(list.scrollTop).toBe((list.children.length - before) * 100);
+
+    fireEvent.click(screen.getByRole("button", { name: "Ver mensajes anteriores" }));
+    await flush();
+    expect(fetchMessages).toHaveBeenLastCalledWith("p1", "s", 0);
+    screen.getByText("Inicio de la conversación");
+    expect(screen.queryByRole("button", { name: "Ver mensajes anteriores" })).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("says when the earlier messages could not be brought, and can try again", async () => {
+    fetchMessages.mockImplementation(async (_p, _s, wanted) => {
+      if (wanted === 0) throw new Error("sin red");
+      return page([message({ seq: 40, text: "última" })], { page: 1, pages: 2, total: 41 });
+    });
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Ver mensajes anteriores" }));
+    await flush();
+    screen.getByText(/No pude traer los mensajes anteriores: sin red/);
+    expect((screen.getByRole("button", { name: "Ver mensajes anteriores" }) as HTMLButtonElement).disabled).toBe(false);
+    vi.useRealTimers();
+  });
+
+  it("fills in what Claude added past the end of the page it was showing", async () => {
+    fetchMessages.mockResolvedValue(page([message({ seq: 38, text: "antes" })], { page: 0, pages: 1, total: 39 }));
+    await open();
+    fetchMessages.mockImplementation(async (_p, _s, wanted) => (wanted === 0
+      ? page([message({ seq: 38, text: "antes" }), message({ seq: 39, text: "el que faltaba" })], { page: 0, pages: 2, total: 41 })
+      : page([message({ seq: 40, text: "el más nuevo" })], { page: 1, pages: 2, total: 41 })));
+    await advance(3100);
+    expect(fetchMessages).toHaveBeenCalledWith("p1", "s", 0);
+    const texts = [...document.querySelectorAll(".rd-message .tb-md")].map(m => m.textContent);
+    expect(texts).toEqual(["antes", "el que faltaba", "el más nuevo"]);
+    vi.useRealTimers();
+  });
+
+  it("offers to go back to the end, counting what arrived while the person read above", async () => {
+    fetchMessages.mockResolvedValue(page([message({ seq: 0, text: "uno" })]));
+    await open();
+    const list = document.querySelector(".rd-list") as HTMLElement;
+    Object.defineProperty(list, "scrollHeight", { configurable: true, get: () => 1000 });
+    Object.defineProperty(list, "clientHeight", { configurable: true, get: () => 200 });
+    expect(screen.queryByRole("button", { name: /Ir al final/ })).toBeNull();
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+    screen.getByRole("button", { name: "Ir al final" });
+    fetchMessages.mockResolvedValue(page([message({ seq: 0, text: "uno" }), message({ seq: 1, text: "dos" })], { total: 2 }));
+    await advance(3100);
+    expect(list.scrollTop).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Ir al final · 1 nuevos" }));
+    expect(list.scrollTop).toBe(1000);
+    expect(screen.queryByRole("button", { name: /Ir al final/ })).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("picks up new messages while it is open", async () => {
+    await open();
+    fetchMessages.mockResolvedValue(page([message({ text: "hola" }), message({ text: "Respuesta nueva" })]));
+    await advance(3100);
+    screen.getByText("Respuesta nueva");
+    vi.useRealTimers();
+  });
+
+  it("says there is nothing yet, and shows an error instead of an empty box", async () => {
+    fetchMessages.mockResolvedValue(page([]));
+    await open();
+    screen.getByText("Esta conversación todavía no tiene mensajes.");
+    vi.useRealTimers();
+  });
+});

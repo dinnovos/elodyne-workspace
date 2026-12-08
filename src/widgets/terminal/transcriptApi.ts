@@ -1,21 +1,35 @@
-// The conversation's messages and the saving of a block of one, over the sidecar's REST.
+// The conversation's messages over the sidecar's REST, and the kinds a piece of it can be saved as.
 
-import { apiGet, apiPost } from "../../lib/api/client";
-import type { Entity } from "../history/api";
+import { apiGet } from "../../lib/api/client";
 
 export interface Message {
+  /** Its place in the conversation, from 0. */
+  seq: number;
   id: string;
   role: "user" | "assistant";
+  /** What was said, what Claude did (one action per line), or where Claude compacted. */
+  kind: "message" | "action" | "compact";
   text: string;
   at: string | null;
-  /** The text was longer than the server shows. */
+  /** The text was longer than what is kept. */
   cut: boolean;
 }
 
-export interface Transcript {
+/** Elodyne's copy of the conversation is brought up to date from the file while it is read. */
+export interface CopyStatus {
+  state: "ready" | "copying";
+  done?: number;
+  total?: number;
+}
+
+export interface MessagePage {
   items: Message[];
-  /** There are older messages than the ones listed. */
-  older: boolean;
+  /** Messages kept in all (every page). */
+  total: number;
+  page: number;
+  pages: number;
+  page_size: number;
+  copy: CopyStatus;
 }
 
 export const SAVE_KINDS = ["idea", "decision", "question", "task", "error", "lesson"] as const;
@@ -26,28 +40,10 @@ export const SAVE_LABEL: Record<SaveKind, string> = {
   idea: "Idea", decision: "Decisión", question: "Pregunta", task: "Tarea", error: "Error", lesson: "Conocimiento",
 };
 
-/** What the server answers when something with that title is already saved. */
-export const DUPLICATE_ERROR = "something with that title already exists";
-
-export function fetchMessages(projectId: string, session: string): Promise<Transcript> {
-  return apiGet<Transcript>(`/api/v1/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(session)}/messages`);
-}
-
-export interface BlockToSave {
-  kind: SaveKind;
-  title: string;
-  content: string;
-  projectId: string;
-  session: string;
-  /** `<message id>#<block n>` of the first block taken. */
-  message: string;
-  occurredAt: string | null;
-}
-
-export function saveBlock(b: BlockToSave): Promise<Entity & { tied?: boolean }> {
-  return apiPost("/api/v1/entities", {
-    kind: b.kind, title: b.title, content: b.content, project_id: b.projectId,
-    session: b.session, message: b.message,
-    ...(b.occurredAt ? { occurred_at: b.occurredAt } : {}),
-  });
+/** A page of the conversation; the newest one when `page` is left out. */
+export function fetchMessages(projectId: string, session: string, page?: number): Promise<MessagePage> {
+  return apiGet<MessagePage>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(session)}/messages`,
+    page === undefined ? undefined : { page },
+  );
 }

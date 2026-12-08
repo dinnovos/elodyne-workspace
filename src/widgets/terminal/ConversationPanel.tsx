@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { SavedCards } from "./SavedCards";
-import { TranscriptTab } from "./TranscriptTab";
+import { ConversationReader } from "./ConversationReader";
 import type { TerminalConversation } from "./useTerminalConversation";
 import "../semantic-colors.css";
 import "../conversations/ConversationsWidget.css";
@@ -23,7 +23,7 @@ export function ConversationPanel({ conversation, projectId, width }: { conversa
       </div>
       {tab === "saved" || !projectId
         ? <SavedCards entityId={conversation.entity_id} />
-        : <TranscriptTab projectId={projectId} conversation={conversation} />}
+        : <ConversationReader projectId={projectId} conversation={conversation} />}
     </aside>
   );
 }

@@ -281,13 +281,29 @@ carries `ELODYNE_TERMINAL=<widget id>`; the SessionStart hook sends it back
 which conversations ran in which shell, and `GET /api/v1/terminal/sessions/{id}/conversations`
 (newest first, with their entities) feeds the terminal's side panel — a `data.changed` for the
 resource `terminal` says one was learned. Nothing is guessed from folders or times; an unknown
-or malformed key is ignored. The panel's second tab shows the conversation's messages as blocks (paragraph, list item,
-heading, code) read from `GET /api/v1/projects/{id}/conversations/{session}/messages` (last 4 MiB,
-newest 300, only text), and saves a block through `POST /api/v1/entities` with `session`, `message`
-(`<record>#<n>`) and `occurred_at`: it is tied to the conversation and shown as saved. Text is never HTML. The first tab shows what was saved as cards grouped by kind; a card opens the item in a modal
+or malformed key is ignored. The panel's second tab (`ConversationReader`) reads the conversation like a chat: the
+person's messages as bubbles, Claude's as markdown, days, folded actions and compaction marks, from
+`GET /api/v1/projects/{id}/conversations/{session}/messages?page=` (pages of 40 from Elodyne's own copy,
+`GET …/messages/search?q=` searches it). It opens at the newest page and follows what Claude adds (a poll fills in any
+page it skipped); "Ver mensajes anteriores" at the top puts the previous page above without moving the screen, and a ↓
+button with the count of new messages goes back to the end. Selecting text offers the selection toolbar, which saves it
+through `POST /api/v1/entities` with `session`, tied to the conversation. Text is never HTML. The first tab shows what was
+saved as compact rows grouped by kind (decisions first, groups fold); a row opens the item in a modal
 that reads its markdown and can reword it (title, summary, text, state) through `PATCH /api/v1/entities/{id}`.
 The panel's width is dragged by its edge or moved with the arrow keys and remembered (`usePanelWidth`). The server refreshes an Elodyne hook an earlier version installed
 (same port only) when it starts.
+
+### Copy of the conversations
+
+Claude Code compacts a conversation (what it remembers shrinks), may delete old files, and a file
+can weigh hundreds of megabytes. Elodyne keeps its own copy of what was said (`transcripts.rs`,
+`TranscriptStore`): what the person typed, what Claude answered, a mark where it compacted, and one
+line per action (its name and the file, never the content or the command). Tool output, thinking
+and side conversations are not kept. The file is read in batches from where the last copy stopped
+(`transcript_state`), so a 900 MB conversation takes seconds once and milliseconds afterwards; asking
+for the messages, or listing the project's conversations, brings the copy up to date (one run per
+conversation at a time). Searching reads the conversation's rows and compares them in Rust: a
+full-text index made storing it 12 times slower. `admin/reset` wipes the copy.
 
 ### Widget types
 

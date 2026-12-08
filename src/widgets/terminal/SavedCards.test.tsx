@@ -9,7 +9,7 @@ vi.mock("../history/api", async importOriginal => {
 import * as api from "../history/api";
 import { entity } from "../history/fixtures";
 import { flush } from "../history/testing";
-import { SavedCards } from "./SavedCards";
+import { SavedCards, shortWhen } from "./SavedCards";
 
 const fetchConnections = vi.mocked(api.fetchConnections);
 const fetchDetail = vi.mocked(api.fetchDetail);
@@ -49,6 +49,30 @@ async function openCard() {
 }
 
 describe("the saved items as cards", () => {
+  it("puts decisions first, folds a group away and marks what is not confirmed", async () => {
+    const question = entity("q1", "¿Cuenta el supervisor?", "2026-12-05T15:00:00Z", { kind: "question", confirmation: "suggested" });
+    fetchConnections.mockResolvedValue({
+      entity: entity("entity:a", "x", null), truncated: false,
+      connections: [question, saved].map((other, i) => ({ relation: "came_from", direction: "incoming" as const, confirmation: "confirmed", ref: `r${i}`, other, commit: null })),
+    });
+    render(<SavedCards entityId="entity:a" />);
+    await flush();
+    const heads = screen.getAllByRole("button", { expanded: true });
+    expect(heads.map(h => h.textContent)).toEqual(["Decisión1", "Pregunta1"]);
+    expect(screen.getByRole("button", { name: /Cuenta el supervisor/ }).textContent).toContain("sin confirmar");
+    fireEvent.click(heads[1]);
+    expect(heads[1].getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: /Cuenta el supervisor/ })).toBeNull();
+    screen.getByRole("button", { name: /Usar puntaje ponderado/ });
+    vi.useRealTimers();
+  });
+
+  it("says when in few characters: the time today, the day otherwise, nothing without a date", () => {
+    expect(shortWhen(entity("a", "x", "2026-12-06T15:30:00Z"), "2026-12-06")).toBe("10:30");
+    expect(shortWhen(entity("a", "x", "2026-12-04T15:30:00Z"), "2026-12-06")).toBe("4 dic");
+    expect(shortWhen(entity("a", "x", null), "2026-12-06")).toBe("");
+  });
+
   it("shows a card with its title, summary and date, and opens the whole item in a modal", async () => {
     render(<SavedCards entityId="entity:a" />);
     await flush();
