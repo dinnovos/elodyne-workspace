@@ -281,12 +281,16 @@ carries `ELODYNE_TERMINAL=<widget id>`; the SessionStart hook sends it back
 which conversations ran in which shell, and `GET /api/v1/terminal/sessions/{id}/conversations`
 (newest first, with their entities) feeds the terminal's side panel — a `data.changed` for the
 resource `terminal` says one was learned. Nothing is guessed from folders or times; an unknown
-or malformed key is ignored. The panel's second tab (`ConversationReader`) reads the conversation like a chat: the
+or malformed key is ignored. The panel is two real tabs (`ConversationPanel`: a strip across the panel, the open one underlined, arrow keys move between them; the content is its tab panel). The second tab (`ConversationReader`) reads the conversation like a chat: the
 person's messages as bubbles, Claude's as markdown, days, folded actions and compaction marks, from
 `GET /api/v1/projects/{id}/conversations/{session}/messages?page=` (pages of 40 from Elodyne's own copy,
 `GET …/messages/search?q=` searches it). It opens at the newest page and follows what Claude adds (a poll fills in any
 page it skipped); "Ver mensajes anteriores" at the top puts the previous page above without moving the screen, and a ↓
-button with the count of new messages goes back to the end. Selecting text offers the selection toolbar, which saves it
+button with the count of new messages goes back to the end. A search box (Ctrl+F anywhere in the panel opens the tab and
+puts the cursor in it; `ReaderSearch.tsx`) calls `…/messages/search` (30 results, `truncated` when there were more) and lists
+the messages with the matched words marked; picking one loads its page and the neighbours, scrolls to it and marks it. From
+there the reader is "detached": the poll only updates the count, "Ver mensajes siguientes" loads what follows, and "Ir al
+final" starts over from the end. Selecting text offers the selection toolbar, which saves it
 through `POST /api/v1/entities` with `session`, tied to the conversation. Text is never HTML. The first tab shows what was
 saved as compact rows: what is open grouped by kind (decisions first, groups fold), what was attended to (status `done`)
 struck through in its own folded group, what was archived only on request (`connections?archived=true`). A row, or the

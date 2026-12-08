@@ -714,16 +714,19 @@ pub async fn search_messages(
         return response;
     }
     let text = query.q.unwrap_or_default();
-    match state.transcripts.search(&state.user_id, &project_id, &session_id, &text, SEARCH_RESULTS).await {
+    // One more than is shown, to know whether there were more.
+    match state.transcripts.search(&state.user_id, &project_id, &session_id, &text, SEARCH_RESULTS + 1).await {
         Ok(hits) => {
+            let truncated = hits.len() > SEARCH_RESULTS;
             let items: Vec<_> = hits
                 .into_iter()
+                .take(SEARCH_RESULTS)
                 .map(|m| serde_json::json!({
                     "seq": m.seq, "id": m.uid, "role": m.role, "at": m.at,
                     "snippet": snippet(&m.text, &text), "page": m.seq / PAGE_SIZE as u64,
                 }))
                 .collect();
-            Json(serde_json::json!({ "items": items })).into_response()
+            Json(serde_json::json!({ "items": items, "truncated": truncated })).into_response()
         }
         Err(MemoryError::Invalid(why)) => json_error(StatusCode::UNPROCESSABLE_ENTITY, &why),
         Err(e) => internal("searching a conversation failed", &e),

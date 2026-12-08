@@ -3,6 +3,9 @@
 // it opens at the end, follows what Claude adds, and reaching the top offers the earlier messages
 // without moving what is on screen. What it shows is Elodyne's own copy, so it reads whole even when
 // Claude Code has compacted, forgotten or deleted its file.
+// Searching it (Ctrl+F anywhere in the panel) lists the messages that have the words; picking one loads the page it is on
+// (with its neighbours), takes the reader there and marks it. Until the person goes back to the end,
+// the reader stays on that part and stops following what Claude adds.
 // Selecting a piece of text offers to keep it (as a note or any kind of memory), like the terminal does.
 // All text: nothing here is HTML.
 
@@ -11,7 +14,8 @@ import { ArrowDown } from "lucide-react";
 import { dayLabel, localDay, localTime } from "../history/format";
 import { RichText } from "./RichText";
 import { SelectionToolbar } from "./SelectionToolbar";
-import { fetchMessages, type CopyStatus, type Message } from "./transcriptApi";
+import { MIN_QUERY_CHARS, SearchBox, SearchResultsPanel, useMessageSearch } from "./ReaderSearch";
+import { fetchMessages, type CopyStatus, type Message, type MessageHit } from "./transcriptApi";
 import type { SelectionAnchor } from "./useTerminal";
 import type { TerminalConversation } from "./useTerminalConversation";
 
@@ -28,6 +32,8 @@ const ACTIONS_PREVIEW = 4;
 /** Pages a poll fills in when Claude added more than a page since the last one; past it, it starts
  *  over from the newest page (the earlier ones are still there behind "Ver mensajes anteriores"). */
 const MAX_GAP_PAGES = 5;
+/** How long the message a search took the reader to stays marked. */
+const HIT_MARK_MS = 2200;
 
 type Entry =
   | { type: "day"; key: string; label: string }
@@ -116,7 +122,7 @@ const EntryView = memo(function EntryView({ entry }: { entry: Entry }) {
   const time = message.at ? localTime(message.at) : "";
   if (entry.type === "compact") {
     return (
-      <details className="rd-compact">
+      <details className="rd-compact" data-seq={message.seq}>
         <summary>Claude compactó la conversación aquí{time ? ` · ${time}` : ""}</summary>
         <RichText text={message.text} />
       </details>
@@ -125,7 +131,7 @@ const EntryView = memo(function EntryView({ entry }: { entry: Entry }) {
   if (entry.type === "actions") {
     const lines = message.text.split("\n");
     return (
-      <details className="rd-actions">
+      <details className="rd-actions" data-seq={message.seq}>
         <summary>{actionsSummary(lines)}</summary>
         <ul>{lines.map((line, i) => <li key={i}>{line}</li>)}</ul>
       </details>
@@ -133,7 +139,7 @@ const EntryView = memo(function EntryView({ entry }: { entry: Entry }) {
   }
   const mine = message.role === "user";
   return (
-    <article className={`rd-message ${mine ? "rd-user" : "rd-claude"}${entry.header ? " rd-first" : ""}`}>
+    <article className={`rd-message ${mine ? "rd-user" : "rd-claude"}${entry.header ? " rd-first" : ""}`} data-seq={message.seq}>
       {entry.header && <header className="rd-who">{mine ? "Tú" : "Claude"}{time ? <span className="rd-time">{time}</span> : null}</header>}
       <RichText text={message.text} />
       {message.cut && <p className="cv-muted rd-cut">Mensaje muy largo: se muestra solo el principio.</p>}
@@ -141,7 +147,10 @@ const EntryView = memo(function EntryView({ entry }: { entry: Entry }) {
   );
 }, (before, after) => sameEntry(before.entry, after.entry));
 
-export function ConversationReader({ projectId, conversation }: { projectId: string; conversation: TerminalConversation }) {
+/** `focusSearch`: a number that goes up each time the person asks for the search box (Ctrl+F). */
+export function ConversationReader({ projectId, conversation, focusSearch = 0 }: {
+  projectId: string; conversation: TerminalConversation; focusSearch?: number;
+}) {
   const session = conversation.session_id;
   const [items, setItems] = useState<Message[]>([]);
   /** Null until the first answer arrives. */
@@ -156,8 +165,27 @@ export function ConversationReader({ projectId, conversation }: { projectId: str
   const [seenSeq, setSeenSeq] = useState<number | null>(null);
   const [fontPx, setFontPx] = useState(storedFont);
   const [selection, setSelection] = useState<{ text: string; anchor: SelectionAnchor } | null>(null);
+  /** Showing a part found by a search, not the end: what Claude adds is not followed. */
+  const [detached, setDetached] = useState(false);
+  const [loadingNewer, setLoadingNewer] = useState(false);
+  /** Why going to a message, or to what came after it, failed. */
+  const [jumpError, setJumpError] = useState<string | null>(null);
+  /** The list of results is showing over the conversation. */
+  const [resultsOpen, setResultsOpen] = useState(false);
+  /** Changes to start over from the end of the conversation. */
+  const [reload, setReload] = useState(0);
+  const search = useMessageSearch(projectId, session);
 
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const detachedRef = useRef(false);
+  /** The newest page loaded while detached. */
+  const newestPageRef = useRef(0);
+  /** Pages the conversation has, as of the last answer. */
+  const pagesRef = useRef(1);
+  /** The message to scroll to once it is drawn. */
+  const pendingSeq = useRef<number | null>(null);
   const itemsRef = useRef<Message[]>([]);
   const oldestRef = useRef(0);
   const following = useRef(true);
@@ -179,7 +207,9 @@ export function ConversationReader({ projectId, conversation }: { projectId: str
     itemsRef.current = [];
     oldestRef.current = 0;
     following.current = true;
-    setItems([]); setStatus(null); setError(null); setOldest(0); setOlderError(null); setAtEnd(true); setSeenSeq(null);
+    detachedRef.current = false;
+    pendingSeq.current = null;
+    setItems([]); setStatus(null); setError(null); setOldest(0); setOlderError(null); setAtEnd(true); setSeenSeq(null); setDetached(false); setJumpError(null);
 
     const current = (call: number) => alive && generation.current === mine && call === sequence;
     const load = async () => {
@@ -187,7 +217,15 @@ export function ConversationReader({ projectId, conversation }: { projectId: str
       try {
         const newest = await fetchMessages(projectId, session);
         if (!current(call)) return;
+        pagesRef.current = newest.pages;
         const known = itemsRef.current;
+        if (detachedRef.current) {
+          // Showing a part found by a search: only the count moves.
+          setStatus(prev => (prev && prev.total === newest.total && prev.copy.state === newest.copy.state && prev.copy.done === newest.copy.done
+            ? prev : { total: newest.total, copy: newest.copy }));
+          setError(null);
+          return;
+        }
         const last = known[known.length - 1];
         // Nothing yet, or the copy is shorter than what is shown (it was wiped): start from the end.
         let restart = !last || newest.total <= last.seq;
@@ -223,7 +261,7 @@ export function ConversationReader({ projectId, conversation }: { projectId: str
     void load();
     const timer = window.setInterval(() => void load(), POLL_MS);
     return () => { alive = false; window.clearInterval(timer); };
-  }, [projectId, session]);
+  }, [projectId, session, reload]);
 
   const loadOlder = async () => {
     const page = oldestRef.current - 1;
@@ -246,19 +284,102 @@ export function ConversationReader({ projectId, conversation }: { projectId: str
     }
   };
 
+  /** Takes the list to a message that is drawn and marks it for a moment. False when it is not there. */
+  const scrollToSeq = (seq: number): boolean => {
+    const target = listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+    if (!target) return false;
+    following.current = false;
+    target.scrollIntoView?.({ block: "center" });
+    target.classList.add("rd-hit");
+    window.setTimeout(() => target.classList.remove("rd-hit"), HIT_MARK_MS);
+    return true;
+  };
+
+  /** Back to the end of the conversation, following it again. */
+  const goLive = () => {
+    setResultsOpen(false);
+    setReload(k => k + 1);
+  };
+
+  /** A search result was picked: show that message, loading the page it is on and its neighbours. */
+  const goTo = async (hit: MessageHit) => {
+    setResultsOpen(false);
+    setJumpError(null);
+    if (itemsRef.current.some(m => m.seq === hit.seq)) {
+      scrollToSeq(hit.seq);
+      return;
+    }
+    const mine = generation.current;
+    const first = Math.max(0, hit.page - 1);
+    const last = Math.min(hit.page + 1, Math.max(0, pagesRef.current - 1));
+    try {
+      const pages = await Promise.all(Array.from({ length: last - first + 1 }, (_, i) => fetchMessages(projectId, session, first + i)));
+      if (generation.current !== mine) return;
+      const reachesEnd = last >= pagesRef.current - 1;
+      detachedRef.current = !reachesEnd;
+      setDetached(!reachesEnd);
+      following.current = false;
+      pendingSeq.current = hit.seq;
+      newestPageRef.current = last;
+      oldestRef.current = first;
+      keepFrom.current = null;
+      show(mergeMessages([], pages.flatMap(p => p.items)));
+      setOldest(first);
+      setOlderError(null);
+    } catch (e) {
+      if (generation.current === mine) setJumpError(`No pude ir a ese mensaje: ${errorText(e)}`);
+    }
+  };
+
+  /** While showing a part found by a search: the page after the newest one shown. */
+  const loadNewer = async () => {
+    const page = newestPageRef.current + 1;
+    if (page > pagesRef.current - 1 || loadingNewer) return;
+    const mine = generation.current;
+    setLoadingNewer(true);
+    setJumpError(null);
+    try {
+      const newer = await fetchMessages(projectId, session, page);
+      if (generation.current !== mine) return;
+      show(mergeMessages(itemsRef.current, newer.items));
+      newestPageRef.current = page;
+      if (page >= pagesRef.current - 1) {
+        detachedRef.current = false;
+        setDetached(false);
+      }
+    } catch (e) {
+      if (generation.current === mine) setJumpError(`No pude traer los mensajes siguientes: ${errorText(e)}`);
+    } finally {
+      if (generation.current === mine) setLoadingNewer(false);
+    }
+  };
+
   // Earlier messages went above: keep what was on screen where it was. Otherwise, while the person
   // is at the end, what Claude adds stays in view.
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!list) return;
     const kept = keepFrom.current;
-    if (kept) {
+    if (pendingSeq.current !== null && scrollToSeq(pendingSeq.current)) {
+      pendingSeq.current = null;
+    } else if (kept) {
       keepFrom.current = null;
       list.scrollTop = kept.top + (list.scrollHeight - kept.height);
-    } else if (following.current) {
+    } else if (following.current && !detachedRef.current) {
       list.scrollTop = list.scrollHeight;
     }
   }, [items, oldest]);
+
+  // The search box was asked for. It exists once the first page has arrived.
+  const askedFor = useRef(0);
+  const ready = status !== null;
+  useEffect(() => {
+    if (!ready || focusSearch === askedFor.current) return;
+    askedFor.current = focusSearch;
+    setResultsOpen(true);
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [focusSearch, ready]);
 
   const entries = useMemo(() => entriesOf(items), [items]);
 
@@ -314,6 +435,17 @@ export function ConversationReader({ projectId, conversation }: { projectId: str
           <button type="button" aria-label="Letra más grande" disabled={fontPx >= FONT_MAX_PX} onClick={() => changeFont(1)}>A+</button>
         </span>
       </div>
+      <SearchBox
+        search={search} inputRef={inputRef}
+        onOpen={() => setResultsOpen(true)}
+        onClose={() => { if (!resultsOpen) return false; setResultsOpen(false); return true; }}
+        onSubmit={() => {
+          const first = search.state.status === "done" ? search.state.results.items[0] : undefined;
+          if (first) void goTo(first);
+        }}
+        onDown={() => resultsRef.current?.querySelector<HTMLElement>(".rd-found")?.focus()}
+      />
+      {jumpError && <p className="cv-error" role="alert">{jumpError}</p>}
       {copying && (
         <p className="cv-muted rd-status" role="status">
           Copiando la conversación{status.copy.total ? ` · ${Math.floor(((status.copy.done ?? 0) / status.copy.total) * 100)} %` : ""}…
@@ -331,14 +463,30 @@ export function ConversationReader({ projectId, conversation }: { projectId: str
           ) : items.length > 0 && <p className="rd-start">Inicio de la conversación</p>}
           {entries.length === 0 && !copying && <p className="cv-muted">Esta conversación todavía no tiene mensajes.</p>}
           {entries.map(entry => <EntryView key={entry.key} entry={entry} />)}
+          {detached && (
+            <div className="rd-older rd-newer">
+              <button type="button" disabled={loadingNewer} onClick={() => void loadNewer()}>
+                {loadingNewer ? "Cargando…" : "Ver mensajes siguientes"}
+              </button>
+            </div>
+          )}
         </div>
-        {!atEnd && (
+        {resultsOpen && [...search.query.trim()].length >= MIN_QUERY_CHARS && (
+          <SearchResultsPanel search={search} onPick={hit => void goTo(hit)} listRef={resultsRef} />
+        )}
+        {!atEnd && !detached && !resultsOpen && (
           <button type="button" className="rd-jump" onClick={goToEnd} aria-label={unseen > 0 ? `Ir al final · ${unseen} nuevos` : "Ir al final"}>
             <ArrowDown size={16} aria-hidden="true" />
             {unseen > 0 && <span className="rd-unseen">{unseen}</span>}
           </button>
         )}
       </div>
+      {detached && (
+        <div className="rd-detached" role="status">
+          <span>Estás en un punto anterior de la conversación.</span>
+          <button type="button" onClick={goLive}>Ir al final</button>
+        </div>
+      )}
       {selection && (
         <SelectionToolbar
           text={selection.text}

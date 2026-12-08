@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./transcriptApi", async importOriginal => {
   const real = await importOriginal<typeof import("./transcriptApi")>();
-  return { ...real, fetchMessages: vi.fn() };
+  return { ...real, fetchMessages: vi.fn(), searchMessages: vi.fn() };
 });
 vi.mock("./SelectionToolbar", () => ({
   SelectionToolbar: (props: { text: string; session?: string | null; onDismiss: () => void }) => (
@@ -12,10 +12,12 @@ vi.mock("./SelectionToolbar", () => ({
 }));
 
 import { advance, flush } from "../history/testing";
+import { SEARCH_DEBOUNCE_MS } from "./ReaderSearch";
 import * as api from "./transcriptApi";
 import { ConversationReader, FONT_DEFAULT_PX, FONT_MAX_PX, FONT_STORAGE_KEY, entriesOf, mergeMessages } from "./ConversationReader";
 
 const fetchMessages = vi.mocked(api.fetchMessages);
+const searchMessages = vi.mocked(api.searchMessages);
 const conversation = { session_id: "s", entity_id: "entity:a", title: "T" };
 
 let seq = 0;
@@ -30,6 +32,7 @@ beforeEach(() => {
   seq = 0;
   window.localStorage.clear();
   fetchMessages.mockReset().mockResolvedValue(page([message({ text: "hola" })]));
+  searchMessages.mockReset();
 });
 
 async function open() {
@@ -269,6 +272,138 @@ describe("a conversation of many pages", () => {
     fetchMessages.mockResolvedValue(page([]));
     await open();
     screen.getByText("Esta conversación todavía no tiene mensajes.");
+    vi.useRealTimers();
+  });
+});
+
+describe("searching the conversation", () => {
+  const PAGE = 40;
+  const PAGES = 3;
+  /** A conversation of three pages whose messages say what their number is. */
+  const pageOf = (n: number): api.MessagePage => ({
+    items: Array.from({ length: PAGE }, (_, i) => message({ seq: n * PAGE + i, id: `m${n * PAGE + i}`, text: `mensaje ${n * PAGE + i}`, at: "2026-12-06T15:30:00Z" })),
+    total: PAGE * PAGES, page: n, pages: PAGES, page_size: PAGE, copy: { state: "ready" },
+  });
+  const hit = (seq: number, snippet = `mensaje ${seq}`): api.MessageHit =>
+    ({ seq, id: `m${seq}`, role: "assistant", at: "2026-12-06T15:30:00Z", snippet, page: Math.floor(seq / PAGE) });
+
+  beforeEach(() => {
+    fetchMessages.mockImplementation(async (_project, _session, n) => pageOf(n ?? PAGES - 1));
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  async function search(text: string, results: api.MessageHit[], truncated = false) {
+    searchMessages.mockResolvedValue({ items: results, truncated });
+    fireEvent.change(screen.getByLabelText("Buscar en la conversación"), { target: { value: text } });
+    await advance(SEARCH_DEBOUNCE_MS);
+  }
+
+  it("lists the messages that have the words, with the words marked, and says when there were more", async () => {
+    await open();
+    await search("MENSAJE", [hit(100, "un mensaje largo"), hit(5)], true);
+    expect(searchMessages).toHaveBeenCalledWith("p1", "s", "MENSAJE");
+    expect(screen.getAllByRole("button", { name: /mensaje/i }).filter(b => b.className === "rd-found")).toHaveLength(2);
+    expect([...document.querySelectorAll(".rd-found mark")].map(m => m.textContent)).toEqual(["mensaje", "mensaje"]);
+    screen.getByText(/2 resultados · los más relevantes/);
+    vi.useRealTimers();
+  });
+
+  it("asks nothing for a single character, and says so when nothing matches", async () => {
+    await open();
+    fireEvent.change(screen.getByLabelText("Buscar en la conversación"), { target: { value: "a" } });
+    await advance(SEARCH_DEBOUNCE_MS);
+    expect(searchMessages).not.toHaveBeenCalled();
+    await search("zzz", []);
+    screen.getByText("Ningún mensaje tiene «zzz».");
+    vi.useRealTimers();
+  });
+
+  it("takes the reader to a message that is already there and marks it", async () => {
+    await open();
+    await search("mensaje", [hit(100)]);
+    fireEvent.click(document.querySelector(".rd-found") as HTMLElement);
+    await flush();
+    const target = document.querySelector('[data-seq="100"]') as HTMLElement;
+    expect(target.classList.contains("rd-hit")).toBe(true);
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    expect(document.querySelector(".rd-results")).toBeNull();
+    expect(document.querySelector(".rd-detached")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("loads the page of a far message and its neighbours, stays there while Claude writes, and goes back to the end", async () => {
+    await open();
+    await search("mensaje", [hit(5)]);
+    fetchMessages.mockClear();
+    fireEvent.click(document.querySelector(".rd-found") as HTMLElement);
+    await flush();
+    expect(fetchMessages.mock.calls.map(c => c[2]).sort()).toEqual([0, 1]);
+    expect(document.querySelector('[data-seq="5"]')?.classList.contains("rd-hit")).toBe(true);
+    expect(document.querySelector('[data-seq="100"]')).toBeNull();
+    screen.getByText("Estás en un punto anterior de la conversación.");
+
+    await advance(10_000); // the poll runs: it must not drag the reader back to the end
+    expect(document.querySelector('[data-seq="5"]')).not.toBeNull();
+    expect(document.querySelector('[data-seq="100"]')).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ir al final" }));
+    await flush();
+    expect(document.querySelector('[data-seq="100"]')).not.toBeNull();
+    expect(document.querySelector('[data-seq="5"]')).toBeNull();
+    expect(document.querySelector(".rd-detached")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("goes on to what came after, and stops being apart once it reaches the end", async () => {
+    await open();
+    await search("mensaje", [hit(5)]);
+    fireEvent.click(document.querySelector(".rd-found") as HTMLElement);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Ver mensajes siguientes" }));
+    await flush();
+    expect(document.querySelector('[data-seq="100"]')).not.toBeNull();
+    expect(document.querySelector(".rd-detached")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ver mensajes siguientes" })).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("puts the cursor in the search box when it is asked for, once the conversation has arrived, and not again on its own", async () => {
+    const view = render(<ConversationReader projectId="p1" conversation={conversation} focusSearch={1} />);
+    await flush();
+    const input = screen.getByLabelText("Buscar en la conversación");
+    expect(document.activeElement).toBe(input);
+    (input as HTMLInputElement).blur();
+    await advance(10_000); // the poll runs again
+    expect(document.activeElement).not.toBe(input);
+    view.rerender(<ConversationReader projectId="p1" conversation={conversation} focusSearch={2} />);
+    expect(document.activeElement).toBe(input);
+    vi.useRealTimers();
+  });
+
+  it("says why it could not go to a message", async () => {
+    await open();
+    await search("mensaje", [hit(5)]);
+    fetchMessages.mockRejectedValue(new Error("sin red"));
+    fireEvent.click(document.querySelector(".rd-found") as HTMLElement);
+    await flush();
+    expect(screen.getByRole("alert").textContent).toContain("No pude ir a ese mensaje: sin red");
+    expect(document.querySelector(".rd-detached")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("Esc hides the results and then clears the search; Enter takes the first", async () => {
+    await open();
+    const input = screen.getByLabelText("Buscar en la conversación") as HTMLInputElement;
+    await search("mensaje", [hit(100), hit(5)]);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(document.querySelector(".rd-results")).toBeNull();
+    expect(input.value).toBe("mensaje");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(input.value).toBe("");
+    await search("mensaje", [hit(100), hit(5)]);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(document.querySelector('[data-seq="100"]')?.classList.contains("rd-hit")).toBe(true);
     vi.useRealTimers();
   });
 });

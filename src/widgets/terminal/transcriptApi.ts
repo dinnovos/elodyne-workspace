@@ -32,6 +32,26 @@ export interface MessagePage {
   copy: CopyStatus;
 }
 
+/** A message that matches a search, with the words around the match. */
+export interface MessageHit {
+  seq: number;
+  id: string;
+  role: "user" | "assistant";
+  at: string | null;
+  snippet: string;
+  /** The page it is on (pages of `page_size`, from 0). */
+  page: number;
+}
+
+export interface SearchResults {
+  items: MessageHit[];
+  /** There were more matches than it shows. */
+  truncated: boolean;
+}
+
+/** Longest search text the server accepts. */
+export const SEARCH_MAX_CHARS = 200;
+
 export const SAVE_KINDS = ["idea", "decision", "question", "task", "error", "lesson"] as const;
 export type SaveKind = (typeof SAVE_KINDS)[number];
 
@@ -45,5 +65,13 @@ export function fetchMessages(projectId: string, session: string, page?: number)
   return apiGet<MessagePage>(
     `/api/v1/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(session)}/messages`,
     page === undefined ? undefined : { page },
+  );
+}
+
+/** The messages of the conversation that have every word of `text` (accents and case do not matter). */
+export function searchMessages(projectId: string, session: string, text: string): Promise<SearchResults> {
+  return apiGet<SearchResults>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(session)}/messages/search`,
+    { q: text },
   );
 }

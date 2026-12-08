@@ -1,7 +1,9 @@
 // The side panel of a terminal: what has come out of the conversation running in it (a tree that
-// stays current while Claude saves) and the conversation itself, to save its blocks. All text.
+// stays current while Claude saves) and the conversation itself, to read, search and save its
+// blocks. Two tabs: the strip runs across the panel and what the open tab holds sits under it.
+// All text.
 
-import { useState } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 import { SavedCards } from "./SavedCards";
 import { ConversationReader } from "./ConversationReader";
 import type { TerminalConversation } from "./useTerminalConversation";
@@ -11,22 +13,62 @@ import "../conversations/ConversationsWidget.css";
 
 type Tab = "saved" | "conversation";
 
+const TABS: { id: Tab; label: string }[] = [
+  { id: "saved", label: "Lo guardado" },
+  { id: "conversation", label: "Conversación" },
+];
+
 export function ConversationPanel({ conversation, projectId, width, retake }: {
   conversation: TerminalConversation; projectId: string | null; width: number; retake?: Retake;
 }) {
   const [tab, setTab] = useState<Tab>("saved");
+  /** Goes up each time Ctrl+F asks for the search box of the conversation. */
+  const [searchAsked, setSearchAsked] = useState(0);
+  const base = useId();
+  const strip = useRef<HTMLDivElement>(null);
+  // The conversation is only read from a project's copy of it.
+  const tabs = projectId ? TABS : TABS.slice(0, 1);
+  const shown = tabs.some(t => t.id === tab) ? tab : tabs[0].id;
+  const tabId = (id: Tab) => `${base}-tab-${id}`;
+  const paneId = `${base}-pane`;
+
+  /** Ctrl+F anywhere in the panel searches the conversation, not the page. */
+  const onPanelKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (!projectId || !(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== "f") return;
+    e.preventDefault();
+    setTab("conversation");
+    setSearchAsked(n => n + 1);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const at = tabs.findIndex(t => t.id === shown);
+    const to = e.key === "ArrowRight" ? (at + 1) % tabs.length
+      : e.key === "ArrowLeft" ? (at - 1 + tabs.length) % tabs.length
+      : e.key === "Home" ? 0
+      : e.key === "End" ? tabs.length - 1
+      : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    setTab(tabs[to].id);
+    strip.current?.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus();
+  };
+
   return (
-    <aside className={`cv-root tw-panel${tab === "conversation" && projectId ? " tw-panel-wide" : ""}`} style={{ flexBasis: width }} aria-label="Lo que salió de esta conversación">
+    <aside className={`cv-root tw-panel${shown === "conversation" ? " tw-panel-wide" : ""}`} style={{ flexBasis: width }} aria-label="Lo que salió de esta conversación" onKeyDown={onPanelKeyDown}>
       <h3 className="tw-panel-title" title={conversation.title}>{conversation.title}</h3>
-      <div className="tb-tabs" role="tablist">
-        <button type="button" role="tab" className="tw-panel-btn" aria-selected={tab === "saved"} aria-pressed={tab === "saved"} onClick={() => setTab("saved")}>Lo guardado</button>
-        {projectId && (
-          <button type="button" role="tab" className="tw-panel-btn" aria-selected={tab === "conversation"} aria-pressed={tab === "conversation"} onClick={() => setTab("conversation")}>Conversación</button>
-        )}
+      <div className="tb-tabs" role="tablist" ref={strip} onKeyDown={onKeyDown}>
+        {tabs.map(t => (
+          <button key={t.id} type="button" role="tab" id={tabId(t.id)} className="tb-tab" aria-selected={shown === t.id}
+            aria-controls={paneId} tabIndex={shown === t.id ? 0 : -1} onClick={() => setTab(t.id)}>
+            {t.label}
+          </button>
+        ))}
       </div>
-      {tab === "saved" || !projectId
-        ? <SavedCards entityId={conversation.entity_id} retake={retake} />
-        : <ConversationReader projectId={projectId} conversation={conversation} />}
+      <div className="tb-pane" role="tabpanel" id={paneId} aria-labelledby={tabId(shown)}>
+        {shown === "saved"
+          ? <SavedCards entityId={conversation.entity_id} retake={retake} />
+          : projectId && <ConversationReader projectId={projectId} conversation={conversation} focusSearch={searchAsked} />}
+      </div>
     </aside>
   );
 }

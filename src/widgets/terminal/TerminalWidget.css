@@ -348,11 +348,14 @@
 .tw-resizer { flex: 0 0 6px; margin: 0 -3px; z-index: 1; cursor: col-resize; touch-action: none; background: transparent; }
 .tw-resizer:hover, .tw-resizer--active, .tw-resizer:focus-visible { background: var(--border-strong); outline: none; }
 
-/* Two tabs as one segmented control */
-.tb-tabs { display: flex; padding: 2px; margin: 0 0 10px; gap: 2px; border-radius: 7px; background: var(--bg-surface); border: 1px solid var(--border-subtle, var(--border-default)); }
-.tb-tabs .tw-panel-btn { flex: 1 1 0; padding: 4px 8px; border: 0; border-radius: 5px; font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
-.tb-tabs .tw-panel-btn:hover { color: var(--text-primary); background: transparent; }
-.tb-tabs .tw-panel-btn[aria-pressed="true"] { background: var(--bg-raised); color: var(--text-primary); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 0 0 1px var(--border-default); }
+/* Tabs: a strip across the panel; the open one is underlined and what it holds sits under it */
+.tb-tabs { display: flex; gap: 2px; margin: 0 -12px 10px; padding: 0 12px; border-bottom: 1px solid var(--border-default); }
+.tb-tab { margin-bottom: -1px; padding: 7px 12px 8px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font: 500 12px var(--font-ui); cursor: pointer; transition: color 0.12s, border-color 0.12s; }
+.tb-tab:hover { color: var(--text-primary); }
+.tb-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); }
+.tb-tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: 4px; }
+.tb-pane { min-width: 0; }
+.tw-panel-wide .tb-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .tw-panel-btn:focus-visible, .sc-head:focus-visible, .sc-card:focus-visible, .rd-older button:focus-visible, .rd-jump:focus-visible, .rd-font button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 
 /* ── Saved items: grouped by kind, one compact row each ─────────────────────── */
@@ -472,6 +475,30 @@ textarea.em-input { font-family: var(--font-data, monospace); font-size: 12px; }
 .rd-font button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
 .rd-font button:disabled { opacity: 0.35; cursor: default; }
 .rd-status { flex: 0 0 auto; margin: 0; }
+/* Search: the box under the bar, and the results over the conversation (which stays where it was) */
+.rd-search { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-input, var(--bg-surface)); color: var(--text-muted); }
+.rd-search:focus-within { border-color: var(--border-focus); }
+.rd-search input { flex: 1 1 auto; min-width: 0; padding: 6px 0; border: 0; outline: 0; background: none; color: var(--text-primary); font: inherit; font-size: 12px; }
+.rd-search input::placeholder { color: var(--text-muted); }
+.rd-search-clear { display: inline-flex; padding: 3px; border: 0; border-radius: 4px; background: none; color: var(--text-secondary); cursor: pointer; }
+.rd-search-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
+.rd-search-clear:focus-visible, .rd-found:focus-visible, .rd-detached button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.rd-results { position: absolute; inset: 0; z-index: 2; overflow-y: auto; padding: 6px 6px 10px 0; background: linear-gradient(var(--bg-raised), var(--bg-raised)), var(--bg-void); }
+.rd-results ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.rd-results p { margin: 4px 2px 6px; }
+.rd-found { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
+.rd-found:hover, .rd-found:focus-visible { background: var(--bg-hover); }
+.rd-found-head { display: flex; align-items: baseline; gap: 6px; font-size: 11px; color: var(--text-muted); }
+.rd-found-who { font-weight: 600; color: var(--text-secondary); }
+.rd-found-text { font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.rd-found mark { padding: 0 1px; border-radius: 2px; background: var(--accent-border-soft, var(--bg-hover)); color: var(--text-primary); font-weight: 600; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 2px; }
+@keyframes rd-hit { from { background: var(--accent-border-soft, var(--bg-hover)); } to { background: transparent; } }
+.rd-hit { animation: rd-hit 2.2s ease-out; border-radius: 8px; }
+.rd-newer { padding-top: 8px; }
+.rd-detached { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 7px; background: var(--bg-surface); box-shadow: 0 0 0 1px var(--border-default); font-size: 11.5px; color: var(--text-secondary); }
+.rd-detached button { padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: 999px; background: none; color: var(--text-primary); font: inherit; font-size: 11.5px; cursor: pointer; }
+.rd-detached button:hover { background: var(--bg-hover); }
+@media (prefers-reduced-motion: reduce) { .rd-hit { animation: none; background: var(--accent-border-soft, var(--bg-hover)); } }
 .rd-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
 .rd-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 0 4px 10px 0; user-select: text; overflow-anchor: none; }
 .rd-older { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0 6px; }
