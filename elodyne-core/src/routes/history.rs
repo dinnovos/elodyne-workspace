@@ -629,8 +629,16 @@ pub async fn thread(State(state): State<AppState>, Query(q): Query<ThreadQuery>)
 // Connections
 // ---------------------------------------------------------------------------
 
-/// GET /api/v1/entities/{id}/connections
-pub async fn connections(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionsQuery {
+    /// Also what was archived (shown as such): the terminal's panel lets the person bring it back.
+    pub archived: Option<bool>,
+}
+
+/// GET /api/v1/entities/{id}/connections[?archived=true]
+pub async fn connections(State(state): State<AppState>, Path(id): Path<String>, Query(q): Query<ConnectionsQuery>) -> Response {
+    let with_archived = q.archived.unwrap_or(false);
     let uid = &state.user_id;
     let entity = match state.entities.get(uid, &id).await {
         Ok(Some(e)) => e,
@@ -673,7 +681,7 @@ pub async fn connections(State(state): State<AppState>, Path(id): Path<String>) 
         "confirmation": c.relation.confirmation,
         "commit": commit_of(&c.other_ref),
         "ref": c.other_ref,
-        "other": c.other.filter(|e| e.status != "archived").map(light),
+        "other": c.other.filter(|e| with_archived || e.status != "archived").map(light),
     })).collect();
     Json(serde_json::json!({
         "entity": light(entity),

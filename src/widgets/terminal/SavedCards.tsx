@@ -1,16 +1,23 @@
-// What came out of the conversation, as compact rows grouped by kind (decisions first). A group folds
-// away; a row opens the item in a modal.
+// What came out of the conversation, as compact rows. What is still open is grouped by kind (decisions
+// first); what was attended to goes, struck through, to a group of its own at the end; what was
+// archived only shows when asked. Each row closes in one click (or a key: D, A, Supr) with a way back,
+// and opens the item in a modal.
 
-import { useState, type CSSProperties } from "react";
-import { ChevronDown } from "lucide-react";
+import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Archive, ArchiveRestore, Check, ChevronDown, RotateCcw, Trash2 } from "lucide-react";
 import type { Entity } from "../history/api";
 import { dayLabel, kindColor, kindLabel, localDay, localTime } from "../history/format";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { EntityModal } from "./EntityModal";
 import { KindIcon } from "./kindIcons";
+import { useItemActions, type ItemActions } from "./useItemActions";
 
 /** What matters most to find again goes first; any other kind follows in the order it came. */
 const KIND_ORDER = ["decision", "task", "question", "error", "requirement", "idea", "lesson", "source"];
+const DONE_GROUP = "done";
+const ARCHIVED_GROUP = "archived";
+/** Attended to, or replaced by another one: closed, but still worth seeing. */
+const CLOSED = new Set(["done", "superseded"]);
 
 function rank(kind: string): number {
   const at = KIND_ORDER.indexOf(kind);
@@ -30,73 +37,157 @@ function instant(entity: Entity): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
+function ItemRow({ entity, status, actions, onOpen }: { entity: Entity; status: string; actions: ItemActions; onOpen: () => void }) {
+  const when = shortWhen(entity);
+  const closed = CLOSED.has(status);
+  const archived = status === "archived";
+  const toggleDone = () => actions.setStatus(entity, status === "done" ? "active" : "done");
+  const toggleArchive = () => actions.setStatus(entity, archived ? "active" : "archived");
+
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const key = e.key.toLowerCase();
+    if (key === "d") { e.preventDefault(); toggleDone(); }
+    else if (key === "a") { e.preventDefault(); toggleArchive(); }
+    else if (e.key === "Delete") { e.preventDefault(); actions.remove(entity); }
+  };
+
+  return (
+    <li className={`sc-row${closed ? " sc-closed" : ""}${archived ? " sc-archived" : ""}`}>
+      <button type="button" className="sc-card" title={entity.title} onClick={onOpen} onKeyDown={onKeyDown}
+        aria-keyshortcuts="D A Delete">
+        <span className="sc-title">{entity.title}</span>
+        {when && <time className="sc-when" dateTime={entity.occurred_at ?? undefined}>{when}</time>}
+        {entity.summary && <span className="sc-summary">{entity.summary}</span>}
+        {(entity.confirmation === "suggested" || status === "superseded") && (
+          <span className="sc-tags">
+            {entity.confirmation === "suggested" && <span className="sc-tag sc-doubt">sin confirmar</span>}
+            {status === "superseded" && <span className="sc-tag">reemplazada</span>}
+          </span>
+        )}
+      </button>
+      <span className="sc-actions">
+        <button type="button" className="sc-act" onClick={toggleDone}
+          aria-label={status === "done" ? `Reabrir «${entity.title}»` : `Marcar «${entity.title}» como atendido`}
+          title={status === "done" ? "Reabrir (D)" : "Marcar como atendido (D)"}>
+          {status === "done" ? <RotateCcw size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+        </button>
+        <button type="button" className="sc-act" onClick={toggleArchive}
+          aria-label={archived ? `Desarchivar «${entity.title}»` : `Archivar «${entity.title}»`}
+          title={archived ? "Desarchivar (A)" : "Archivar (A)"}>
+          {archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />}
+        </button>
+        <button type="button" className="sc-act sc-act-danger" onClick={() => actions.remove(entity)}
+          aria-label={`Eliminar «${entity.title}»`} title="Eliminar (Supr)">
+          <Trash2 size={14} aria-hidden="true" />
+        </button>
+      </span>
+    </li>
+  );
+}
+
+function Group({ id, label, icon, color, entities, folded, onToggle, children }: {
+  id: string; label: string; icon: ReactNode; color: string; entities: number;
+  folded: boolean; onToggle: () => void; children: ReactNode;
+}) {
+  return (
+    <section className="sc-group" style={{ "--sc-color": color } as CSSProperties} aria-label={label}>
+      <button type="button" className="sc-head" aria-expanded={!folded} aria-controls={id} onClick={onToggle}>
+        <span className="sc-badge" aria-hidden="true">{icon}</span>
+        <span className="sc-kind">{label}</span>
+        <span className="sc-count">{entities}</span>
+        <ChevronDown size={14} className="sc-chevron" aria-hidden="true" />
+      </button>
+      {!folded && <ul className="sc-list" id={id}>{children}</ul>}
+    </section>
+  );
+}
+
 export function SavedCards({ entityId }: { entityId: string }) {
-  const { items, error } = useConversationItems(entityId);
+  const { items, error } = useConversationItems(entityId, true);
+  const actions = useItemActions(items);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  /** The done group starts folded; the others open. */
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  const [showArchived, setShowArchived] = useState(false);
 
   if (error && !items) return <p className="cv-error">No pude leer lo que salió de esta conversación: {error}</p>;
   if (!items) return <p className="cv-muted">Cargando…</p>;
-  if (items.length === 0) {
-    return (
-      <div className="sc-empty">
-        <p>Todavía no se ha guardado nada que venga de esta conversación.</p>
-        <p className="cv-muted">Selecciona un texto en la terminal o en la pestaña Conversación para guardarlo.</p>
-      </div>
-    );
+
+  const visible = items.filter(entity => !actions.isHidden(entity.id));
+  const open = new Map<string, Entity[]>();
+  const closed: Entity[] = [];
+  const archived: Entity[] = [];
+  for (const entity of [...visible].sort((a, b) => instant(b) - instant(a))) {
+    const status = actions.statusOf(entity);
+    if (status === "archived") archived.push(entity);
+    else if (CLOSED.has(status)) closed.push(entity);
+    else open.set(entity.kind, [...(open.get(entity.kind) ?? []), entity]);
   }
+  const ordered = [...open.entries()].sort(([a], [b]) => rank(a) - rank(b));
+  const opened = visible.find(entity => entity.id === openId) ?? null;
 
-  const groups = new Map<string, Entity[]>();
-  for (const entity of items) groups.set(entity.kind, [...(groups.get(entity.kind) ?? []), entity]);
-  const ordered = [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b));
-  const open = items.find(entity => entity.id === openId) ?? null;
-
-  const toggle = (kind: string) => setFolded(prev => {
+  const isFolded = (group: string) => (group === DONE_GROUP) !== toggled.has(group);
+  const toggle = (group: string) => setToggled(prev => {
     const next = new Set(prev);
-    if (next.has(kind)) next.delete(kind); else next.add(kind);
+    if (next.has(group)) next.delete(group); else next.add(group);
     return next;
   });
+  const rows = (entities: Entity[]) => entities.map(entity => (
+    <ItemRow key={entity.id} entity={entity} status={actions.statusOf(entity)} actions={actions} onOpen={() => setOpenId(entity.id)} />
+  ));
+  const listId = (group: string) => `sc-${entityId}-${group}`;
 
   return (
     <div className="sc-root">
-      {ordered.map(([kind, entities]) => {
-        const expanded = !folded.has(kind);
-        const listId = `sc-${entityId}-${kind}`;
-        return (
-          <section key={kind} className="sc-group" style={{ "--sc-color": kindColor(kind) } as CSSProperties} aria-label={kindLabel(kind)}>
-            <button type="button" className="sc-head" aria-expanded={expanded} aria-controls={listId} onClick={() => toggle(kind)}>
-              <span className="sc-badge" aria-hidden="true"><KindIcon kind={kind} /></span>
-              <span className="sc-kind">{kindLabel(kind)}</span>
-              <span className="sc-count">{entities.length}</span>
-              <ChevronDown size={14} className="sc-chevron" aria-hidden="true" />
-            </button>
-            {expanded && (
-              <ul className="sc-list" id={listId}>
-                {[...entities].sort((a, b) => instant(b) - instant(a)).map(entity => {
-                  const when = shortWhen(entity);
-                  const retired = entity.status === "superseded" || entity.status === "archived";
-                  return (
-                    <li key={entity.id}>
-                      <button type="button" className={`sc-card${retired ? " sc-retired" : ""}`} title={entity.title} onClick={() => setOpenId(entity.id)}>
-                        <span className="sc-title">{entity.title}</span>
-                        {when && <time className="sc-when" dateTime={entity.occurred_at ?? undefined}>{when}</time>}
-                        {entity.summary && <span className="sc-summary">{entity.summary}</span>}
-                        {(entity.confirmation === "suggested" || retired) && (
-                          <span className="sc-tags">
-                            {entity.confirmation === "suggested" && <span className="sc-tag sc-doubt">sin confirmar</span>}
-                            {retired && <span className="sc-tag">{entity.status === "superseded" ? "reemplazada" : "archivada"}</span>}
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-        );
-      })}
-      {open && <EntityModal entity={open} onClose={() => setOpenId(null)} />}
+      {visible.length === 0 && (
+        <div className="sc-empty">
+          <p>Todavía no se ha guardado nada que venga de esta conversación.</p>
+          <p className="cv-muted">Selecciona un texto en la terminal o en la pestaña Conversación para guardarlo.</p>
+        </div>
+      )}
+      {visible.length > 0 && ordered.length === 0 && (
+        <p className="sc-clear"><Check size={14} aria-hidden="true" /> No queda nada abierto en esta conversación.</p>
+      )}
+      {ordered.map(([kind, entities]) => (
+        <Group key={kind} id={listId(kind)} label={kindLabel(kind)} icon={<KindIcon kind={kind} />} color={kindColor(kind)}
+          entities={entities.length} folded={isFolded(kind)} onToggle={() => toggle(kind)}>
+          {rows(entities)}
+        </Group>
+      ))}
+      {closed.length > 0 && (
+        <Group id={listId(DONE_GROUP)} label="Atendido" icon={<Check size={13} />} color="var(--hw-other)"
+          entities={closed.length} folded={isFolded(DONE_GROUP)} onToggle={() => toggle(DONE_GROUP)}>
+          {rows(closed)}
+        </Group>
+      )}
+      {archived.length > 0 && (showArchived ? (
+        <Group id={listId(ARCHIVED_GROUP)} label="Archivado" icon={<Archive size={13} />} color="var(--hw-other)"
+          entities={archived.length} folded={false} onToggle={() => setShowArchived(false)}>
+          {rows(archived)}
+        </Group>
+      ) : (
+        <button type="button" className="sc-more" onClick={() => setShowArchived(true)}>Mostrar archivados ({archived.length})</button>
+      ))}
+      {actions.toast && (
+        <div className={`sc-toast${actions.toast.error ? " sc-toast-error" : ""}`} role={actions.toast.error ? "alert" : "status"}>
+          <span>{actions.toast.text}</span>
+          {actions.toast.undo && <button type="button" onClick={actions.toast.undo}>Deshacer</button>}
+          <button type="button" className="sc-toast-close" aria-label="Cerrar aviso" onClick={actions.dismiss}>×</button>
+        </div>
+      )}
+      {opened && (
+        <EntityModal
+          entity={opened}
+          status={actions.statusOf(opened)}
+          onStatus={status => {
+            actions.setStatus(opened, status);
+            if (status !== "active") setOpenId(null);
+          }}
+          onDelete={() => { actions.remove(opened); setOpenId(null); }}
+          onClose={() => setOpenId(null)}
+        />
+      )}
     </div>
   );
 }

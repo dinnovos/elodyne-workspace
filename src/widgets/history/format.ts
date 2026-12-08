@@ -57,6 +57,7 @@ export function kindColor(kind: string | null | undefined): string {
 
 const STATUS_LABEL: Record<string, string> = {
   active: "activa",
+  done: "atendido",
   superseded: "reemplazada",
   archived: "archivada",
 };
@@ -70,7 +71,7 @@ export function statusLabel(entity: Entity): string | null {
 
 export function statusColor(label: string): string {
   if (["activa", "abierta", "abierto", "open", "todo", "in_progress"].includes(label)) return "var(--hw-active)";
-  if (["reemplazada", "archivada", "revocada"].includes(label)) return "var(--hw-other)";
+  if (["reemplazada", "archivada", "revocada", "atendido"].includes(label)) return "var(--hw-other)";
   return "var(--hw-info)";
 }
 

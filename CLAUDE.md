@@ -288,8 +288,13 @@ person's messages as bubbles, Claude's as markdown, days, folded actions and com
 page it skipped); "Ver mensajes anteriores" at the top puts the previous page above without moving the screen, and a ↓
 button with the count of new messages goes back to the end. Selecting text offers the selection toolbar, which saves it
 through `POST /api/v1/entities` with `session`, tied to the conversation. Text is never HTML. The first tab shows what was
-saved as compact rows grouped by kind (decisions first, groups fold); a row opens the item in a modal
-that reads its markdown and can reword it (title, summary, text, state) through `PATCH /api/v1/entities/{id}`.
+saved as compact rows: what is open grouped by kind (decisions first, groups fold), what was attended to (status `done`)
+struck through in its own folded group, what was archived only on request (`connections?archived=true`). A row, or the
+modal it opens, closes the item in one click or key (D attended to, A archive, Supr delete) with "Deshacer"
+(`useItemActions`): a status is sent at once and undone by sending the old one; a delete is only sent
+(`DELETE /api/v1/entities/{id}`) once the undo time is over or the panel closes. The modal reads as markdown and each part
+(title, summary, text) is edited where it is with a double click; Enter (Ctrl+Enter in a text) or leaving the field
+saves through `PATCH /api/v1/entities/{id}`, Esc cancels.
 The panel's width is dragged by its edge or moved with the arrow keys and remembered (`usePanelWidth`). The server refreshes an Elodyne hook an earlier version installed
 (same port only) when it starts.
 

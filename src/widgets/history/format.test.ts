@@ -99,6 +99,7 @@ describe("status", () => {
     expect(statusLabel(entity("a", "t", null, { kind: "task" }))).toBeNull();
     expect(statusLabel(entity("a", "t", null, { kind: "task", fields: { state: "todo" } }))).toBe("todo");
     expect(statusLabel(entity("a", "d", null, { status: "superseded" }))).toBe("reemplazada");
+    expect(statusLabel(entity("a", "q", null, { kind: "question", status: "done" }))).toBe("atendido");
   });
 });
 

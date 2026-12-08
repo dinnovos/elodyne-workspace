@@ -27,7 +27,7 @@ describe("the side panel of a terminal", () => {
     });
     render(<ConversationPanel width={360} projectId="p1" conversation={{ session_id: "s", entity_id: "entity:a", title: "Arreglar el login" }} />);
     await flush();
-    expect(fetchConnections).toHaveBeenCalledWith("entity:a");
+    expect(fetchConnections).toHaveBeenCalledWith("entity:a", true);
     screen.getByRole("heading", { name: "Arreglar el login" });
     expect(document.querySelector(".sc-root")?.textContent).toContain("Usar puntaje ponderado");
     vi.useRealTimers();

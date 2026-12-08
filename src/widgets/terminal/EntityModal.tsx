@@ -1,50 +1,82 @@
 // One saved item in full, over the terminal: its text as markdown, who saved it and when, its own
-// fields. It can be reworded here (title, summary, text, state); the kind never changes.
+// fields. It reads as a document and each part is edited where it is: a double click (or its pencil)
+// turns the title, the summary or the text into a field; Enter (Ctrl+Enter in a text) or leaving the
+// field saves, Esc cancels, and it reads as markdown again. From the top it is closed in one click or
+// key: attended to (D), archived (A) or deleted (Supr), each with a way back in the panel.
 // Esc leaves editing first, then closes. Focus stays inside and goes back to where it was.
 
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Pencil, X } from "lucide-react";
-import {
-  fetchContent, fetchDetail, updateEntity, type Entity, type EntityDetail, type EntityEdit,
-} from "../history/api";
+import { Archive, ArchiveRestore, Check, Copy, Pencil, RotateCcw, Trash2, X } from "lucide-react";
+import { fetchContent, fetchDetail, updateEntity, type Entity, type EntityDetail, type EntityEdit } from "../history/api";
 import { authorLabel } from "../history/Detail";
 import { entityDate, fieldLabel, fieldValue, kindColor, kindLabel } from "../history/format";
 import { KindIcon } from "./kindIcons";
 import { RichText } from "./RichText";
 
-const STATUSES: { value: string; label: string }[] = [
-  { value: "active", label: "Activa" },
-  { value: "superseded", label: "Reemplazada" },
-  { value: "archived", label: "Archivada" },
-];
 const FOCUSABLE = "button:not([disabled]), input, textarea, select, [tabindex]:not([tabindex='-1'])";
+const TITLE_MAX = 200;
+const SUMMARY_MAX = 2000;
+const CONTENT_MAX = 100_000;
+const MIN_ROWS = 3;
+const MAX_ROWS = 18;
+const COPIED_MS = 1500;
 
-interface Draft { title: string; summary: string; content: string; status: string }
+type Part = "title" | "summary" | "content";
 
-function draftOf(entity: Entity, content: string | null): Draft {
-  return { title: entity.title, summary: entity.summary, content: content ?? "", status: entity.status };
+const STATUS_NOTE: Record<string, string> = { done: "Atendido", archived: "Archivado", superseded: "Reemplazada" };
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }
 
-/** Only what the person changed, so nothing else is rewritten. */
-function changes(entity: Entity, content: string | null, draft: Draft): EntityEdit {
-  const edit: EntityEdit = {};
-  if (draft.title.trim() !== entity.title) edit.title = draft.title.trim();
-  if (draft.summary !== entity.summary) edit.summary = draft.summary;
-  if (draft.content !== (content ?? "")) edit.content = draft.content.trim() === "" ? null : draft.content;
-  if (draft.status !== entity.status) edit.status = draft.status;
-  return edit;
+/** The edit that saves `value` as `part`, or null when nothing changed. */
+export function editOf(part: Part, value: string, entity: Entity, content: string | null): EntityEdit | null {
+  if (part === "title") return value.trim() === entity.title ? null : { title: value.trim() };
+  if (part === "summary") return value.trim() === entity.summary.trim() ? null : { summary: value.trim() };
+  const text = value.trim() === "" ? null : value;
+  return text === content || (text === null && !content) ? null : { content: text };
 }
 
-export function EntityModal({ entity, onClose }: { entity: Entity; onClose: () => void }) {
+function rowsFor(value: string): number {
+  return Math.min(MAX_ROWS, Math.max(MIN_ROWS, value.split("\n").length + 1));
+}
+
+/** A part shown as it reads, which a double click or its pencil turns into a field. */
+function Editable({ label, empty, filled, onEdit, children }: {
+  label: string; empty: string; filled: boolean; onEdit: () => void; children: ReactNode;
+}) {
+  return (
+    <div className={`em-part${filled ? "" : " em-part-empty"}`} onDoubleClick={onEdit}>
+      {filled ? children : <button type="button" className="em-add" onClick={onEdit}>{empty}</button>}
+      {filled && (
+        <button type="button" className="em-pencil" aria-label={`Editar ${label}`} title={`Editar ${label} (doble clic)`} onClick={onEdit}>
+          <Pencil size={13} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function EntityModal({ entity, status, onStatus, onDelete, onClose }: {
+  entity: Entity;
+  /** The status shown (the one just chosen, before the server's list catches up). */
+  status: string;
+  onStatus: (status: string) => void;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
   const titleId = useId();
   const dialog = useRef<HTMLDivElement>(null);
   const [detail, setDetail] = useState<EntityDetail | null>(null);
   const [content, setContent] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [editing, setEditing] = useState<{ part: Part; value: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  /** Esc was pressed: the blur that follows must not save. */
+  const cancelled = useRef(false);
 
   const load = useCallback(async (alive: () => boolean) => {
     try {
@@ -52,7 +84,7 @@ export function EntityModal({ entity, onClose }: { entity: Entity; onClose: () =
       const text = d.content_chars > 0 ? (await fetchContent(entity.id)).content : null;
       if (alive()) { setDetail(d); setContent(text); setLoadError(null); }
     } catch (e) {
-      if (alive()) setLoadError(e instanceof Error ? e.message : String(e));
+      if (alive()) setLoadError(errorText(e));
     }
   }, [entity.id]);
 
@@ -60,33 +92,94 @@ export function EntityModal({ entity, onClose }: { entity: Entity; onClose: () =
     let alive = true;
     void load(() => alive);
     return () => { alive = false; };
-  }, [load, entity.title, entity.summary, entity.status]);
+  }, [load, entity.title, entity.summary]);
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    dialog.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    dialog.current?.focus();
     return () => before?.focus?.();
   }, []);
 
-  const current = detail?.entity ?? entity;
-  const editing = draft !== null;
-
-  // Switching between reading and editing removes the button that had the focus: put it back inside
-  // the dialog, or Esc and Tab would act on the page underneath.
-  const wasEditing = useRef(false);
   useEffect(() => {
-    if (wasEditing.current !== editing) {
-      wasEditing.current = editing;
-      dialog.current?.querySelector<HTMLElement>(editing ? "input" : FOCUSABLE)?.focus();
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), COPIED_MS);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const current = detail?.entity ?? entity;
+
+  const startEditing = (part: Part) => {
+    if (saving || !detail) return;
+    cancelled.current = false;
+    setSaveError(null);
+    setEditing({ part, value: part === "title" ? current.title : part === "summary" ? current.summary : (content ?? "") });
+  };
+
+  const stopEditing = () => {
+    // The field goes away now; the blur that may follow is not a request to save again.
+    cancelled.current = true;
+    setEditing(null);
+    setSaveError(null);
+    dialog.current?.focus();
+  };
+
+  const save = async () => {
+    if (!editing || saving) return;
+    if (editing.part === "title" && editing.value.trim() === "") { setSaveError("El título no puede quedar vacío."); return; }
+    const edit = editOf(editing.part, editing.value, current, content);
+    if (!edit) { stopEditing(); return; }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await updateEntity(current.id, edit);
+      await load(() => true);
+      stopEditing();
+    } catch (e) {
+      setSaveError(errorText(e));
+    } finally {
+      setSaving(false);
     }
-  }, [editing]);
+  };
+
+  const onFieldKeyDown = (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelled.current = true;
+      stopEditing();
+    } else if (e.key === "Enter" && (editing?.part === "title" ? !e.shiftKey : e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      void save();
+    }
+  };
+
+  const onFieldBlur = () => {
+    if (cancelled.current) { cancelled.current = false; return; }
+    void save();
+  };
+
+  const copy = () => {
+    const text = [`# ${current.title}`, current.summary, content ?? ""].filter(Boolean).join("\n\n");
+    navigator.clipboard?.writeText(text).then(() => setCopied(true)).catch(e => setSaveError(`No pude copiar: ${errorText(e)}`));
+  };
+
+  const toggleDone = () => onStatus(status === "done" ? "active" : "done");
+  const toggleArchive = () => onStatus(status === "archived" ? "active" : "archived");
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     e.stopPropagation(); // the terminal underneath must not see these keys
     if (e.key === "Escape") {
       e.preventDefault();
-      if (editing && !saving) { setDraft(null); setSaveError(null); } else if (!saving) onClose();
+      if (!saving) onClose();
       return;
+    }
+    const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+    if (!typing && !editing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const key = e.key.toLowerCase();
+      if (key === "d") { e.preventDefault(); toggleDone(); return; }
+      if (key === "a") { e.preventDefault(); toggleArchive(); return; }
+      if (key === "e") { e.preventDefault(); startEditing("content"); return; }
+      if (e.key === "Delete") { e.preventDefault(); onDelete(); return; }
     }
     if (e.key !== "Tab" || !dialog.current) return;
     const focusable = [...dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
@@ -94,25 +187,7 @@ export function EntityModal({ entity, onClose }: { entity: Entity; onClose: () =
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  };
-
-  const save = async () => {
-    if (!draft || saving) return;
-    if (draft.title.trim() === "") { setSaveError("El título no puede quedar vacío."); return; }
-    const edit = changes(current, content, draft);
-    if (Object.keys(edit).length === 0) { setDraft(null); return; }
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await updateEntity(current.id, edit);
-      await load(() => true);
-      setDraft(null);
-    } catch (e) {
-      setSaveError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSaving(false);
-    }
+    else if (!e.shiftKey && (document.activeElement === last || document.activeElement === dialog.current)) { e.preventDefault(); first.focus(); }
   };
 
   const fields = Object.entries(detail?.fields ?? {})
@@ -126,68 +201,93 @@ export function EntityModal({ entity, onClose }: { entity: Entity; onClose: () =
     ].filter(Boolean).join(" · ")
     : "";
 
+  const field = (part: Part) => {
+    if (!editing || editing.part !== part) return null;
+    const common = {
+      value: editing.value,
+      autoFocus: true,
+      disabled: saving,
+      onChange: (e: { target: { value: string } }) => setEditing({ part, value: e.target.value }),
+      onKeyDown: onFieldKeyDown,
+      onBlur: onFieldBlur,
+    };
+    return (
+      <div className="em-editing">
+        {part === "title"
+          ? <input {...common} className="em-input em-input-title" aria-label="Título" maxLength={TITLE_MAX} />
+          : <textarea {...common} className="em-input" aria-label={part === "summary" ? "Resumen" : "Texto completo (markdown)"}
+              rows={rowsFor(editing.value)} maxLength={part === "summary" ? SUMMARY_MAX : CONTENT_MAX} />}
+        <p className="em-hint">
+          {saving ? "Guardando…" : part === "title" ? "Enter guarda · Esc cancela" : "Ctrl+Enter guarda · Esc cancela · markdown"}
+        </p>
+      </div>
+    );
+  };
+
+  const closedNote = STATUS_NOTE[status];
+
   return createPortal(
     <div className="cv-root em-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !saving) onClose(); }}>
       <div
-        ref={dialog} className="em-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}
+        ref={dialog} className="em-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
         onKeyDown={onKeyDown}
       >
         <header className="em-head">
           <span className="em-kind" style={{ color: kindColor(current.kind) }}>
             <KindIcon kind={current.kind} /> {kindLabel(current.kind, current.subtype)}
+            {closedNote && <span className="em-state">{closedNote}</span>}
           </span>
-          <div className="em-head-actions">
-            {!editing && detail && (
-              <button type="button" className="tw-panel-btn tb-kind-btn" onClick={() => setDraft(draftOf(current, content))}>
-                <Pencil size={13} aria-hidden="true" /> Editar
-              </button>
-            )}
-            <button type="button" className="tw-panel-btn tb-kind-btn" aria-label="Cerrar" onClick={onClose}>
-              <X size={14} aria-hidden="true" />
+          <div className="em-tools">
+            <button type="button" className={`em-tool${status === "done" ? "" : " em-tool-main"}`} onClick={toggleDone}
+              title={status === "done" ? "Reabrir (D)" : "Marcar como atendido (D)"}>
+              {status === "done" ? <RotateCcw size={14} aria-hidden="true" /> : <Check size={14} aria-hidden="true" />}
+              {status === "done" ? "Reabrir" : "Atendido"}
+            </button>
+            <button type="button" className="em-tool" onClick={toggleArchive} title={status === "archived" ? "Desarchivar (A)" : "Archivar (A)"}>
+              {status === "archived" ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />}
+              {status === "archived" ? "Desarchivar" : "Archivar"}
+            </button>
+            <button type="button" className="em-tool em-tool-danger" onClick={onDelete} title="Eliminar (Supr)">
+              <Trash2 size={14} aria-hidden="true" /> Eliminar
+            </button>
+            <span className="em-sep" aria-hidden="true" />
+            <button type="button" className="em-icon" onClick={copy} aria-label={copied ? "Copiado" : "Copiar como markdown"} title="Copiar como markdown">
+              {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+            </button>
+            <button type="button" className="em-icon" aria-label="Cerrar" title="Cerrar (Esc)" onClick={onClose}>
+              <X size={15} aria-hidden="true" />
             </button>
           </div>
         </header>
 
-        {editing && draft ? (
-          <div className="em-form">
-            <label className="em-field">Título
-              <input value={draft.title} maxLength={200} onChange={e => setDraft({ ...draft, title: e.target.value })} />
-            </label>
-            <label className="em-field">Resumen
-              <textarea rows={3} value={draft.summary} maxLength={2000} onChange={e => setDraft({ ...draft, summary: e.target.value })} />
-            </label>
-            <label className="em-field">Texto completo (markdown)
-              <textarea rows={10} value={draft.content} maxLength={100000} onChange={e => setDraft({ ...draft, content: e.target.value })} />
-            </label>
-            <label className="em-field">Estado
-              <select value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value })}>
-                {STATUSES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-              </select>
-            </label>
-            {saveError && <p className="cv-error" role="alert">{saveError}</p>}
-            <div className="em-form-actions">
-              <button type="button" className="tw-panel-btn" disabled={saving} onClick={() => { setDraft(null); setSaveError(null); }}>Cancelar</button>
-              <button type="button" className="tw-panel-btn em-primary" disabled={saving} onClick={() => void save()}>
-                {saving ? "Guardando…" : "Guardar cambios"}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="em-body">
-            <h2 id={titleId} className="em-title">{current.title}</h2>
-            {meta && <p className="cv-muted em-meta">{meta}</p>}
-            {loadError && !detail && <p className="cv-error">No pude leer el detalle: {loadError}</p>}
-            {current.summary && <div className="em-summary"><RichText text={current.summary} /></div>}
-            {content && <RichText text={content} />}
-            {fields.length > 0 && (
-              <dl className="em-fields">
-                {fields.map(([key, value]) => (
-                  <div key={key}><dt>{fieldLabel(key)}</dt><dd>{value}</dd></div>
-                ))}
-              </dl>
-            )}
-          </div>
-        )}
+        <div className="em-body">
+          {field("title") ?? (
+            <Editable label="el título" empty="" filled onEdit={() => startEditing("title")}>
+              <h2 id={titleId} className={`em-title${status === "done" ? " em-title-done" : ""}`}>{current.title}</h2>
+            </Editable>
+          )}
+          {meta && <p className="cv-muted em-meta">{meta}</p>}
+          {loadError && !detail && <p className="cv-error">No pude leer el detalle: {loadError}</p>}
+          {saveError && <p className="cv-error" role="alert">{saveError}</p>}
+          {field("summary") ?? (
+            <Editable label="el resumen" empty="+ Añadir un resumen" filled={current.summary.trim() !== ""} onEdit={() => startEditing("summary")}>
+              <div className="em-summary"><RichText text={current.summary} /></div>
+            </Editable>
+          )}
+          {field("content") ?? (
+            <Editable label="el texto" empty="+ Añadir el texto completo" filled={Boolean(content)} onEdit={() => startEditing("content")}>
+              <div className="em-content"><RichText text={content ?? ""} /></div>
+            </Editable>
+          )}
+          {fields.length > 0 && (
+            <dl className="em-fields">
+              {fields.map(([key, value]) => (
+                <div key={key}><dt>{fieldLabel(key)}</dt><dd>{value}</dd></div>
+              ))}
+            </dl>
+          )}
+        </div>
+        <footer className="em-foot">Doble clic para editar · D atendido · A archivar · Supr eliminar · Esc cerrar</footer>
       </div>
     </div>,
     document.body,

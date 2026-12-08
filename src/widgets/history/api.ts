@@ -1,6 +1,6 @@
 // Types and calls of the History widget (routes in elodyne-core/src/routes/history.rs).
 
-import { apiGet, apiPatch } from "../../lib/api/client";
+import { apiDelete, apiGet, apiPatch } from "../../lib/api/client";
 
 export interface Entity {
   id: string;
@@ -177,8 +177,9 @@ export interface Connections {
   truncated: boolean;
 }
 
-export function fetchConnections(id: string): Promise<Connections> {
-  return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/connections`);
+/** `withArchived`: also what was archived (the History widget leaves it out). */
+export function fetchConnections(id: string, withArchived = false): Promise<Connections> {
+  return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/connections`, withArchived ? { archived: "true" } : undefined);
 }
 
 export function fetchPeople(): Promise<Person[]> {
@@ -209,4 +210,9 @@ export interface EntityEdit {
 
 export function updateEntity(id: string, edit: EntityEdit): Promise<Entity> {
   return apiPatch<Entity>(`/api/v1/entities/${encodeURIComponent(id)}`, edit);
+}
+
+/** Deletes it for good, with every relation that touches it. */
+export function deleteEntity(id: string): Promise<void> {
+  return apiDelete(`/api/v1/entities/${encodeURIComponent(id)}`);
 }

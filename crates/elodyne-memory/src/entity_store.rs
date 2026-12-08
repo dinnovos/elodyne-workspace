@@ -43,7 +43,9 @@ const MAX_CONVERSATION_LOOKUP: usize = 200;
 /// Hops followed when checking that `part_of` stays acyclic.
 const MAX_PART_OF_DEPTH: usize = 64;
 
-pub const STATUSES: &[&str] = &["active", "superseded", "archived"];
+/// `done`: attended to (a task finished, a question answered, an error fixed); it stays visible.
+/// `archived` leaves the lists; `superseded` was replaced by another one.
+pub const STATUSES: &[&str] = &["active", "done", "superseded", "archived"];
 pub const AUTHORS: &[&str] = &["user", "agent", "auto"];
 
 const ENTITY_PREFIX: &str = "entity:";
@@ -1295,6 +1297,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn done_is_a_status_that_stays_in_the_lists() {
+        let (_d, s) = store().await;
+        let task = save(&s, "task", "Check the light theme").await;
+        let done = s.update(UID, &task.id, EntityPatch { status: Some("done".into()), ..Default::default() }).await.unwrap().unwrap();
+        assert_eq!(done.status, "done");
+        let all = s.browse(UID, PID, None, 50).await.unwrap();
+        assert!(all.iter().any(|e| e.id == task.id), "attended to is still listed, unlike archived");
+        let wrong = s.update(UID, &task.id, EntityPatch { status: Some("finished".into()), ..Default::default() }).await;
+        assert!(matches!(wrong, Err(MemoryError::Invalid(_))), "only the known statuses");
+    }
+
+    #[tokio::test]
     async fn browse_reads_a_projects_things_and_the_global_ones_without_their_text() {
         let (_d, s) = store().await;
         let mut with_text = new_entity("source", "Minutes");
@@ -1415,7 +1429,7 @@ mod tests {
         assert!(s.create(new_entity("decision", "   "), false).await.is_err(), "empty title");
         assert!(s.create(new_entity("decision", &"t".repeat(MAX_TITLE_LEN + 1)), false).await.is_err());
         let mut bad_status = new_entity("decision", "x");
-        bad_status.status = Some("done".into());
+        bad_status.status = Some("finished".into());
         assert!(s.create(bad_status, false).await.is_err());
         let mut bad_date = new_entity("decision", "x");
         bad_date.occurred_at = Some("last tuesday".into());

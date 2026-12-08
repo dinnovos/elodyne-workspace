@@ -273,7 +273,7 @@ struct EntitySaveArgs {
     project:              Option<String>,
     /// When it happened — not when you save it: YYYY-MM-DD, or RFC 3339 with the time and offset when known (2026-11-10T11:15:00-05:00). Leave it out if nobody knows.
     occurred_at:          Option<String>,
-    /// active (default), superseded or archived.
+    /// active (default), done (attended to: a task finished, a question answered), superseded or archived.
     status:               Option<String>,
     /// Type-specific fields, merged on update (null removes one), e.g. {"rationale": "...", "alternatives": "..."} for a decision, {"priority": "high", "state": "todo"} for a task.
     fields:               Option<Value>,
@@ -309,7 +309,7 @@ struct EntityFindArgs {
     subtype:     Option<String>,
     /// Project id, name or folder path. Results also include people and global lessons.
     project:     Option<String>,
-    /// active, superseded or archived. Default: everything except archived.
+    /// active, done, superseded or archived. Default: everything except archived.
     status:      Option<String>,
     /// Only what is connected to this person (name, email, id, or "me").
     person:      Option<String>,

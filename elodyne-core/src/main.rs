@@ -123,7 +123,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/roots",      get(projects::list_roots).post(projects::add_root))
         .route("/api/v1/projects/{id}/roots/{root_id}", axum::routing::patch(projects::update_root).delete(projects::remove_root))
         .route("/api/v1/entities",                 post(entities::create))
-        .route("/api/v1/entities/{id}",            axum::routing::patch(entities::update))
+        .route("/api/v1/entities/{id}",            axum::routing::patch(entities::update).delete(entities::delete))
         .route("/api/v1/entities/{id}/connections", get(history::connections))
         .route("/api/v1/projects/{id}/entities",   get(history::search))
         .route("/api/v1/entities/{id}/detail",     get(history::detail))

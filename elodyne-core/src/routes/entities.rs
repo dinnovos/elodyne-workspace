@@ -6,6 +6,9 @@
 //   PATCH /api/v1/entities/{id}   {"occurred_at"?: "YYYY-MM-DD" | RFC 3339 | null, "status"?,
 //                           "title"?, "summary"?, "content"?: text | null}: what a person corrects
 //                           by hand (date a fact, close it, reword it). The kind never changes.
+//   DELETE /api/v1/entities/{id}  delete it for good, with every relation that touches it. 204, or
+//                           404. Only the person does this, from the app (agents can only archive
+//                           what is confirmed).
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -169,6 +172,19 @@ pub async fn update(State(state): State<AppState>, Path(id): Path<String>, Json(
     }
 }
 
+/// DELETE /api/v1/entities/{id}
+pub async fn delete(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    match state.entities.delete(&state.user_id, &id).await {
+        Ok(true) => {
+            tracing::info!(entity = %id, "entity deleted by the user");
+            broadcast_data_changed(&state.canvas_channel, "memory");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(false) => error_response(&MemoryError::NotFound(format!("entity '{id}'"))),
+        Err(e) => error_response(&e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,5 +286,45 @@ mod tests {
         let blank: UpdateBody = serde_json::from_value(serde_json::json!({ "title": "   " })).unwrap();
         let (status, _) = answer(update(State(state.clone()), Path(id), Json(blank)).await).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    #[tokio::test]
+    async fn a_person_marks_an_entity_attended_to_and_deletes_it_with_its_relations() {
+        let (_dir, state, project) = world().await;
+        let (_, saved) = answer(create(State(state.clone()), Json(body(Some(&project), Some(SESSION), "Is it fixed?"))).await).await;
+        let id = saved["id"].as_str().unwrap().to_string();
+        let done: UpdateBody = serde_json::from_value(serde_json::json!({ "status": "done" })).unwrap();
+        let (status, edited) = answer(update(State(state.clone()), Path(id.clone()), Json(done)).await).await;
+        assert_eq!((status, edited["status"].as_str()), (StatusCode::OK, Some("done")));
+
+        let conversation = state.entities.find_conversation(&state.user_id, SESSION).await.unwrap().unwrap();
+        let deleted = delete(State(state.clone()), Path(id.clone())).await.into_response();
+        assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+        assert!(state.entities.get(&state.user_id, &id).await.unwrap().is_none());
+        let counts = state.entities.incoming_counts(&state.user_id, "came_from", std::slice::from_ref(&conversation.id)).await.unwrap();
+        assert_eq!(counts.get(&conversation.id).copied().unwrap_or(0), 0, "its tie to the conversation went with it");
+
+        let again = delete(State(state.clone()), Path(id)).await.into_response();
+        assert_eq!(again.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn what_was_archived_comes_with_the_conversation_only_when_asked() {
+        use axum::extract::Query;
+        use crate::routes::history::{connections, ConnectionsQuery};
+        let (_dir, state, project) = world().await;
+        let (_, saved) = answer(create(State(state.clone()), Json(body(Some(&project), Some(SESSION), "Old idea"))).await).await;
+        let id = saved["id"].as_str().unwrap().to_string();
+        let archive: UpdateBody = serde_json::from_value(serde_json::json!({ "status": "archived" })).unwrap();
+        answer(update(State(state.clone()), Path(id.clone()), Json(archive)).await).await;
+        let conversation = state.entities.find_conversation(&state.user_id, SESSION).await.unwrap().unwrap();
+
+        let other_of = |answer: serde_json::Value| answer["connections"].as_array().unwrap().iter()
+            .find(|c| c["ref"].as_str() == Some(id.as_str())).map(|c| c["other"].clone());
+        let (_, hidden) = answer(connections(State(state.clone()), Path(conversation.id.clone()), Query(ConnectionsQuery::default())).await).await;
+        assert_eq!(other_of(hidden), Some(serde_json::Value::Null), "the History widget does not show archived things");
+        let asked = ConnectionsQuery { archived: Some(true) };
+        let (_, shown) = answer(connections(State(state.clone()), Path(conversation.id.clone()), Query(asked)).await).await;
+        assert_eq!(other_of(shown).unwrap()["status"], "archived");
     }
 }

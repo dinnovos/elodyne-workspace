@@ -13,7 +13,8 @@ function cameFrom(entities: { relation: string; direction: string; other: Entity
     .map(c => c.other as Entity);
 }
 
-export function useConversationItems(entityId: string): { items: Entity[] | null; error: string | null } {
+/** `withArchived`: also what was archived, for a view that lets the person bring it back. */
+export function useConversationItems(entityId: string, withArchived = false): { items: Entity[] | null; error: string | null } {
   const [items, setItems] = useState<Entity[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,7 +26,7 @@ export function useConversationItems(entityId: string): { items: Entity[] | null
     setError(null);
     const load = () => {
       const mine = ++sequence;
-      fetchConnections(entityId)
+      fetchConnections(entityId, withArchived)
         .then(d => { if (alive && mine === sequence) { setItems(cameFrom(d.connections)); setError(null); } })
         .catch(e => { if (alive && mine === sequence) setError(e instanceof Error ? e.message : String(e)); });
     };
@@ -42,7 +43,7 @@ export function useConversationItems(entityId: string): { items: Entity[] | null
       window.clearTimeout(timer);
       window.removeEventListener("elodyne:data-changed", onChange);
     };
-  }, [entityId]);
+  }, [entityId, withArchived]);
 
   return { items, error };
 }
