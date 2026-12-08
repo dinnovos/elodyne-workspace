@@ -22,6 +22,8 @@ const TABLES: &[&str] = &[
     "git_branch",
     "git_import_state",
     "review_item",
+    "transcript_message",
+    "transcript_state",
     "project",
 ];
 

@@ -28,6 +28,7 @@ mod local_only;
 mod routes;
 mod skills;
 mod state;
+mod transcripts;
 
 use routes::{activity, admin, reviews, canvas, claude_integration, conversations, entities, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
 use state::AppState;
@@ -69,6 +70,7 @@ async fn main() -> anyhow::Result<()> {
     let people          = Arc::new(elodyne_memory::PersonStore::new(surreal.clone()));
     let activity        = Arc::new(elodyne_memory::ActivityStore::new(surreal.clone()));
     let reviews         = Arc::new(elodyne_memory::ReviewStore::new(surreal.clone()));
+    let transcripts     = Arc::new(elodyne_memory::TranscriptStore::new(surreal.clone()));
     let users_store     = Arc::new(elodyne_memory::UserStore::new(surreal.clone()));
 
     let state = AppState {
@@ -80,6 +82,8 @@ async fn main() -> anyhow::Result<()> {
         people,
         activity,
         reviews,
+        transcripts,
+        copies: Arc::new(transcripts::Copies::default()),
         git_import_lock: Arc::new(tokio::sync::Mutex::new(())),
         users: users_store,
         user_id,
@@ -143,6 +147,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/terminal/sessions/{key}",         axum::routing::delete(terminal::close_session))
         .route("/api/v1/terminal/sessions/{key}/conversations", get(terminal::session_conversations))
         .route("/api/v1/projects/{id}/conversations/{session}/messages", get(conversations::messages))
+        .route("/api/v1/projects/{id}/conversations/{session}/messages/search", get(conversations::search_messages))
         // MCP endpoint for agents (Streamable HTTP)
         .route("/mcp", post(mcp_http::post).get(mcp_http::not_allowed).delete(mcp_http::not_allowed)
             .layer(DefaultBodyLimit::max(256 * 1024)))

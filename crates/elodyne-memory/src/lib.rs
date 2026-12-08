@@ -12,6 +12,7 @@ pub mod project_store;
 pub mod project_roots;
 pub mod person_store;
 pub mod activity_store;
+pub mod transcript_store;
 pub mod review_store;
 pub mod catalog;
 pub mod entity_store;
@@ -36,6 +37,10 @@ pub use project_roots::{NewProjectRoot, ProjectRoot, ProjectRootPatch, RootRole}
 pub use activity_store::{
     ActivityEvent, ActivityFilter, ActivityStore, GitBranch, ImportState, NewActivityEvent,
     ACTIVITY_KIND_COMMIT, ACTIVITY_KIND_MERGE,
+};
+pub use transcript_store::{
+    CopyState, fold_char, NewTranscriptMessage, TranscriptMessage, TranscriptStore, KIND_ACTION, KIND_COMPACT, KIND_MESSAGE,
+    MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_QUERY_CHARS, MAX_TRANSCRIPT_TEXT_CHARS,
 };
 pub use globset::GlobSet;
 pub use component_store::{Anchor, Component, ComponentMatcher, ComponentPatch, ComponentStore, NewComponent};

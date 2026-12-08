@@ -51,6 +51,30 @@ DEFINE FIELD OVERWRITE resolved_at     ON TABLE review_item TYPE option<datetime
 DEFINE INDEX IF NOT EXISTS ri_project_state_idx ON TABLE review_item FIELDS project_id, state;
 ";
 
+const TRANSCRIPT_SCHEMA: &str = "
+DEFINE TABLE IF NOT EXISTS transcript_message SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id    ON TABLE transcript_message TYPE string;
+DEFINE FIELD OVERWRITE project_id ON TABLE transcript_message TYPE string;
+DEFINE FIELD OVERWRITE session_id ON TABLE transcript_message TYPE string;
+DEFINE FIELD OVERWRITE seq        ON TABLE transcript_message TYPE int;
+DEFINE FIELD OVERWRITE uid        ON TABLE transcript_message TYPE string;
+DEFINE FIELD OVERWRITE role       ON TABLE transcript_message TYPE string;
+DEFINE FIELD OVERWRITE kind       ON TABLE transcript_message TYPE string;
+DEFINE FIELD OVERWRITE text       ON TABLE transcript_message TYPE string;
+DEFINE FIELD OVERWRITE at         ON TABLE transcript_message TYPE option<datetime>;
+DEFINE FIELD OVERWRITE cut        ON TABLE transcript_message TYPE bool DEFAULT false;
+DEFINE INDEX IF NOT EXISTS tm_seq_idx  ON TABLE transcript_message FIELDS project_id, session_id, seq;
+
+DEFINE TABLE IF NOT EXISTS transcript_state SCHEMAFULL;
+DEFINE FIELD OVERWRITE user_id    ON TABLE transcript_state TYPE string;
+DEFINE FIELD OVERWRITE project_id ON TABLE transcript_state TYPE string;
+DEFINE FIELD OVERWRITE session_id ON TABLE transcript_state TYPE string;
+DEFINE FIELD OVERWRITE offset     ON TABLE transcript_state TYPE int;
+DEFINE FIELD OVERWRITE next_seq   ON TABLE transcript_state TYPE int;
+DEFINE FIELD OVERWRITE file_size  ON TABLE transcript_state TYPE int;
+DEFINE FIELD OVERWRITE updated_at ON TABLE transcript_state TYPE datetime;
+";
+
 const ACTIVITY_SCHEMA: &str = "
 DEFINE TABLE IF NOT EXISTS activity_event SCHEMAFULL;
 DEFINE FIELD OVERWRITE user_id      ON TABLE activity_event TYPE string;
@@ -267,10 +291,11 @@ pub async fn open_surreal_connection(path: &Path) -> Result<SurrealDb, MemoryErr
             MemoryError::Storage(msg)
         })?;
 
-    let schemas: [(&str, &str); 6] = [
+    let schemas: [(&str, &str); 7] = [
         ("project", PROJECT_SCHEMA),
         ("project memory", MODEL_SCHEMA),
         ("activity", ACTIVITY_SCHEMA),
+        ("transcripts", TRANSCRIPT_SCHEMA),
         ("review", REVIEW_SCHEMA),
         ("app_settings", APP_SETTINGS_SCHEMA),
         ("users", USERS_SCHEMA),

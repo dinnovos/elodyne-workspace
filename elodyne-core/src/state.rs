@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use elodyne_memory::{
     ActivityStore, AppSettingsStore, ReviewStore, EmbeddingProvider,
-    ComponentStore, EntityStore, PersonStore, ProjectStore, SurrealDb, UserStore,
+    ComponentStore, EntityStore, PersonStore, ProjectStore, SurrealDb, TranscriptStore, UserStore,
 };
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 use crate::routes::canvas::CanvasChannel;
+use crate::transcripts::Copies;
 
 /// The currently active embedding provider, if any is configured. Held behind a `RwLock`
 /// so `PUT /api/v1/settings` can hot-swap it without restarting the server.
@@ -23,6 +24,10 @@ pub struct AppState {
     pub people:              Arc<PersonStore>,
     pub activity:            Arc<ActivityStore>,
     pub reviews:             Arc<ReviewStore>,
+    /// Elodyne's own copy of what was said in each Claude Code conversation.
+    pub transcripts:         Arc<TranscriptStore>,
+    /// The copies being brought up to date right now.
+    pub copies:              Arc<Copies>,
     /// Serializes git imports so two never interleave on the same data.
     pub git_import_lock:     Arc<Mutex<()>>,
     pub users:               Arc<UserStore>,
@@ -50,6 +55,8 @@ impl AppState {
             people: Arc::new(PersonStore::new(db.clone())),
             activity: Arc::new(ActivityStore::new(db.clone())),
             reviews: Arc::new(ReviewStore::new(db.clone())),
+            transcripts: Arc::new(TranscriptStore::new(db.clone())),
+            copies: Arc::new(Copies::default()),
             users: Arc::new(UserStore::new(db.clone())),
             db,
             git_import_lock: Arc::new(Mutex::new(())),

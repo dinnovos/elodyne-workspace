@@ -6,9 +6,10 @@
 //
 // Claude Code keeps one `<session id>.jsonl` per conversation in
 // `~/.claude/projects/<the project's folder with every symbol turned into "-">/`. Nothing is
-// written there, and nothing is copied into the database: only the start and the end of each file
-// are read (they can be tens of megabytes), and what was read is kept in memory until the file
-// changes. The format is Claude Code's own and not a public interface, so every field is optional
+// written there. To list them only the start and the end of each file are read (they can be
+// hundreds of megabytes), and what was read is kept in memory until the file changes. What was
+// said in each conversation is also copied into the database (`transcripts.rs`), so it can be
+// read and searched after Claude Code compacts or deletes the file. The format is Claude Code's own and not a public interface, so every field is optional
 // and a line that does not parse is skipped: at worst a conversation is listed with less detail.
 //
 // A conversation belongs to the project when its folder says so (`cwd` of its first record), not
@@ -19,22 +20,24 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::atomic::Ordering;
+use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use elodyne_memory::{Confirmation, Entity, EntityPatch, MemoryError, NewConversation, NewRelation};
+use elodyne_memory::{Confirmation, Entity, EntityPatch, MemoryError, NewConversation, NewRelation, TranscriptMessage};
 
 use crate::routes::canvas::broadcast_data_changed;
 use crate::routes::claude_integration::home_dir;
 use crate::routes::terminal::primary_folder;
 use crate::state::AppState;
+use crate::transcripts::CopyError;
 
 /// Where Claude Code keeps its conversations, under the home folder.
 const CLAUDE_PROJECTS_PATH: &str = ".claude/projects";
@@ -253,7 +256,7 @@ fn folder_name(project_path: &str) -> String {
     project_path.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
-fn same_folder(a: &str, b: &str) -> bool {
+pub(crate) fn same_folder(a: &str, b: &str) -> bool {
     let normalize = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase();
     normalize(a) == normalize(b)
 }
@@ -295,7 +298,7 @@ fn human_prompt(record: &Value) -> Option<String> {
 
 /// What the person typed, as typed (without the editor's context blocks), when the record is a
 /// message of theirs.
-fn human_text(record: &Value) -> Option<String> {
+pub(crate) fn human_text(record: &Value) -> Option<String> {
     if record.get("type")?.as_str()? != "user" {
         return None;
     }
@@ -342,7 +345,7 @@ fn human_text(record: &Value) -> Option<String> {
     Some(text)
 }
 
-fn text_field(record: &Value, key: &str) -> Option<String> {
+pub(crate) fn text_field(record: &Value, key: &str) -> Option<String> {
     record.get(key)?.as_str().map(str::to_string)
 }
 
@@ -504,7 +507,9 @@ pub async fn list(State(state): State<AppState>, AxumPath(project_id): AxumPath<
         return Json(serde_json::json!({ "items": [] })).into_response();
     };
     let project_path = folder.to_string_lossy().into_owned();
+    let project_path_for_copy = project_path.clone();
     let dir = conversations_dir(&home, &project_path);
+    let copy_dir = dir.clone();
     match tokio::task::spawn_blocking(move || list_in(&dir, &project_path)).await {
         Ok(mut items) => {
             // The list is the files' truth; the memory only adds to it, so a failure here costs
@@ -512,6 +517,7 @@ pub async fn list(State(state): State<AppState>, AxumPath(project_id): AxumPath<
             if let Err(e) = attach_entities(&state, &project.id, &mut items).await {
                 tracing::warn!(error = %e, "could not tie the conversations to the memory");
             }
+            copy_in_background(&state, &project.id, &project_path_for_copy, &copy_dir, items.iter().map(|c| c.id.clone()).collect());
             Json(serde_json::json!({ "items": items })).into_response()
         }
         Err(e) => {
@@ -521,150 +527,206 @@ pub async fn list(State(state): State<AppState>, AxumPath(project_id): AxumPath<
     }
 }
 
+/// Brings Elodyne's copy of each conversation up to date, one after another and without making the
+/// list wait, so what is said is kept before Claude Code forgets or deletes it. A conversation
+/// already copied costs a look at its size.
+fn copy_in_background(state: &AppState, project_id: &str, project_path: &str, dir: &Path, sessions: Vec<String>) {
+    if !state.copies.begin_sweep(project_id) {
+        return;
+    }
+    let (state, project_id, project_path, dir) = (state.clone(), project_id.to_string(), project_path.to_string(), dir.to_path_buf());
+    tokio::spawn(async move {
+        for session in sessions.iter().filter(|s| is_uuid(s)) {
+            let path = dir.join(format!("{session}.jsonl"));
+            match state.copies.run(&state.transcripts, &state.user_id, &project_id, &project_path, session, &path).await {
+                Ok(_) | Err(CopyError::Busy) => {}
+                Err(e) => tracing::warn!(error = %e, session = %session, "copying a conversation failed"),
+            }
+        }
+        state.copies.end_sweep(&project_id);
+    });
+}
+
 // ---------------------------------------------------------------------------
 // The messages of one conversation (what the terminal's "Conversación" tab shows)
 // ---------------------------------------------------------------------------
+//
+// They are read from Elodyne's own copy (`transcripts.rs`), which is brought up to date from the
+// conversation's file every time they are asked for: the file may be gone or forgotten by
+// Claude Code tomorrow, the copy is not.
 
-/// How much of the end of a conversation file is read for its messages.
-const MESSAGES_TAIL_BYTES: u64 = 4 * 1024 * 1024;
-/// The newest messages sent; older ones are left in the file.
-const MAX_MESSAGES: usize = 300;
-/// A longer message is cut here (and says so): one message is never allowed to be the whole answer.
-const MAX_MESSAGE_CHARS: usize = 20_000;
-/// Conversations whose messages are remembered while their file does not change.
-const MAX_CACHED_TRANSCRIPTS: usize = 8;
+/// Messages in a page.
+const PAGE_SIZE: usize = 40;
+/// How long a request waits for a copy it started before answering with what there is so far.
+const COPY_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+/// Results of a search.
+const SEARCH_RESULTS: usize = 30;
+/// Characters of context on each side of a match.
+const SNIPPET_RADIUS: usize = 80;
 
-/// One message of the conversation: what the person typed, or what Claude answered in words
-/// (never its thinking or its tool calls).
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Message {
+#[derive(Debug, Serialize)]
+struct MessageOut {
+    seq:  u64,
     /// The record's id in the file; it stays the same while the conversation grows.
-    pub id:   String,
-    /// `user` or `assistant`.
-    pub role: &'static str,
-    pub text: String,
-    pub at:   Option<String>,
-    /// The text was longer than `MAX_MESSAGE_CHARS` and was cut.
-    pub cut:  bool,
+    id:   String,
+    role: String,
+    /// `message`, `action` (what Claude did, one line each) or `compact` (where it compacted).
+    kind: String,
+    text: String,
+    at:   Option<String>,
+    /// The text was longer than what is kept and was cut.
+    cut:  bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct Transcript {
-    messages: Vec<Message>,
-    /// There are older messages in the file than the ones shown.
-    older:    bool,
-}
-
-struct TranscriptEntry {
-    modified:   SystemTime,
-    len:        u64,
-    transcript: Arc<Transcript>,
-}
-
-static TRANSCRIPTS: LazyLock<Mutex<HashMap<PathBuf, TranscriptEntry>>> = LazyLock::new(Default::default);
-
-/// What Claude said in words in this record (its thinking and tool calls are left out).
-fn assistant_text(record: &Value) -> Option<String> {
-    if record.get("type")?.as_str()? != "assistant" || record.get("isSidechain").and_then(Value::as_bool) == Some(true) {
-        return None;
-    }
-    match record.get("message")?.get("content")? {
-        Value::String(s) => Some(s.clone()),
-        Value::Array(blocks) => {
-            let texts: Vec<&str> = blocks
-                .iter()
-                .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|b| b.get("text").and_then(Value::as_str))
-                .collect();
-            (!texts.is_empty()).then(|| texts.join("\n\n"))
-        }
-        _ => None,
+impl From<TranscriptMessage> for MessageOut {
+    fn from(m: TranscriptMessage) -> Self {
+        Self { seq: m.seq, id: m.uid, role: m.role, kind: m.kind, text: m.text, at: m.at, cut: m.cut }
     }
 }
 
-fn message_of(record: &Value) -> Option<Message> {
-    let id = text_field(record, "uuid")?;
-    let (role, text) = match assistant_text(record) {
-        Some(text) => ("assistant", text),
-        None => ("user", human_text(record)?),
-    };
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let cut = text.chars().count() > MAX_MESSAGE_CHARS;
-    let text = if cut { text.chars().take(MAX_MESSAGE_CHARS).collect() } else { text.to_string() };
-    Some(Message { id, role, text, at: text_field(record, "timestamp"), cut })
+#[derive(Debug, Deserialize)]
+pub struct PageQuery {
+    /// From 0; the newest page when left out.
+    page: Option<u64>,
 }
 
-/// The newest messages of the conversation in `path`, or `None` when the file is not a plain file
-/// or its recorded folder is not the project's (the folder name alone could be shared by two).
-fn transcript_in(path: &Path, project_path: &str) -> std::io::Result<Option<Arc<Transcript>>> {
-    let meta = std::fs::symlink_metadata(path)?;
-    if !meta.is_file() {
-        return Ok(None);
-    }
-    let (modified, len) = (meta.modified()?, meta.len());
-    if let Ok(cache) = TRANSCRIPTS.lock() {
-        if let Some(entry) = cache.get(path).filter(|e| e.modified == modified && e.len == len) {
-            return Ok(Some(Arc::clone(&entry.transcript)));
-        }
-    }
-
-    let mut file = File::open(path)?;
-    let start = len.saturating_sub(MESSAGES_TAIL_BYTES);
-    let (bytes, _) = read_window(&mut file, start, MESSAGES_TAIL_BYTES, len)?;
-    let records = records(&bytes, start > 0, false);
-    let in_project = records.iter().find_map(|r| text_field(r, "cwd")).is_some_and(|cwd| same_folder(&cwd, project_path));
-    if !in_project {
-        return Ok(None);
-    }
-    let mut messages: Vec<Message> = records.iter().filter_map(message_of).collect();
-    let older = start > 0 || messages.len() > MAX_MESSAGES;
-    if messages.len() > MAX_MESSAGES {
-        messages.drain(..messages.len() - MAX_MESSAGES);
-    }
-    let transcript = Arc::new(Transcript { messages, older });
-
-    if let Ok(mut cache) = TRANSCRIPTS.lock() {
-        if cache.len() >= MAX_CACHED_TRANSCRIPTS && !cache.contains_key(path) {
-            cache.clear();
-        }
-        cache.insert(path.to_path_buf(), TranscriptEntry { modified, len, transcript: Arc::clone(&transcript) });
-    }
-    Ok(Some(transcript))
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    q: Option<String>,
 }
 
-/// GET /api/v1/projects/{project_id}/conversations/{session_id}/messages
-pub async fn messages(State(state): State<AppState>, AxumPath((project_id, session_id)): AxumPath<(String, String)>) -> Response {
-    if !is_uuid(&session_id) {
-        return json_error(StatusCode::BAD_REQUEST, "a conversation id is a UUID");
+/// The conversation's file and its project's folder, or the answer to give when it is not one.
+async fn conversation_file(state: &AppState, project_id: &str, session_id: &str) -> Result<(PathBuf, String), Response> {
+    if !is_uuid(session_id) {
+        return Err(json_error(StatusCode::BAD_REQUEST, "a conversation id is a UUID"));
     }
-    let project = match state.projects.get(&project_id).await {
+    let project = match state.projects.get(project_id).await {
         Ok(Some(project)) => project,
-        Ok(None) => return json_error(StatusCode::NOT_FOUND, &format!("project '{project_id}' not found")),
+        Ok(None) => return Err(json_error(StatusCode::NOT_FOUND, &format!("project '{project_id}' not found"))),
         Err(e) => {
             tracing::error!(error = %e, "could not read the project for a conversation's messages");
-            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
+            return Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error"));
         }
     };
     let (Some(folder), Some(home)) = (primary_folder(&project), home_dir()) else {
-        return json_error(StatusCode::NOT_FOUND, "conversation not found");
+        return Err(json_error(StatusCode::NOT_FOUND, "conversation not found"));
     };
     let project_path = folder.to_string_lossy().into_owned();
-    let path = conversations_dir(&home, &project_path).join(format!("{session_id}.jsonl"));
-    match tokio::task::spawn_blocking(move || transcript_in(&path, &project_path)).await {
-        Ok(Ok(Some(transcript))) => Json(serde_json::json!({ "items": transcript.messages, "older": transcript.older })).into_response(),
-        Ok(Ok(None)) => json_error(StatusCode::NOT_FOUND, "conversation not found"),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => json_error(StatusCode::NOT_FOUND, "conversation not found"),
-        Ok(Err(e)) => {
-            tracing::error!(error = %e, "could not read a conversation's messages");
-            json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+    Ok((conversations_dir(&home, &project_path).join(format!("{session_id}.jsonl")), project_path))
+}
+
+fn internal(context: &str, e: &dyn std::fmt::Display) -> Response {
+    tracing::error!(error = %e, "{context}");
+    json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+}
+
+/// Starts bringing the copy up to date when the file has something new, and waits a moment for it.
+async fn refresh_copy(state: &AppState, project_id: &str, project_path: &str, session: &str, path: &Path) {
+    let Ok(meta) = tokio::fs::symlink_metadata(path).await else { return };
+    if !meta.is_file() {
+        return;
+    }
+    let up_to_date = matches!(
+        state.transcripts.state(&state.user_id, project_id, session).await,
+        Ok(Some(s)) if s.offset == meta.len() && s.file_size == meta.len()
+    );
+    if up_to_date || state.copies.progress(project_id, session).is_some() {
+        return;
+    }
+    let (state, project_id, project_path, session, path) =
+        (state.clone(), project_id.to_string(), project_path.to_string(), session.to_string(), path.to_path_buf());
+    let task = tokio::spawn(async move {
+        match state.copies.run(&state.transcripts, &state.user_id, &project_id, &project_path, &session, &path).await {
+            Ok(_) | Err(CopyError::Busy) => {}
+            Err(e) => tracing::warn!(error = %e, session = %session, "copying a conversation failed"),
         }
-        Err(e) => {
-            tracing::error!(error = %e, "reading a conversation's messages failed");
-            json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
+    });
+    let _ = tokio::time::timeout(COPY_WAIT, task).await;
+}
+
+/// GET /api/v1/projects/{project_id}/conversations/{session_id}/messages?page=
+pub async fn messages(
+    State(state): State<AppState>,
+    AxumPath((project_id, session_id)): AxumPath<(String, String)>,
+    Query(query): Query<PageQuery>,
+) -> Response {
+    let (path, project_path) = match conversation_file(&state, &project_id, &session_id).await {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    refresh_copy(&state, &project_id, &project_path, &session_id, &path).await;
+
+    let copy_state = match state.transcripts.state(&state.user_id, &project_id, &session_id).await {
+        Ok(copy_state) => copy_state,
+        Err(e) => return internal("could not read the state of a conversation's copy", &e),
+    };
+    let progress = state.copies.progress(&project_id, &session_id);
+    let Some(copy_state) = copy_state else {
+        return match progress {
+            // The first read of a big file is still going.
+            Some(p) => Json(serde_json::json!({
+                "items": [], "total": 0, "page": 0, "pages": 0, "page_size": PAGE_SIZE,
+                "copy": { "state": "copying", "done": p.done.load(Ordering::Relaxed), "total": p.total.load(Ordering::Relaxed) },
+            })).into_response(),
+            None => json_error(StatusCode::NOT_FOUND, "conversation not found"),
+        };
+    };
+
+    let total = copy_state.next_seq;
+    let pages = total.div_ceil(PAGE_SIZE as u64);
+    let page = query.page.unwrap_or_else(|| pages.saturating_sub(1)).min(pages.saturating_sub(1));
+    let items = match state.transcripts.page(&state.user_id, &project_id, &session_id, page * PAGE_SIZE as u64, PAGE_SIZE).await {
+        Ok(items) => items.into_iter().map(MessageOut::from).collect::<Vec<_>>(),
+        Err(e) => return internal("could not read a conversation's messages", &e),
+    };
+    let copy = match progress {
+        Some(p) => serde_json::json!({ "state": "copying", "done": p.done.load(Ordering::Relaxed), "total": p.total.load(Ordering::Relaxed) }),
+        None => serde_json::json!({ "state": "ready" }),
+    };
+    Json(serde_json::json!({ "items": items, "total": total, "page": page, "pages": pages, "page_size": PAGE_SIZE, "copy": copy })).into_response()
+}
+
+/// A few words of `text` around where the search text first shows up (or its start).
+fn snippet(text: &str, query: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let folded: Vec<char> = chars.iter().map(|c| elodyne_memory::fold_char(*c)).collect();
+    let at = query
+        .split_whitespace()
+        .filter_map(|word| {
+            let word: Vec<char> = word.chars().map(elodyne_memory::fold_char).collect();
+            (!word.is_empty()).then(|| folded.windows(word.len()).position(|w| w == word.as_slice())).flatten()
+        })
+        .min()
+        .unwrap_or(0);
+    let start = at.saturating_sub(SNIPPET_RADIUS);
+    let end = (at + SNIPPET_RADIUS).min(chars.len());
+    let body: String = chars[start..end].iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("{}{body}{}", if start > 0 { "…" } else { "" }, if end < chars.len() { "…" } else { "" })
+}
+
+/// GET /api/v1/projects/{project_id}/conversations/{session_id}/messages/search?q=
+pub async fn search_messages(
+    State(state): State<AppState>,
+    AxumPath((project_id, session_id)): AxumPath<(String, String)>,
+    Query(query): Query<SearchQuery>,
+) -> Response {
+    if let Err(response) = conversation_file(&state, &project_id, &session_id).await {
+        return response;
+    }
+    let text = query.q.unwrap_or_default();
+    match state.transcripts.search(&state.user_id, &project_id, &session_id, &text, SEARCH_RESULTS).await {
+        Ok(hits) => {
+            let items: Vec<_> = hits
+                .into_iter()
+                .map(|m| serde_json::json!({
+                    "seq": m.seq, "id": m.uid, "role": m.role, "at": m.at,
+                    "snippet": snippet(&m.text, &text), "page": m.seq / PAGE_SIZE as u64,
+                }))
+                .collect();
+            Json(serde_json::json!({ "items": items })).into_response()
         }
+        Err(MemoryError::Invalid(why)) => json_error(StatusCode::UNPROCESSABLE_ENTITY, &why),
+        Err(e) => internal("searching a conversation failed", &e),
     }
 }
 
@@ -982,126 +1044,26 @@ revisa esto") } })).as_deref(),
         assert_eq!((items[0].linked, items[1].linked), (2, 0));
     }
 
-    // ── Messages ─────────────────────────────────────────────────────────────
-
-    fn said(id: &str, blocks: serde_json::Value, time: &str) -> String {
-        serde_json::json!({ "type": "assistant", "uuid": id, "cwd": PROJECT, "timestamp": time,
-            "message": { "role": "assistant", "content": blocks } }).to_string()
-    }
-    fn typed(id: &str, text: &str, time: &str) -> String {
-        serde_json::json!({ "type": "user", "uuid": id, "cwd": PROJECT, "timestamp": time, "origin": { "kind": "human" },
-            "message": { "role": "user", "content": text } }).to_string()
-    }
-    fn texts(transcript: &Transcript) -> Vec<(&'static str, String)> {
-        transcript.messages.iter().map(|m| (m.role, m.text.clone())).collect()
-    }
-
-    #[test]
-    fn the_messages_are_what_was_said_in_words_and_nothing_else() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), "a.jsonl", &[
-            typed("u1", "¿qué decisiones quedan pendientes?", "2026-12-06T10:00:00.000Z"),
-            said("a1", serde_json::json!([
-                { "type": "thinking", "thinking": "private reasoning" },
-                { "type": "text", "text": "Estas son las abiertas:" },
-                { "type": "tool_use", "id": "t", "name": "Read", "input": {} },
-                { "type": "text", "text": "1. Backlog viejo" },
-            ]), "2026-12-06T10:00:05.000Z"),
-            // The answer to a tool, a side conversation and a message nobody typed are not part of it.
-            serde_json::json!({ "type": "user", "uuid": "r1", "cwd": PROJECT, "message": { "content": [{ "type": "tool_result", "content": "file text" }] } }).to_string(),
-            serde_json::json!({ "type": "assistant", "uuid": "s1", "cwd": PROJECT, "isSidechain": true, "message": { "content": [{ "type": "text", "text": "from a subagent" }] } }).to_string(),
-            serde_json::json!({ "type": "user", "uuid": "m1", "cwd": PROJECT, "isMeta": true, "message": { "content": "meta" } }).to_string(),
-            serde_json::json!({ "type": "user", "uuid": "c1", "cwd": PROJECT, "isCompactSummary": true, "isVisibleInTranscriptOnly": true, "message": { "content": "This session is being continued from a previous conversation" } }).to_string(),
-            said("a2", serde_json::json!([{ "type": "tool_use", "id": "t2", "name": "Bash", "input": {} }]), "2026-12-06T10:00:06.000Z"),
-            said("a3", serde_json::json!("A plain string answer"), "2026-12-06T10:00:07.000Z"),
-        ]);
-        let transcript = transcript_in(&path, PROJECT).unwrap().unwrap();
-        assert_eq!(texts(&transcript), [
-            ("user", "¿qué decisiones quedan pendientes?".to_string()),
-            ("assistant", "Estas son las abiertas:\n\n1. Backlog viejo".to_string()),
-            ("assistant", "A plain string answer".to_string()),
-        ]);
-        assert_eq!(transcript.messages[0].id, "u1");
-        assert_eq!(transcript.messages[1].at.as_deref(), Some("2026-12-06T10:00:05.000Z"));
-        assert!(!transcript.older);
-    }
-
-    #[test]
-    fn a_huge_message_is_cut_and_says_so() {
-        let dir = tempfile::tempdir().unwrap();
-        let long = "x".repeat(MAX_MESSAGE_CHARS + 500);
-        let path = write(dir.path(), "a.jsonl", &[said("a1", serde_json::json!([{ "type": "text", "text": long }]), "2026-12-06T10:00:00Z")]);
-        let transcript = transcript_in(&path, PROJECT).unwrap().unwrap();
-        assert_eq!(transcript.messages[0].text.chars().count(), MAX_MESSAGE_CHARS);
-        assert!(transcript.messages[0].cut);
-    }
-
-    #[test]
-    fn only_the_newest_messages_are_sent() {
-        let dir = tempfile::tempdir().unwrap();
-        let lines: Vec<String> = (0..MAX_MESSAGES + 5).map(|i| typed(&format!("u{i}"), &format!("message {i}"), "2026-12-06T10:00:00Z")).collect();
-        let path = write(dir.path(), "a.jsonl", &lines);
-        let transcript = transcript_in(&path, PROJECT).unwrap().unwrap();
-        assert_eq!(transcript.messages.len(), MAX_MESSAGES);
-        assert_eq!(transcript.messages[0].text, "message 5");
-        assert!(transcript.older);
-    }
-
-    #[test]
-    fn a_huge_file_is_read_only_at_its_end() {
-        let dir = tempfile::tempdir().unwrap();
-        let filler = serde_json::json!({ "type": "user", "uuid": "f", "cwd": PROJECT,
-            "message": { "content": [{ "type": "tool_result", "content": "y".repeat(64 * 1024) }] } }).to_string();
-        let mut lines = vec![typed("first", "the very first message", "2026-12-06T09:00:00Z")];
-        lines.extend(std::iter::repeat(filler).take((MESSAGES_TAIL_BYTES / (64 * 1024)) as usize + 4));
-        lines.push(typed("last", "the last message", "2026-12-06T11:00:00Z"));
-        let path = write(dir.path(), "a.jsonl", &lines);
-        let transcript = transcript_in(&path, PROJECT).unwrap().unwrap();
-        assert_eq!(texts(&transcript), [("user", "the last message".to_string())]);
-        assert!(transcript.older, "the beginning was left in the file");
-    }
-
-    #[test]
-    fn another_folders_conversation_or_anything_but_a_plain_file_is_not_shown() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), "a.jsonl", &[typed("u1", "hello", "2026-12-06T10:00:00Z")]);
-        assert!(transcript_in(&path, "d:\\work\\somewhere-else").unwrap().is_none(), "same folder name, other folder");
-        assert!(transcript_in(dir.path(), PROJECT).is_err() || transcript_in(dir.path(), PROJECT).unwrap().is_none());
-        assert!(transcript_in(&dir.path().join("missing.jsonl"), PROJECT).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_to_another_file_is_not_followed_for_messages() {
-        let dir = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let target = write(outside.path(), "secret.jsonl", &[typed("u1", "outside", "2026-12-06T10:00:00Z")]);
-        let link = dir.path().join("a.jsonl");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert!(transcript_in(&link, PROJECT).unwrap().is_none());
-    }
-
-    #[test]
-    fn the_messages_are_read_again_only_when_the_file_changes() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = write(dir.path(), "a.jsonl", &[typed("u1", "first", "2026-12-06T10:00:00Z")]);
-        let one = transcript_in(&path, PROJECT).unwrap().unwrap();
-        let again = transcript_in(&path, PROJECT).unwrap().unwrap();
-        assert!(Arc::ptr_eq(&one, &again), "an unchanged file is not parsed again");
-
-        write(dir.path(), "a.jsonl", &[typed("u1", "first", "2026-12-06T10:00:00Z"), typed("u2", "second", "2026-12-06T10:01:00Z")]);
-        let grown = transcript_in(&path, PROJECT).unwrap().unwrap();
-        assert_eq!(grown.messages.len(), 2);
-    }
-
     #[tokio::test]
     async fn the_messages_route_refuses_an_id_that_is_not_a_conversation() {
         let (_dir, state, project) = world().await;
-        let response = messages(State(state.clone()), AxumPath((project.clone(), "../../etc/passwd".to_string()))).await;
+        let response = messages(State(state.clone()), AxumPath((project.clone(), "../../etc/passwd".to_string())), Query(PageQuery { page: None })).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let response = messages(State(state.clone()), AxumPath(("nope".to_string(), ID_A.to_string()))).await;
+        let response = messages(State(state.clone()), AxumPath(("nope".to_string(), ID_A.to_string())), Query(PageQuery { page: None })).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let response = messages(State(state), AxumPath((project, ID_A.to_string()))).await;
+        let response = messages(State(state), AxumPath((project, ID_A.to_string())), Query(PageQuery { page: None })).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "a project without a folder has no conversations");
+    }
+
+    #[test]
+    fn a_snippet_shows_the_words_around_the_match_whatever_the_accents_or_case() {
+        let text = format!("{} Una línea fina como SEPARADOR de bloques {}", "antes ".repeat(40), "después ".repeat(40));
+        let found = snippet(&text, "separador");
+        assert!(found.contains("SEPARADOR"), "{found}");
+        assert!(found.starts_with('…') && found.ends_with('…'));
+        assert!(found.chars().count() <= 2 * SNIPPET_RADIUS + 12);
+        assert!(snippet(&text, "linea").contains("línea"));
+        assert_eq!(snippet("short text", "nothing"), "short text");
+        assert_eq!(snippet("", "x"), "");
     }
 }
