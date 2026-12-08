@@ -803,7 +803,9 @@ impl EntityStore {
         Ok(rows.into_iter().next().map(Entity::from))
     }
 
-    /// Deletes an entity and every relation that touches it. `false` when it doesn't exist.
+    /// Deletes an entity and everything that hangs from it: the relations that touch it and, for a
+    /// person, its identities (emails and aliases). All or nothing: a failure part-way leaves it whole.
+    /// `false` when it doesn't exist.
     pub async fn delete(&self, user_id: &str, id: &str) -> Result<bool, MemoryError> {
         if self.get(user_id, id).await?.is_none() {
             return Ok(false);
@@ -812,8 +814,11 @@ impl EntityStore {
         let Ref::Entity(uuid) = Ref::parse(id)? else { return Ok(false) };
         self.db
             .query(
-                "DELETE type::thing('entity', $id) WHERE user_id = $uid;
-                 DELETE entity_relation WHERE user_id = $uid AND (from_ref = $ref OR to_ref = $ref);",
+                "BEGIN TRANSACTION;
+                 DELETE type::thing('entity', $id) WHERE user_id = $uid;
+                 DELETE entity_relation WHERE user_id = $uid AND (from_ref = $ref OR to_ref = $ref);
+                 DELETE person_identity WHERE user_id = $uid AND person = $ref;
+                 COMMIT TRANSACTION;",
             )
             .bind(("id", uuid))
             .bind(("uid", user_id.to_string()))

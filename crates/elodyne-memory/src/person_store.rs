@@ -552,6 +552,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_a_person_takes_its_identities_with_it() {
+        let (_d, s) = store().await;
+        let ana = s.upsert(UID, upsert("Ana", &["ana"], &["ana@x.com"])).await.unwrap();
+        let identities_of = |id: String| {
+            let db = s.db.clone();
+            async move {
+                let rows: Vec<serde_json::Value> = db
+                    .query("SELECT kind FROM person_identity WHERE person = $person")
+                    .bind(("person", id))
+                    .await.unwrap().take(0).unwrap();
+                rows.len()
+            }
+        };
+        assert_eq!(identities_of(ana.id.clone()).await, 2, "an alias and an email");
+        assert!(s.entities.delete(UID, &ana.id).await.unwrap());
+        assert_eq!(identities_of(ana.id.clone()).await, 0, "nothing of her is left behind");
+    }
+
+    #[tokio::test]
     async fn self_person_is_created_once() {
         let (_d, s) = store().await;
         let a = s.ensure_self(UID, "Jorge").await.unwrap();
