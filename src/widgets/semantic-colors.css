@@ -22,6 +22,7 @@
   --hw-active: #4ec9b0;
   --hw-info: #9cdcfe;
   --hw-warn: #dcdcaa;
+  --hw-review: #f5b461;
   --hw-sha: #d7ba7d;
   --hw-hint: #4db6f0;
   --hw-on-accent-bg: var(--accent);
@@ -47,6 +48,7 @@
   --hw-active: #206a5b;
   --hw-info: #026397;
   --hw-warn: #616128;
+  --hw-review: #8a5300;
   --hw-sha: #765b24;
   --hw-hint: #0d6495;
   --hw-on-accent-bg: #4a4640;

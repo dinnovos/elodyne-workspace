@@ -10,6 +10,7 @@ import { useHistory } from "./useHistory";
 import { Timeline, type Selection } from "./Timeline";
 import { Relations } from "./Relations";
 import { EntitySearch } from "./EntitySearch";
+import { FilterMenu } from "./FilterMenu";
 import "../semantic-colors.css";
 import "./HistoryWidget.css";
 
@@ -161,27 +162,28 @@ export function HistoryWidget(_props: WidgetProps) {
           </button>
         </div>
         {mode === "timeline" && (
-          <label className="hw-search">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
-            </svg>
-            <span className="hw-sr">Buscar en la historia</span>
-            <input
-              type="search"
-              value={search}
-              placeholder="Buscar decisiones, reuniones, commits…"
-              onChange={e => setSearch(e.target.value)}
-            />
-          </label>
+          <div className="hw-searchrow">
+            <label className="hw-search">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
+              </svg>
+              <span className="hw-sr">Buscar en la historia</span>
+              <input
+                type="search"
+                value={search}
+                placeholder="Buscar decisiones, reuniones, commits…"
+                onChange={e => setSearch(e.target.value)}
+              />
+            </label>
+            <FilterMenu filters={filters} setFilters={setFilters} people={people} />
+          </div>
         )}
       </div>
 
       {mode === "timeline" ? (
         <Timeline
           data={data}
-          people={people}
           filters={filters}
-          setFilters={setFilters}
           selection={selection}
           thread={thread}
           reveal={reveal}

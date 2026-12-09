@@ -224,6 +224,7 @@ describe("search and filters", () => {
     fetchPeople.mockResolvedValue([{ id: "entity:ana", name: "Ana", is_self: true }]);
     mount();
     await flush();
+    await click(/Filtrar/);
     await click("Ana (yo)");
     expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: "entity:ana", q: "" });
   });
@@ -235,6 +236,7 @@ describe("search and filters", () => {
     fetchPeople.mockResolvedValue([{ id: "entity:luis", name: "Luis", is_self: false }]);
     emitChange("people");
     await flush();
+    await click(/Filtrar/);
     screen.getByRole("button", { name: "Luis" });
   });
 });
@@ -292,6 +294,8 @@ describe("from a person's detail to the timeline", () => {
 
     expect(screen.getByRole("button", { name: "Línea de tiempo" }).getAttribute("aria-pressed")).toBe("true");
     expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: ana, q: "" });
+    expect(screen.getByLabelText("1 activo")).toBeTruthy();
+    await click(/Filtrar/);
     expect(screen.getByRole("button", { name: "Ana Ruiz" }).getAttribute("aria-pressed")).toBe("true");
     expect(document.querySelector(".hw-thread")).toBeNull();
   });

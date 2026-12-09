@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   commitShaPart, dayLabel, entityDate, itemDay, kindColor, kindLabel, localDay, localTime, own,
-  fieldLabel, fieldValue, previousDay, refNamesCommit, relativeDayLabel, shortSha, statusLabel, timeAgo,
+  fieldLabel, fieldValue, previousDay, refNamesCommit, relativeDayLabel, shortSha, statusLabel, stateChip, timeAgo,
 } from "./format";
 import { commitItem, entity, entityItem } from "./fixtures";
 
@@ -100,6 +100,27 @@ describe("status", () => {
     expect(statusLabel(entity("a", "t", null, { kind: "task", fields: { state: "todo" } }))).toBe("todo");
     expect(statusLabel(entity("a", "d", null, { status: "superseded" }))).toBe("reemplazada");
     expect(statusLabel(entity("a", "q", null, { kind: "question", status: "done" }))).toBe("atendido");
+  });
+});
+
+describe("the state chip", () => {
+  it("says what is open or done, and nothing about what is simply in force", () => {
+    expect(stateChip(entity("a", "d", null), false)).toBeNull();
+    expect(stateChip(entity("a", "i", null, { kind: "idea" }), false)).toBeNull();
+    expect(stateChip(entity("a", "t", null, { kind: "task" }), false)).toEqual({ label: "abierta", tone: "open" });
+    expect(stateChip(entity("a", "q", null, { kind: "question", status: "done" }), false)).toEqual({ label: "atendido", tone: "done" });
+  });
+
+  it("calls a decision another one replaced replaced, and an archived one muted", () => {
+    expect(stateChip(entity("a", "d", null), true)).toEqual({ label: "reemplazada", tone: "muted" });
+    expect(stateChip(entity("a", "d", null, { status: "superseded" }), false)).toEqual({ label: "reemplazada", tone: "muted" });
+    expect(stateChip(entity("a", "t", null, { kind: "task", status: "archived" }), false)?.tone).toBe("muted");
+    // Only a decision is called replaced because of a link; an idea keeps saying nothing.
+    expect(stateChip(entity("a", "i", null, { kind: "idea" }), true)).toBeNull();
+  });
+
+  it("shows any other state as plain information", () => {
+    expect(stateChip(entity("a", "t", null, { kind: "task", fields: { state: "bloqueada" } }), false)).toEqual({ label: "bloqueada", tone: "info" });
   });
 });
 

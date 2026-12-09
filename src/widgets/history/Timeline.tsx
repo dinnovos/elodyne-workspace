@@ -1,28 +1,19 @@
 // Timeline mode: the undated band, the activity strip and the day-by-day feed, newest first.
 // Selecting an item lights up its thread (what is connected to it) and dims the rest.
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type UIEvent } from "react";
 import {
   itemId, setOccurredAt,
-  type Entity, type Person, type Summary, type TimelineFilters, type TimelineItem,
+  type Entity, type Summary, type TimelineFilters, type TimelineItem,
 } from "./api";
 import type { HistoryData } from "./useHistory";
 import {
-  KIND_COLOR, WARN_COLOR, itemDay, kindColor, kindLabel, localTime, own,
-  relativeDayLabel, shortSha, statusColor, statusLabel,
+  KIND_COLOR, itemDay, kindColor, kindLabel, localTime, own,
+  relativeDayLabel, shortSha, stateChip,
 } from "./format";
+import { Glyph, KindIcon } from "./icons";
 import { inThread, threadCommitPrefixes } from "./thread";
 import { useToday } from "./useToday";
-
-const TYPE_CHIPS: { key: string | null; label: string; kinds: string[] | null }[] = [
-  { key: null, label: "Todo", kinds: null },
-  { key: "decision", label: "Decisiones", kinds: ["decision"] },
-  { key: "source", label: "Reuniones y fuentes", kinds: ["source"] },
-  { key: "idea", label: "Ideas", kinds: ["idea"] },
-  { key: "task", label: "Tareas", kinds: ["task", "requirement"] },
-  { key: "error", label: "Errores", kinds: ["error", "question"] },
-  { key: "commits", label: "Commits", kinds: ["commits"] },
-];
 
 /** What links say about an item: where it came from. */
 const HINTS: Record<string, string> = { came_from: "Salió de", replaces: "Reemplaza a", answers: "Responde a", born_from: "Nació de" };
@@ -39,9 +30,8 @@ export interface Selection {
 
 interface Props {
   data: HistoryData;
-  people: Person[];
+  /** What is being filtered: the empty state says whether a filter is the reason for nothing. */
   filters: TimelineFilters;
-  setFilters: (f: TimelineFilters) => void;
   selection: Selection | null;
   thread: Set<string> | null;
   /** An item to scroll to (loading older pages if it is not there yet). */
@@ -57,12 +47,11 @@ function selectionOf(item: TimelineItem): Selection {
     : { id: item.id, key: { shas: item.commits.map(c => c.sha) }, title: `${item.commits.length} commits de ${item.author}` };
 }
 
-export function Timeline({ data, people, filters, setFilters, selection, thread, reveal, onRevealed, onSelect, onOpenRelations }: Props) {
+export function Timeline({ data, filters, selection, thread, reveal, onRevealed, onSelect, onOpenRelations }: Props) {
   const feedRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const revealPages = useRef(0);
   const today = useToday();
-  const activeChip = TYPE_CHIPS.find(c => JSON.stringify(c.kinds) === JSON.stringify(filters.kinds))?.key ?? null;
 
   const days = useMemo(() => {
     const out: { day: string; items: TimelineItem[] }[] = [];
@@ -117,43 +106,6 @@ export function Timeline({ data, people, filters, setFilters, selection, thread,
 
   return (
     <div className="hw-timeline">
-      <div className="hw-filters" role="group" aria-label="Filtrar la línea de tiempo">
-        {TYPE_CHIPS.map(c => (
-          <button
-            key={c.label}
-            type="button"
-            aria-pressed={activeChip === c.key}
-            className={`hw-chip${activeChip === c.key ? " on" : ""}`}
-            onClick={() => setFilters({ ...filters, kinds: c.kinds })}
-          >
-            <span className="hw-dot" style={{ background: c.key ? own(KIND_COLOR, c.key) : "var(--text-primary)" }} />
-            {c.label}
-          </button>
-        ))}
-        {people.length > 0 && <span className="hw-sep" />}
-        {people.length > 0 && (
-          <button
-            type="button"
-            aria-pressed={filters.person === null}
-            className={`hw-chip${filters.person === null ? " on" : ""}`}
-            onClick={() => setFilters({ ...filters, person: null })}
-          >
-            Todas las personas
-          </button>
-        )}
-        {people.map(p => (
-          <button
-            key={p.id}
-            type="button"
-            aria-pressed={filters.person === p.id}
-            className={`hw-chip${filters.person === p.id ? " on" : ""}`}
-            onClick={() => setFilters({ ...filters, person: p.id })}
-          >
-            {p.is_self ? `${p.name} (yo)` : p.name}
-          </button>
-        ))}
-      </div>
-
       {data.summary && data.summary.undated.length > 0 && <UndatedBand undated={data.summary.undated} />}
       {data.summary && <ActivityStrip summary={data.summary} thread={thread} selectionId={selectedId} onSelect={onSelect} />}
 
@@ -229,14 +181,15 @@ const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, onSelect }
 
   if (item.type === "commits") {
     return (
-      <div className={cls} data-item-id={item.id}>
+      <div className={cls} data-item-id={item.id} style={{ "--k": KIND_COLOR.commits } as CSSProperties}>
         <button type="button" className="hw-row" aria-pressed={selected} onClick={() => onSelect(item)}>
-          <span className="hw-time">{localTime(item.occurred_at)}</span>
-          <span className="hw-kind" style={{ color: KIND_COLOR.commits }}><span className="hw-square" style={{ background: KIND_COLOR.commits }} />Commits</span>
+          <span className="hw-bar" aria-hidden="true" />
+          <KindIcon kind="commits" />
           <span className="hw-body">
             <span className="hw-title">{item.commits.length} {item.commits.length === 1 ? "commit" : "commits"}{item.components.length > 0 ? ` en ${item.components.join(", ")}` : ""}</span>
-            <span className="hw-meta">{item.author}</span>
+            <span className="hw-line"><span className="hw-meta">{item.author}</span></span>
           </span>
+          <span className="hw-time">{localTime(item.occurred_at)}</span>
         </button>
         <button type="button" className="hw-expand" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? "Ocultar" : "Ver commits"}</button>
         {open && (
@@ -256,22 +209,32 @@ const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, onSelect }
   const hint = item.links.find(l => l.direction === "outgoing" && own(HINTS, l.relation) && l.title);
   // A decision another one replaced reads as replaced even if nobody changed its status.
   const replaced = item.links.some(l => l.relation === "replaces" && l.direction === "incoming");
-  const status = replaced && e.kind === "decision" ? "reemplazada" : statusLabel(e);
+  const state = stateChip(e, replaced);
   const meta = [...new Set(people), ...new Set(components)].join(" · ");
+  // A fact whose day is all that is known has no hour to show.
+  const time = e.occurred_at && !e.occurred_day_only ? localTime(e.occurred_at) : null;
   return (
-    <div className={cls} data-item-id={e.id}>
+    <div className={cls} data-item-id={e.id} style={{ "--k": kindColor(e.kind) } as CSSProperties}>
       <button type="button" className="hw-row" aria-pressed={selected} onClick={() => onSelect(item)}>
-        <span className="hw-time">{localTime(e.occurred_at ?? "", e.occurred_day_only)}</span>
-        <span className="hw-kind" style={{ color: kindColor(e.kind) }}><span className="hw-square" style={{ background: kindColor(e.kind) }} />{kindLabel(e.kind, e.subtype)}</span>
+        <span className="hw-bar" aria-hidden="true" />
+        <KindIcon kind={e.kind} />
         <span className="hw-body">
-          <span className="hw-title-line">
-            <span className="hw-title">{e.title}</span>
-            {status && <span className="hw-status" style={{ color: statusColor(status), borderColor: statusColor(status) }}>{status}</span>}
-            {e.confirmation === "suggested" && <span className="hw-status" style={{ color: WARN_COLOR, borderColor: WARN_COLOR }}>por revisar</span>}
+          <span className="hw-title">{e.title}</span>
+          <span className="hw-line">
+            <span className="hw-kindname">{kindLabel(e.kind, e.subtype)}</span>
+            {meta && <span className="hw-meta">{meta}</span>}
+            {e.confirmation === "suggested" && <span className="hw-state hw-state--review"><Glyph name="review" />por revisar</span>}
+            {state && (
+              <span className={`hw-state hw-state--${state.tone}`}>
+                {state.tone === "open" && <Glyph name="open" />}
+                {state.tone === "done" && <Glyph name="done" />}
+                {state.label}
+              </span>
+            )}
           </span>
-          {meta && <span className="hw-meta">{meta}</span>}
           {hint && <span className="hw-hint">{own(HINTS, hint.relation)}: {hint.title}</span>}
         </span>
+        {time && <span className="hw-time">{time}</span>}
       </button>
     </div>
   );

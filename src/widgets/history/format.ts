@@ -38,9 +38,6 @@ export const KIND_COLOR: Record<string, string> = {
   commits: "var(--hw-commits)",
 };
 
-/** The color of "por revisar" and other warnings. */
-export const WARN_COLOR = "var(--hw-warn)";
-
 /** A value of a table by a key that comes from the server: only the table's own entries, never
  *  something inherited by every object (`constructor`, `toString`). */
 export function own<T>(table: Record<string, T>, key: string | null | undefined): T | undefined {
@@ -67,6 +64,32 @@ export function statusLabel(entity: Entity): string | null {
   if (typeof state === "string" && state) return state;
   if (entity.status === "active" && entity.kind !== "decision") return null;
   return own(STATUS_LABEL, entity.status) ?? entity.status;
+}
+
+export type StateTone = "open" | "done" | "muted" | "info";
+
+/** What a row says about the state of a thing. */
+export interface StateChip {
+  label: string;
+  tone: StateTone;
+}
+
+/** Kinds that wait for someone until they are attended to. */
+const OPEN_KINDS = new Set(["task", "error", "question", "requirement"]);
+
+/**
+ * What a row says about a thing's state, and only when it is not the usual one: a decision that is
+ * simply in force says nothing, a task nobody has attended to says "abierta".
+ */
+export function stateChip(entity: Entity, replaced: boolean): StateChip | null {
+  if (replaced && entity.kind === "decision") return { label: "reemplazada", tone: "muted" };
+  const label = statusLabel(entity);
+  if (label === null) return OPEN_KINDS.has(entity.kind) ? { label: "abierta", tone: "open" } : null;
+  if (label === "activa") return null;
+  if (label === "atendido" || label === "done") return { label, tone: "done" };
+  if (["reemplazada", "archivada", "revocada"].includes(label)) return { label, tone: "muted" };
+  if (["abierta", "abierto", "open", "todo", "in_progress"].includes(label)) return { label, tone: "open" };
+  return { label, tone: "info" };
 }
 
 export function statusColor(label: string): string {

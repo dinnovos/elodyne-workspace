@@ -7,14 +7,13 @@ vi.mock("./api", async importOriginal => {
 });
 
 import * as api from "./api";
-import type { Person, TimelineFilters } from "./api";
+import type { TimelineFilters } from "./api";
 import { commitItem, entity, entityItem, link, summary } from "./fixtures";
 import { Timeline } from "./Timeline";
 import type { HistoryData } from "./useHistory";
 
 const setOccurredAt = vi.mocked(api.setOccurredAt);
 const NO_FILTERS: TimelineFilters = { kinds: null, person: null, q: "" };
-const ANA: Person = { id: "entity:ana", name: "Ana", is_self: true };
 const SHA = "abc1234def5678abc1234def5678abc1234def56";
 
 function makeData(over: Partial<HistoryData> = {}): HistoryData {
@@ -26,10 +25,10 @@ function makeData(over: Partial<HistoryData> = {}): HistoryData {
 
 function show(props: Partial<React.ComponentProps<typeof Timeline>> = {}) {
   const handlers = {
-    setFilters: vi.fn(), onRevealed: vi.fn(), onSelect: vi.fn(), onOpenRelations: vi.fn(),
+    onRevealed: vi.fn(), onSelect: vi.fn(), onOpenRelations: vi.fn(),
   };
   const all = {
-    data: makeData(), people: [] as Person[], filters: NO_FILTERS, selection: null, thread: null, reveal: null,
+    data: makeData(), filters: NO_FILTERS, selection: null, thread: null, reveal: null,
     ...handlers, ...props,
   };
   const view = render(<Timeline {...all} />);
@@ -61,7 +60,7 @@ describe("the feed", () => {
   it("shows no hour for a fact whose day is all that is known, and calls a replaced decision replaced", () => {
     const { container } = show({ data: makeData({ items: [dayOnly] }) });
     const row = container.querySelector(".hw-item")!;
-    expect(row.querySelector(".hw-time")?.textContent).toBe("—");
+    expect(row.querySelector(".hw-time")).toBeNull();
     expect(row.textContent).toContain("reemplazada");
   });
 
@@ -93,6 +92,16 @@ describe("the feed", () => {
     show({ data: makeData({ items: [entityItem("3", "Dudosa", "2026-11-10T10:00:00+00:00", { confirmation: "suggested" })] }) });
     screen.getByText("por revisar");
   });
+
+  it("shows what is open and what is done as a word with a shape, not only a color", () => {
+    const { container } = show({ data: makeData({ items: [
+      entityItem("4", "Pendiente", "2026-11-10T10:00:00+00:00", { kind: "task" }),
+      entityItem("5", "Hecha", "2026-11-10T11:00:00+00:00", { kind: "task", status: "done" }),
+    ] }) });
+    expect(container.querySelector(".hw-state--open")?.textContent).toBe("abierta");
+    expect(container.querySelector(".hw-state--open svg")).not.toBeNull();
+    expect(container.querySelector(".hw-state--done svg")).not.toBeNull();
+  });
 });
 
 describe("the empty and failing states", () => {
@@ -114,29 +123,6 @@ describe("the empty and failing states", () => {
     show({ data: makeData({ loading: true }) });
     screen.getByText("Cargando…");
     expect(screen.queryByText(/Todavía no hay nada/)).toBeNull();
-  });
-});
-
-describe("filters", () => {
-  it("expose which one is on, and change the kinds or the person when clicked", () => {
-    const { setFilters, props, rerender } = show({ people: [ANA] });
-    expect(screen.getByRole("button", { name: "Todo" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "Decisiones" }).getAttribute("aria-pressed")).toBe("false");
-
-    fireEvent.click(screen.getByRole("button", { name: "Decisiones" }));
-    expect(setFilters).toHaveBeenLastCalledWith({ ...NO_FILTERS, kinds: ["decision"] });
-    fireEvent.click(screen.getByRole("button", { name: "Ana (yo)" }));
-    expect(setFilters).toHaveBeenLastCalledWith({ ...NO_FILTERS, person: "entity:ana" });
-
-    rerender(<Timeline {...props} filters={{ ...NO_FILTERS, kinds: ["decision"] }} />);
-    expect(screen.getByRole("button", { name: "Decisiones" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "Todo" }).getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("clear the person with 'all people'", () => {
-    const { setFilters } = show({ people: [ANA], filters: { ...NO_FILTERS, person: "entity:ana" } });
-    fireEvent.click(screen.getByRole("button", { name: "Todas las personas" }));
-    expect(setFilters).toHaveBeenLastCalledWith({ ...NO_FILTERS, person: null });
   });
 });
 

@@ -77,7 +77,7 @@ describe("the timeline's day labels", () => {
   it("say 'Hoy' and 'Ayer' about the right days, and change by themselves at midnight", async () => {
     render(
       <Timeline
-        data={data()} people={[]} filters={{ kinds: null, person: null, q: "" }} setFilters={() => {}}
+        data={data()} filters={{ kinds: null, person: null, q: "" }}
         selection={null} thread={null} reveal={null} onRevealed={() => {}} onSelect={() => {}} onOpenRelations={() => {}}
       />,
     );
