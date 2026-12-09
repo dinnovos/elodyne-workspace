@@ -31,6 +31,8 @@ pub struct AppState {
     /// Serializes git imports so two never interleave on the same data.
     pub git_import_lock:     Arc<Mutex<()>>,
     pub users:               Arc<UserStore>,
+    /// What people paste into terminals (images), kept for a while in Elodyne's own folder.
+    pub attachments:         crate::attachments::Attachments,
     pub user_id:             String,
     pub canvas_channel:      CanvasChannel,
     /// Limits concurrent MCP tool calls to avoid overloading the DB.
@@ -58,6 +60,9 @@ impl AppState {
             transcripts: Arc::new(TranscriptStore::new(db.clone())),
             copies: Arc::new(Copies::default()),
             users: Arc::new(UserStore::new(db.clone())),
+            attachments: crate::attachments::Attachments::new(
+                dir.join("attachments"), 1024 * 1024, std::time::Duration::from_secs(86_400),
+            ),
             db,
             git_import_lock: Arc::new(Mutex::new(())),
             user_id: "u".to_string(),

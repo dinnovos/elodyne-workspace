@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod admin;
+pub mod attachments;
 pub mod canvas;
 pub mod reviews;
 pub mod claude_integration;

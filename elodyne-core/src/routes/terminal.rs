@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant, sleep_until};
 
+use crate::attachments::Attachments;
 use crate::state::AppState;
 
 const DEFAULT_COLS: u16   = 220;
@@ -132,10 +133,15 @@ impl Session {
 static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<Session>>>> = LazyLock::new(Default::default);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-fn valid_key(key: &str) -> bool {
+pub(crate) fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && key.len() <= MAX_SESSION_KEY_LEN
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Whether a shell is running under `key` (attachments are only taken for a terminal that exists).
+pub(crate) fn session_exists(key: &str) -> bool {
+    SESSIONS.lock().ok().is_some_and(|map| map.contains_key(key))
 }
 
 /// Records that the Claude Code conversation `conversation_id` runs in the shell `key`. Returns
@@ -197,7 +203,7 @@ fn unregister(key: &str, session: &Arc<Session>) {
 }
 
 /// Starts the shell and the threads that move its bytes, then the driver task.
-fn start_session(key: &str, working_dir: Option<PathBuf>) -> anyhow::Result<Arc<Session>> {
+fn start_session(key: &str, working_dir: Option<PathBuf>, attachments: Attachments) -> anyhow::Result<Arc<Session>> {
     let pair = native_pty_system().openpty(PtySize {
         rows: DEFAULT_ROWS,
         cols: DEFAULT_COLS,
@@ -266,7 +272,7 @@ fn start_session(key: &str, working_dir: Option<PathBuf>) -> anyhow::Result<Arc<
         }),
         conversations: Mutex::new(Vec::new()),
     });
-    tokio::spawn(drive(key.to_string(), Arc::clone(&session), pair.master, pair.slave, child_pid, out_rx, exit_rx, control_rx));
+    tokio::spawn(drive(key.to_string(), Arc::clone(&session), pair.master, pair.slave, child_pid, out_rx, exit_rx, control_rx, attachments));
     Ok(session)
 }
 
@@ -282,6 +288,7 @@ async fn drive(
     mut out_rx:     mpsc::Receiver<Vec<u8>>,
     mut exit_rx:    mpsc::Receiver<u32>,
     mut control_rx: mpsc::Receiver<Control>,
+    attachments:    Attachments,
 ) {
     let mut pending_resize: Option<PtySize> = None;
     let mut resize_sleep = Box::pin(sleep_until(Instant::now()));
@@ -343,6 +350,8 @@ async fn drive(
     if let Some(pid) = child_pid {
         kill_tree(pid);
     }
+    // However it ended (exit, close, inactivity), what was attached to it goes too.
+    attachments.remove_terminal(&key).await;
     tracing::info!(session = %key, "terminal session ended");
 }
 
@@ -416,7 +425,7 @@ pub async fn terminal_ws_handler(
                 tracing::warn!("terminal session limit ({MAX_SESSIONS}) reached, rejecting connection");
                 return (StatusCode::SERVICE_UNAVAILABLE, "terminal session limit reached").into_response();
             }
-            match start_session(&key, working_dir) {
+            match start_session(&key, working_dir, state.attachments.clone()) {
                 Ok(s) => {
                     if let Some(command) = startup {
                         // The shell reads it once it is ready: the terminal buffers input.
@@ -515,11 +524,13 @@ async fn attach(mut socket: WebSocket, session: Arc<Session>) {
 }
 
 /// DELETE /api/v1/terminal/sessions/{key} — the user closed the widget: end its shell.
-pub async fn close_session(Path(key): Path<String>) -> StatusCode {
+pub async fn close_session(State(state): State<AppState>, Path(key): Path<String>) -> StatusCode {
     let session = SESSIONS.lock().ok().and_then(|map| map.get(&key).cloned());
     if let Some(session) = session {
         let _ = session.control.send(Control::Close).await;
     }
+    // What was pasted into this terminal goes with it.
+    state.attachments.remove_terminal(&key).await;
     StatusCode::NO_CONTENT
 }
 

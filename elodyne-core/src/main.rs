@@ -23,6 +23,7 @@ use tower_http::cors::CorsLayer;
 use tracing_subscriber::EnvFilter;
 
 mod agent_config;
+mod attachments;
 mod git_reader;
 mod local_only;
 mod routes;
@@ -86,6 +87,7 @@ async fn main() -> anyhow::Result<()> {
         copies: Arc::new(transcripts::Copies::default()),
         git_import_lock: Arc::new(tokio::sync::Mutex::new(())),
         users: users_store,
+        attachments: attachments::Attachments::from_env(std::path::Path::new(&db_path)),
         user_id,
         canvas_channel: canvas::new_canvas_channel(),
         tool_semaphore: Arc::new(Semaphore::new(8)),
@@ -111,6 +113,13 @@ async fn main() -> anyhow::Result<()> {
         .allow_origin(local_only::allowed_origins().iter().filter_map(|o| HeaderValue::from_str(o).ok()).collect::<Vec<_>>())
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::PUT, Method::OPTIONS])
         .allow_headers(tower_http::cors::Any);
+
+    // Old attachments are swept off the startup path; the upload route takes bodies up to the size limit.
+    let attachment_limit = state.attachments.max_bytes();
+    tokio::spawn({
+        let attachments = state.attachments.clone();
+        async move { attachments.sweep().await }
+    });
 
     let app = Router::new()
         // Health + system info
@@ -146,6 +155,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/terminal/ws",                     get(terminal::terminal_ws_handler))
         .route("/api/v1/terminal/sessions/{key}",         axum::routing::delete(terminal::close_session))
         .route("/api/v1/terminal/sessions/{key}/conversations", get(terminal::session_conversations))
+        .route("/api/v1/terminal/sessions/{key}/attachments", post(routes::attachments::upload).layer(DefaultBodyLimit::max(attachment_limit)))
         .route("/api/v1/projects/{id}/conversations/{session}/messages", get(conversations::messages))
         .route("/api/v1/projects/{id}/conversations/{session}/messages/search", get(conversations::search_messages))
         // MCP endpoint for agents (Streamable HTTP)

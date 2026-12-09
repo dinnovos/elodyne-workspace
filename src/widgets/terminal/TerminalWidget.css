@@ -560,3 +560,15 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .rt-ghost-title { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes rt-ghost-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .rt-ghost { animation: none; } .tw-terminal--retake, .tw-terminal--retake::after { transition: none; } }
+
+/* ── Attaching files: the clip button, the notice and the mark while files are dragged over ── */
+.tw-clip-btn { display: inline-flex; align-items: center; padding: 3px 6px; border: 1px solid var(--border-default); border-radius: 5px; background: none; color: var(--text-secondary); cursor: pointer; }
+.tw-clip-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.tw-clip-btn:disabled { opacity: 0.45; cursor: default; }
+.tw-clip-btn:focus-visible, .tw-notice button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.tw-notice { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; font-size: 12px; color: var(--text-primary); background: var(--bg-raised); border-bottom: 1px solid var(--border-default); }
+.tw-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tw-notice button { padding: 0 6px; border: 0; border-radius: 5px; background: none; color: var(--text-muted); font: inherit; font-size: 16px; line-height: 1.2; cursor: pointer; }
+.tw-notice button:hover { background: var(--bg-hover); color: var(--text-primary); }
+.tw-notice--error { box-shadow: inset 3px 0 0 var(--danger); }
+.tw-root[data-drop-over] .tw-terminal { outline: 2px dashed var(--border-focus); outline-offset: -4px; }

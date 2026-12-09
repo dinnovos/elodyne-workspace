@@ -2,6 +2,14 @@ import { SERVER_URL } from "../../config";
 
 export { SERVER_URL };
 
+/** A failed answer, with the status so a caller can word it for the person. */
+export class HttpError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "HttpError";
+  }
+}
+
 async function throwIfError(res: Response): Promise<void> {
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
@@ -9,7 +17,7 @@ async function throwIfError(res: Response): Promise<void> {
       const body = await res.json() as { error?: string };
       if (body.error) msg = body.error;
     } catch { /* ignore parse errors */ }
-    throw new Error(msg);
+    throw new HttpError(msg, res.status);
   }
 }
 
@@ -33,6 +41,17 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+  });
+  await throwIfError(res);
+  return res.json() as Promise<T>;
+}
+
+/** Sends a file as it is (not JSON); `type` is what the file is, e.g. "image/png". */
+export async function apiPostBinary<T>(path: string, body: Blob, type: string): Promise<T> {
+  const res = await fetch(`${SERVER_URL}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": type },
+    body,
   });
   await throwIfError(res);
   return res.json() as Promise<T>;

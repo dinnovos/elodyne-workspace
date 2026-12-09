@@ -10,6 +10,9 @@ import { useEntityDrag } from "./useEntityDrag";
 import { retakePrompt, type Retake } from "./retake";
 import { ConversationPanel } from "./ConversationPanel";
 import { useTerminalConversation } from "./useTerminalConversation";
+import { useAttachments } from "./useAttachments";
+import { TERMINAL_KEY_ATTRIBUTE } from "./dropTarget";
+import { Paperclip } from "lucide-react";
 import "./TerminalWidget.css";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -48,6 +51,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
     () => ({ send: entity => typeText(retakePrompt(entity)), beginDrag: entityDrag.begin }),
     [typeText, entityDrag.begin],
   );
+  const attachments = useAttachments(id, containerRef, typeText, status === "connected");
   const conversation = useTerminalConversation(id);
   // Open by default once there is a conversation to show; a choice of the person wins afterwards.
   const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
@@ -55,7 +59,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
   const resizer = usePanelWidth(bodyRef);
 
   return (
-    <div className="tw-root">
+    <div className="tw-root" ref={attachments.rootRef} {...{ [TERMINAL_KEY_ATTRIBUTE]: id }}>
       {/* Header bar */}
       <div className="tw-header">
         <span className={`tw-status-dot tw-status-dot--${status}`} />
@@ -74,12 +78,34 @@ export function TerminalWidget({ id, config }: WidgetProps) {
             Conversación
           </button>
         )}
+        {attachments.canPick && (
+          <button
+            type="button"
+            className="tw-clip-btn"
+            aria-label="Adjuntar archivos…"
+            title="Adjuntar archivos: escribe su ruta en la terminal para que Claude los lea"
+            disabled={status !== "connected"}
+            onClick={() => void attachments.pickFiles()}
+          >
+            <Paperclip size={14} aria-hidden="true" />
+          </button>
+        )}
         {(status === "exited" || status === "error") && (
           <button className="tw-reconnect-btn" onClick={reconnect}>
             Reconectar
           </button>
         )}
       </div>
+
+      {attachments.notice && (
+        <div
+          className={`tw-notice tw-notice--${attachments.notice.tone}`}
+          role={attachments.notice.tone === "error" ? "alert" : "status"}
+        >
+          <span>{attachments.notice.text}</span>
+          <button type="button" aria-label="Cerrar aviso" onClick={attachments.dismissNotice}>×</button>
+        </div>
+      )}
 
       <div className="tw-body" ref={bodyRef}>
         {/* xterm.js mount point */}
