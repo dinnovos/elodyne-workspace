@@ -322,7 +322,16 @@ full-text index made storing it 12 times slower. `admin/reset` wipes the copy.
 
 ### Widget types
 
-`terminal`, `note`, `settings`, `history`, `review`, `conversations`
+`terminal`, `note`, `settings`, `history`, `review`, `conversations`, `projects`
+
+`projects` (the hub, for the main desktop) lists every project and, opened, its conversations
+(`useConversations`, read only for the projects opened). "Nueva sesión", "Retomar" and "Como copia" open
+an ordinary terminal widget on the desktop that is showing, with `config.projectId` (`projectFrom` in
+`useTerminal.ts`; it wins over the desktop's own project) so several projects run side by side. Those
+terminals are independent of the project desktops. A conversation that already has a terminal
+(`resumeSessionId` in any desktop's layout, `sessionsInUse.ts`) is not opened twice: the row says
+"en uso en el escritorio de X" and goes to that terminal. A conversation started by typing `claude`
+inside a plain terminal is not in the layout, so it is not detected.
 
 Adding a new widget type requires:
 1. A widget component in `src/widgets/<type>/`

@@ -192,6 +192,12 @@ export function terminalSocketUrl(sessionKey: string, projectId: string | null, 
   return SERVER_URL.replace(/^http/, "ws") + "/api/v1/terminal/ws?" + params.toString();
 }
 
+/** The project a terminal was opened for from the "Proyectos" widget, when it has one of its own. */
+export function projectFrom(config: Record<string, unknown>): string | null {
+  const id = config.projectId;
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
 /** What the conversations widget leaves in the config of the terminal it opens. */
 export function resumeFrom(config: Record<string, unknown>): ResumeConversation | null {
   const id = config.resumeSessionId;

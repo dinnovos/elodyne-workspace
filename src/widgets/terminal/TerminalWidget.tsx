@@ -2,7 +2,7 @@ import { useRef, useCallback, useMemo, useState } from "react";
 import { PANEL_MIN_PX, usePanelWidth } from "./usePanelWidth";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
-import { resumeFrom, useTerminal } from "./useTerminal";
+import { projectFrom, resumeFrom, useTerminal } from "./useTerminal";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { DragGhost } from "./DragGhost";
 import { EntityDragGhost } from "./EntityDragGhost";
@@ -28,8 +28,10 @@ export function TerminalWidget({ id, config }: WidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const bodyRef      = useRef<HTMLDivElement>(null);
   const addWidget    = useDesktopStore(s => s.addWidget);
-  // On a project desktop the shell opens in the project's folder.
-  const projectId    = useDesktopProjectId();
+  // On a project desktop the shell opens in the project's folder; a terminal opened from the
+  // "Proyectos" widget carries its own project, whatever desktop it sits on.
+  const desktopProjectId = useDesktopProjectId();
+  const projectId    = projectFrom(config) ?? desktopProjectId;
 
   const onDrop = useCallback(
     (text: string, x: number, y: number) => {

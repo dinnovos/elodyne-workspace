@@ -458,7 +458,7 @@ src/                      — React + Vite frontend
     renderer/             — Backgrounds, world renderer
   components/             — Desktop tabs, new-project dialog, onboarding, dock, toast
   hooks/                  — Theme, opacity, SFX, click-outside, toast
-  widgets/                — terminal, history, review (Por revisar), conversations, note, settings
+  widgets/                — terminal, history, review (Por revisar), conversations, projects (hub for the main desktop), note, settings
 
 src-tauri/                — Tauri shell (sidecar launch, tray icon, updater)
 docs/                     — Requirements draft and design notes

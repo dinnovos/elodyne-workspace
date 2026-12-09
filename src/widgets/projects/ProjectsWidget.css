@@ -1,0 +1,7 @@
+.pj-head { display: flex; align-items: center; gap: 8px; }
+.pj-head .cv-row-head { flex: 1; min-width: 0; }
+.pj-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.pj-sessions { padding: 4px 0 8px 22px; }
+.pj-session { display: flex; align-items: center; gap: 8px; }
+.pj-session .cv-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-inuse { font-size: 12px; color: var(--text-secondary, inherit); white-space: nowrap; }
