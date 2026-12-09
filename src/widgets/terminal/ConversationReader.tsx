@@ -15,7 +15,8 @@ import { dayLabel, localDay, localTime } from "../history/format";
 import { RichText } from "./RichText";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { MIN_QUERY_CHARS, SearchBox, SearchResultsPanel, useMessageSearch } from "./ReaderSearch";
-import { fetchMessages, type CopyStatus, type Message, type MessageHit } from "./transcriptApi";
+import { fetchMessages, searchMessages, type CopyStatus, type Message, type MessageHit } from "./transcriptApi";
+import type { JumpTarget } from "./originJump";
 import type { SelectionAnchor } from "./useTerminal";
 import type { TerminalConversation } from "./useTerminalConversation";
 
@@ -147,9 +148,25 @@ const EntryView = memo(function EntryView({ entry }: { entry: Entry }) {
   );
 }, (before, after) => sameEntry(before.entry, after.entry));
 
-/** `focusSearch`: a number that goes up each time the person asks for the search box (Ctrl+F). */
-export function ConversationReader({ projectId, conversation, focusSearch = 0 }: {
+/** The message a selection starts in: the nearest one marked with its place, or null when it is none. */
+function seqOfSelection(picked: Selection): number | null {
+  if (picked.rangeCount === 0) return null;
+  const start = picked.getRangeAt(0).startContainer;
+  const element = start instanceof Element ? start : start.parentElement;
+  const marked = element?.closest<HTMLElement>("[data-seq]")?.dataset.seq;
+  if (!marked) return null;
+  const seq = Number(marked);
+  return Number.isSafeInteger(seq) && seq >= 0 ? seq : null;
+}
+
+/**
+ * `focusSearch`: a number that goes up each time the person asks for the search box (Ctrl+F).
+ * `jumpTo`: go to where something was said (a saved item's "Ver dónde se dijo"); `onJumpHandled` runs
+ * once it has been taken, so coming back to this tab later does not jump again.
+ */
+export function ConversationReader({ projectId, conversation, focusSearch = 0, jumpTo = null, onJumpHandled }: {
   projectId: string; conversation: TerminalConversation; focusSearch?: number;
+  jumpTo?: JumpTarget | null; onJumpHandled?: () => void;
 }) {
   const session = conversation.session_id;
   const [items, setItems] = useState<Message[]>([]);
@@ -164,7 +181,7 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0 }:
   /** The last message seen at the end before scrolling up: what came after it is new. */
   const [seenSeq, setSeenSeq] = useState<number | null>(null);
   const [fontPx, setFontPx] = useState(storedFont);
-  const [selection, setSelection] = useState<{ text: string; anchor: SelectionAnchor } | null>(null);
+  const [selection, setSelection] = useState<{ text: string; anchor: SelectionAnchor; seq: number | null } | null>(null);
   /** Showing a part found by a search, not the end: what Claude adds is not followed. */
   const [detached, setDetached] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
@@ -184,6 +201,8 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0 }:
   const newestPageRef = useRef(0);
   /** Pages the conversation has, as of the last answer. */
   const pagesRef = useRef(1);
+  /** Messages per page, as of the last answer. */
+  const pageSizeRef = useRef(0);
   /** The message to scroll to once it is drawn. */
   const pendingSeq = useRef<number | null>(null);
   const itemsRef = useRef<Message[]>([]);
@@ -218,6 +237,7 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0 }:
         const newest = await fetchMessages(projectId, session);
         if (!current(call)) return;
         pagesRef.current = newest.pages;
+        pageSizeRef.current = newest.page_size;
         const known = itemsRef.current;
         if (detachedRef.current) {
           // Showing a part found by a search: only the count moves.
@@ -302,7 +322,7 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0 }:
   };
 
   /** A search result was picked: show that message, loading the page it is on and its neighbours. */
-  const goTo = async (hit: MessageHit) => {
+  const goTo = async (hit: Pick<MessageHit, "seq" | "page">) => {
     setResultsOpen(false);
     setJumpError(null);
     if (itemsRef.current.some(m => m.seq === hit.seq)) {
@@ -381,6 +401,35 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0 }:
     inputRef.current?.select();
   }, [focusSearch, ready]);
 
+  // Leaving the tab ends what was asked of the reader: an answer that arrives later is dropped.
+  useEffect(() => () => { generation.current += 1; }, []);
+
+  // Where a saved item was said. The first page has to be there to know how many messages a page holds.
+  useEffect(() => {
+    if (!ready || !jumpTo) return;
+    onJumpHandled?.();
+    const total = status?.total ?? 0;
+    if (jumpTo.seq !== undefined && jumpTo.seq < total && pageSizeRef.current > 0) {
+      void goTo({ seq: jumpTo.seq, page: Math.floor(jumpTo.seq / pageSizeRef.current) });
+      return;
+    }
+    if (jumpTo.quote === undefined) {
+      setJumpError(status?.copy.state === "copying"
+        ? "La copia de la conversación todavía se está haciendo: vuelve a intentarlo en un momento."
+        : "Ese mensaje ya no está en la copia de la conversación.");
+      return;
+    }
+    const mine = generation.current;
+    searchMessages(projectId, session, jumpTo.quote)
+      .then(found => {
+        if (generation.current !== mine) return;
+        const hit = found.items[0];
+        if (hit) void goTo(hit);
+        else setJumpError("No encontré esas palabras en la conversación: puede que Claude las haya resumido en vez de copiarlas.");
+      })
+      .catch(e => { if (generation.current === mine) setJumpError(`No pude buscar el mensaje: ${errorText(e)}`); });
+  }, [jumpTo, ready]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per request, when the reader is ready
+
   const entries = useMemo(() => entriesOf(items), [items]);
 
   const unseen = useMemo(() => {
@@ -419,7 +468,7 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0 }:
     const picked = window.getSelection();
     const text = picked?.toString().trim() ?? "";
     if (text.length < MIN_SELECTION_CHARS || !picked?.anchorNode || !listRef.current?.contains(picked.anchorNode)) return;
-    setSelection({ text, anchor: { x: e.clientX, y: e.clientY } });
+    setSelection({ text, anchor: { x: e.clientX, y: e.clientY }, seq: seqOfSelection(picked) });
   }, []);
 
   if (error && !status) return <p className="cv-error">No pude leer la conversación: {error}</p>;
@@ -491,7 +540,9 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0 }:
         <SelectionToolbar
           text={selection.text}
           anchor={selection.anchor}
+          projectId={projectId}
           session={session}
+          seq={selection.seq}
           onDismiss={() => { setSelection(null); window.getSelection()?.removeAllRanges(); }}
         />
       )}

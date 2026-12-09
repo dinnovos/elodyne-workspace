@@ -6,8 +6,8 @@ vi.mock("./transcriptApi", async importOriginal => {
   return { ...real, fetchMessages: vi.fn(), searchMessages: vi.fn() };
 });
 vi.mock("./SelectionToolbar", () => ({
-  SelectionToolbar: (props: { text: string; session?: string | null; onDismiss: () => void }) => (
-    <div data-testid="toolbar" data-session={props.session}>{props.text}<button onClick={props.onDismiss}>cerrar</button></div>
+  SelectionToolbar: (props: { text: string; session?: string | null; seq?: number | null; onDismiss: () => void }) => (
+    <div data-testid="toolbar" data-session={props.session} data-seq={props.seq ?? ""}>{props.text}<button onClick={props.onDismiss}>cerrar</button></div>
   ),
 }));
 
@@ -140,6 +140,19 @@ describe("reading comfortably", () => {
     expect(toolbar.getAttribute("data-session")).toBe("s");
     fireEvent.click(screen.getByRole("button", { name: "cerrar" }));
     expect(screen.queryByTestId("toolbar")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("tells the toolbar which message the selection starts in", async () => {
+    fetchMessages.mockResolvedValue(page([message({ seq: 3, text: "primero" }), message({ seq: 4, text: "segundo" })]));
+    await open();
+    const target = screen.getByText("segundo");
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.mouseUp(target, { clientX: 50, clientY: 60 });
+    expect(screen.getByTestId("toolbar").getAttribute("data-seq")).toBe("4");
     vi.useRealTimers();
   });
 
@@ -404,6 +417,82 @@ describe("searching the conversation", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await flush();
     expect(document.querySelector('[data-seq="100"]')?.classList.contains("rd-hit")).toBe(true);
+    vi.useRealTimers();
+  });
+});
+
+describe("going to where a saved item was said", () => {
+  const PAGE = 40;
+  const PAGES = 3;
+  const pageOf = (n: number): api.MessagePage => ({
+    items: Array.from({ length: PAGE }, (_, i) => message({ seq: n * PAGE + i, id: `m${n * PAGE + i}`, text: `mensaje ${n * PAGE + i}` })),
+    total: PAGE * PAGES, page: n, pages: PAGES, page_size: PAGE, copy: { state: "ready" },
+  });
+  const hit = (n: number): api.MessageHit =>
+    ({ seq: n, id: `m${n}`, role: "assistant", at: "2026-12-06T15:30:00Z", snippet: `mensaje ${n}`, page: Math.floor(n / PAGE) });
+
+  beforeEach(() => {
+    fetchMessages.mockImplementation(async (_project, _session, n) => pageOf(n ?? PAGES - 1));
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  async function openAt(jumpTo: { seq?: number; quote?: string }) {
+    const handled = vi.fn();
+    render(<ConversationReader projectId="p1" conversation={conversation} jumpTo={jumpTo} onJumpHandled={handled} />);
+    await flush();
+    return handled;
+  }
+
+  it("goes straight to the message it kept the place of, without searching, and marks it", async () => {
+    const handled = await openAt({ seq: 5 });
+    expect(searchMessages).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-seq="5"]')?.classList.contains("rd-hit")).toBe(true);
+    expect(handled).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("searches for the words an agent left, and goes to the first message that has them", async () => {
+    searchMessages.mockResolvedValue({ items: [hit(100), hit(5)], truncated: false });
+    await openAt({ quote: "vamos a usar puntaje ponderado" });
+    expect(searchMessages).toHaveBeenCalledWith("p1", "s", "vamos a usar puntaje ponderado");
+    expect(document.querySelector('[data-seq="100"]')?.classList.contains("rd-hit")).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("says so when the words are nowhere in the conversation", async () => {
+    searchMessages.mockResolvedValue({ items: [], truncated: false });
+    await openAt({ quote: "algo que nadie dijo" });
+    expect(screen.getByRole("alert").textContent).toContain("No encontré esas palabras");
+    expect(document.querySelector(".rd-hit")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("falls back to the words when the place is beyond what the copy has, and says so when there are none", async () => {
+    searchMessages.mockResolvedValue({ items: [hit(7)], truncated: false });
+    await openAt({ seq: 500, quote: "vamos a usar puntaje ponderado" });
+    expect(document.querySelector('[data-seq="7"]')?.classList.contains("rd-hit")).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("says why when the search for the words fails", async () => {
+    searchMessages.mockRejectedValue(new Error("sin red"));
+    await openAt({ quote: "vamos a usar puntaje ponderado" });
+    expect(screen.getByRole("alert").textContent).toContain("No pude buscar el mensaje: sin red");
+    vi.useRealTimers();
+  });
+
+  it("does not say the message is gone while the copy is still being made", async () => {
+    fetchMessages.mockImplementation(async (_project, _session, n) => ({ ...pageOf(n ?? PAGES - 1), copy: { state: "copying", done: 1, total: 2 } }));
+    await openAt({ seq: 500 });
+    const message = screen.getByRole("alert").textContent ?? "";
+    expect(message).toContain("todavía se está haciendo");
+    expect(message).not.toContain("ya no está");
+    vi.useRealTimers();
+  });
+
+  it("says the message is no longer in the copy when the place is beyond it and there are no words", async () => {
+    await openAt({ seq: 500 });
+    expect(screen.getByRole("alert").textContent).toContain("ya no está en la copia");
     vi.useRealTimers();
   });
 });

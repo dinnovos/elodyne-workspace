@@ -13,6 +13,9 @@ description: Record a decision in Elodyne with its reason, who took it, when, an
      mark the old one `status=superseded`.
 3. **Save it** with `entity_save`:
    - `kind=decision`, `project` = the folder you work in
+   - `session` and `quote`: this conversation's id and the exact words (8 to 200 characters) where
+     it was settled, copied from an earlier message, ideally the user's; the user can jump from the
+     decision to that message. Leave `quote` out if you have no exact words.
    - `title`: the decision in one line
    - `summary`: what exactly was decided, in the user's words
    - `fields.rationale`: why; `fields.alternatives`: what was rejected and why

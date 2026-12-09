@@ -3,11 +3,12 @@
 // blocks. Two tabs: the strip runs across the panel and what the open tab holds sits under it.
 // All text.
 
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { SavedCards } from "./SavedCards";
 import { ConversationReader } from "./ConversationReader";
 import type { TerminalConversation } from "./useTerminalConversation";
 import type { Retake } from "./retake";
+import type { JumpTarget } from "./originJump";
 import "../semantic-colors.css";
 import "../conversations/ConversationsWidget.css";
 
@@ -24,11 +25,15 @@ export function ConversationPanel({ conversation, projectId, width, retake }: {
   const [tab, setTab] = useState<Tab>("saved");
   /** Goes up each time Ctrl+F asks for the search box of the conversation. */
   const [searchAsked, setSearchAsked] = useState(0);
+  /** Where a saved item was said, until the reader takes it. */
+  const [jump, setJump] = useState<JumpTarget | null>(null);
   const base = useId();
   const strip = useRef<HTMLDivElement>(null);
   // The conversation is only read from a project's copy of it.
   const tabs = projectId ? TABS : TABS.slice(0, 1);
   const shown = tabs.some(t => t.id === tab) ? tab : tabs[0].id;
+  // A jump the reader never took (it was still loading) must not fire when the tab is opened later.
+  useEffect(() => { if (shown !== "conversation") setJump(null); }, [shown]);
   const tabId = (id: Tab) => `${base}-tab-${id}`;
   const paneId = `${base}-pane`;
 
@@ -38,6 +43,11 @@ export function ConversationPanel({ conversation, projectId, width, retake }: {
     e.preventDefault();
     setTab("conversation");
     setSearchAsked(n => n + 1);
+  };
+
+  const seeOrigin = (target: JumpTarget) => {
+    setJump(target);
+    setTab("conversation");
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -66,8 +76,11 @@ export function ConversationPanel({ conversation, projectId, width, retake }: {
       </div>
       <div className="tb-pane" role="tabpanel" id={paneId} aria-labelledby={tabId(shown)}>
         {shown === "saved"
-          ? <SavedCards entityId={conversation.entity_id} retake={retake} />
-          : projectId && <ConversationReader projectId={projectId} conversation={conversation} focusSearch={searchAsked} />}
+          ? <SavedCards entityId={conversation.entity_id} retake={retake} onSeeOrigin={projectId ? seeOrigin : undefined} />
+          : projectId && (
+            <ConversationReader projectId={projectId} conversation={conversation} focusSearch={searchAsked}
+              jumpTo={jump} onJumpHandled={() => setJump(null)} />
+          )}
       </div>
     </aside>
   );

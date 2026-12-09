@@ -362,3 +362,59 @@ describe("taking an item up in Claude", () => {
     vi.useRealTimers();
   });
 });
+
+describe("going back to where an item was said", () => {
+  const said = { ...saved, origin: { kind: "conversation", seq: 7 } };
+  beforeEach(() => {
+    fetchConnections.mockResolvedValue({
+      entity: entity("entity:a", "x", null), truncated: false,
+      connections: [{ relation: "came_from", direction: "incoming", confirmation: "confirmed", ref: "r", other: said, commit: null }],
+    });
+    fetchDetail.mockResolvedValue(detailOf(said, 20));
+  });
+
+  async function show(onSeeOrigin: ((target: unknown) => void) | undefined) {
+    render(<SavedCards entityId="entity:a" onSeeOrigin={onSeeOrigin} />);
+    await flush();
+  }
+
+  it("offers it with a button and with V, and says where the message is", async () => {
+    const seeOrigin = vi.fn();
+    await show(seeOrigin);
+    fireEvent.click(screen.getByRole("button", { name: "Ver dónde se dijo «Usar puntaje ponderado»" }));
+    expect(seeOrigin).toHaveBeenLastCalledWith({ seq: 7 });
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }), { key: "v" });
+    expect(seeOrigin).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it("is also in the modal, and closes it on the way", async () => {
+    const seeOrigin = vi.fn();
+    await show(seeOrigin);
+    fireEvent.click(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /Ver dónde se dijo$/ }));
+    expect(seeOrigin).toHaveBeenCalledWith({ seq: 7 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("is not offered for an item that does not know where it was said", async () => {
+    fetchConnections.mockResolvedValue({
+      entity: entity("entity:a", "x", null), truncated: false,
+      connections: [{ relation: "came_from", direction: "incoming", confirmation: "confirmed", ref: "r", other: saved, commit: null }],
+    });
+    const seeOrigin = vi.fn();
+    await show(seeOrigin);
+    expect(screen.queryByRole("button", { name: /Ver dónde se dijo/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }), { key: "v" });
+    expect(seeOrigin).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("is not offered when the panel has no reader to take the person to", async () => {
+    await show(undefined);
+    expect(screen.queryByRole("button", { name: /Ver dónde se dijo/ })).toBeNull();
+    vi.useRealTimers();
+  });
+});

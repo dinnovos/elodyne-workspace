@@ -19,6 +19,7 @@ import * as historyApi from "../history/api";
 import { entity } from "../history/fixtures";
 import { flush } from "../history/testing";
 import { ConversationPanel } from "./ConversationPanel";
+import * as transcriptApi from "./transcriptApi";
 
 const fetchConnections = vi.mocked(historyApi.fetchConnections);
 
@@ -103,6 +104,57 @@ describe("the tabs of the side panel", () => {
     render(<ConversationPanel width={360} projectId={null} conversation={conversation} />);
     await flush();
     expect(screen.getAllByRole("tab")).toHaveLength(1);
+    vi.useRealTimers();
+  });
+});
+
+describe("going from a saved item to where it was said", () => {
+  const conversation = { session_id: "s", entity_id: "entity:a", title: "Nueva" };
+  const said = entity("d1", "Usar puntaje ponderado", null, { kind: "decision", origin: { kind: "conversation", seq: 5 } });
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+    fetchConnections.mockResolvedValue({
+      entity: entity("entity:a", "x", null), truncated: false,
+      connections: [{ relation: "came_from", direction: "incoming", confirmation: "confirmed", ref: "d1", other: said, commit: null }],
+    });
+    vi.mocked(transcriptApi.fetchMessages).mockResolvedValue({
+      items: Array.from({ length: 10 }, (_, seq) => ({ seq, id: `m${seq}`, role: "assistant" as const, kind: "message" as const, text: `mensaje ${seq}`, at: null, cut: false })),
+      total: 10, page: 0, pages: 1, page_size: 40, copy: { state: "ready" },
+    });
+  });
+
+  it("opens the conversation at that message, once: coming back to the tab later does not jump again", async () => {
+    render(<ConversationPanel width={360} projectId="p1" conversation={conversation} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Ver dónde se dijo «Usar puntaje ponderado»" }));
+    await flush();
+    expect(screen.getByRole("tab", { name: "Conversación" }).getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector('[data-seq="5"]')?.classList.contains("rd-hit")).toBe(true);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Lo guardado" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Conversación" }));
+    await flush();
+    expect(document.querySelector(".rd-hit")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("forgets a jump the reader never took, so it does not fire when the tab is opened much later", async () => {
+    const fetch = vi.mocked(transcriptApi.fetchMessages);
+    const loaded = await fetch("p1", "s");
+    fetch.mockReturnValue(new Promise(() => {}));
+    render(<ConversationPanel width={360} projectId="p1" conversation={conversation} />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Ver dónde se dijo «Usar puntaje ponderado»" }));
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: "Lo guardado" }));
+    await flush();
+
+    fetch.mockResolvedValue(loaded);
+    fireEvent.click(screen.getByRole("tab", { name: "Conversación" }));
+    await flush();
+    expect(document.querySelector('[data-seq="5"]')).not.toBeNull();
+    expect(document.querySelector(".rd-hit")).toBeNull();
     vi.useRealTimers();
   });
 });

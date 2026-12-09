@@ -37,6 +37,9 @@ pub struct CreateBody {
     pub session:    Option<String>,
     /// Which message of that conversation (and which block of it) it was taken from.
     pub message:    Option<String>,
+    /// Its place in the conversation (`seq` of Elodyne's copy): what "Ver dónde se dijo" goes to.
+    /// Needs `session`.
+    pub seq:        Option<u64>,
 }
 
 /// Only what the app lets the user correct by hand; the rest is the agent's job.
@@ -76,11 +79,21 @@ fn error_response(e: &MemoryError) -> Response {
 /// Longest `message` reference accepted: a record id and a block number.
 const MAX_MESSAGE_REF_CHARS: usize = 64;
 
+/// Highest message place accepted: far beyond any real conversation, so a wrong number is refused
+/// instead of kept.
+const MAX_MESSAGE_SEQ: u64 = 10_000_000;
+
 /// The conversation a save names, checked: its id must be a session id and it needs a project.
 fn checked_session(body: &CreateBody) -> Result<Option<&str>, MemoryError> {
     let Some(session) = body.session.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        if body.seq.is_some() {
+            return Err(MemoryError::Invalid("seq is a message of a conversation: pass session".into()));
+        }
         return Ok(None);
     };
+    if body.seq.is_some_and(|seq| seq > MAX_MESSAGE_SEQ) {
+        return Err(MemoryError::Invalid(format!("seq is a message's place in the conversation (at most {MAX_MESSAGE_SEQ})")));
+    }
     if !elodyne_memory::is_session_id(session) {
         return Err(MemoryError::Invalid("session is the conversation's id (a UUID)".into()));
     }
@@ -110,7 +123,13 @@ pub async fn create(State(state): State<AppState>, Json(body): Json<CreateBody>)
         Err(e) => return error_response(&e),
     };
     let origin = match &session {
-        Some(session) => serde_json::json!({ "kind": "conversation", "session": session, "message": body.message }),
+        Some(session) => {
+            let mut origin = serde_json::json!({ "kind": "conversation", "session": session, "message": body.message });
+            if let Some(seq) = body.seq {
+                origin["seq"] = serde_json::json!(seq);
+            }
+            origin
+        }
         None => serde_json::json!({ "kind": "app" }),
     };
     let new = NewEntity {
@@ -205,7 +224,7 @@ mod tests {
         CreateBody {
             kind: "question".into(), title: title.into(), summary: String::new(), content: Some("the whole block".into()),
             subtype: None, project_id: project.map(str::to_string), occurred_at: Some("2026-12-06T10:30:00-05:00".into()),
-            session: session.map(str::to_string), message: Some("abc-123#2".into()),
+            session: session.map(str::to_string), message: Some("abc-123#2".into()), seq: None,
         }
     }
 
@@ -230,6 +249,30 @@ mod tests {
         let conversation = state.entities.find_conversation(&state.user_id, SESSION).await.unwrap().unwrap();
         let counts = state.entities.incoming_counts(&state.user_id, "came_from", std::slice::from_ref(&conversation.id)).await.unwrap();
         assert_eq!(counts.get(&conversation.id), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn the_message_a_block_was_taken_from_is_kept_in_its_origin() {
+        let (_dir, state, project) = world().await;
+        let mut b = body(Some(&project), Some(SESSION), "Where was it said?");
+        b.seq = Some(42);
+        let (status, saved) = answer(create(State(state), Json(b)).await).await;
+        assert_eq!(status, StatusCode::CREATED, "{saved}");
+        assert_eq!(saved["origin"]["seq"], 42);
+    }
+
+    #[tokio::test]
+    async fn a_message_place_needs_a_conversation_and_a_believable_number() {
+        let (_dir, state, project) = world().await;
+        for (session, seq) in [(None, 3), (Some(SESSION), MAX_MESSAGE_SEQ + 1)] {
+            let mut b = body(Some(&project), session, "Never saved");
+            b.seq = Some(seq);
+            let (status, _) = answer(create(State(state.clone()), Json(b)).await).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session:?} {seq}");
+        }
+        let (status, saved) = answer(create(State(state.clone()), Json(body(Some(&project), Some(SESSION), "No place"))).await).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert!(saved["origin"].get("seq").is_none(), "{saved}");
     }
 
     #[tokio::test]

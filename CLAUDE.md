@@ -305,6 +305,7 @@ socket is really open) and never presses Enter; Claude then reads the item itsel
 written by someone else is typed: the line may land at a bare shell prompt, where a title with `$(...)` would run on Enter, so
 kind and id are cut down to letters, digits and `:_.-`. The drag uses pointer events, not the browser's drag and drop (the
 desktop shell takes that one over on Windows).
+"Ver dónde se dijo" (a row's button, V, or the modal's button; `originJump.ts`) takes an item back to the message it was said in: opens the Conversación tab and the reader goes to it, once (`jumpTo` / `onJumpHandled`). A selection saved from the reader keeps `origin.seq`, the message's place in Elodyne's copy (`data-seq` of the message the selection starts in; `POST /api/v1/entities` takes `seq` only with `session`). Something an agent saved keeps `origin.quote`, the exact words it passed as `quote` to `entity_save` (8 to 200 characters, needs `session`), and the reader searches for them when asked (the first hit, the newest match); it is not resolved at save time because Claude Code writes its history with a delay and syncing the copy inside an MCP call can take seconds. An item with neither shows no button; old items are not backfilled.
 The panel's width is dragged by its edge or moved with the arrow keys and remembered (`usePanelWidth`). The server refreshes an Elodyne hook an earlier version installed
 (same port only) when it starts.
 

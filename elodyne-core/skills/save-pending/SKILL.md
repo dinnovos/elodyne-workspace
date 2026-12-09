@@ -22,7 +22,10 @@ description: Save into Elodyne what this conversation settled or left open and i
 4. **Save each one** with `entity_save`: `project` = the folder you work in, `session`, a
    one-line `title`, `summary` in the user's words, the reason in `fields.rationale` for
    decisions, and `occurred_at` when it was settled (today if it was just now). A decision
-   still being argued is a `question`, not a `decision`.
+   still being argued is a `question`, not a `decision`. Add `quote`: 8 to 200 characters copied
+   exactly from the message where it was said, ideally the user's own words from an earlier
+   turn (not what you are writing right now: it may not be in the conversation's copy yet).
+   The user can then jump from the item to that message. Leave it out if you have no exact words.
 5. **Optionally**, save the conversation's own summary in two or three sentences:
    `entity_save kind=source subtype=conversation project=... session=... summary=...`.
 6. **Tell the user** what you saved, one line per item grouped by kind, and what you left out

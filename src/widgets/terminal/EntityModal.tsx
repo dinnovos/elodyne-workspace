@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, Check, Copy, MessageSquareShare, Pencil, RotateCcw, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, Check, Copy, MessageSquareQuote, MessageSquareShare, Pencil, RotateCcw, Trash2, X } from "lucide-react";
 import { fetchContent, fetchDetail, updateEntity, type Entity, type EntityDetail, type EntityEdit } from "../history/api";
 import { authorLabel } from "../history/Detail";
 import { entityDate, fieldLabel, fieldValue, kindColor, kindLabel } from "../history/format";
@@ -59,7 +59,7 @@ function Editable({ label, empty, filled, onEdit, children }: {
   );
 }
 
-export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onClose }: {
+export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onSeeOrigin, onClose }: {
   entity: Entity;
   /** The status shown (the one just chosen, before the server's list catches up). */
   status: string;
@@ -67,6 +67,8 @@ export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onCl
   onDelete: () => void;
   /** Types the item into the terminal for Claude to pick up; absent when there is no terminal to type in. */
   onRetake?: () => void;
+  /** Present when the item knows where in the conversation it was said. */
+  onSeeOrigin?: () => void;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -183,6 +185,7 @@ export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onCl
       if (key === "a") { e.preventDefault(); toggleArchive(); return; }
       if (key === "e") { e.preventDefault(); startEditing("content"); return; }
       if (key === "r" && onRetake) { e.preventDefault(); onRetake(); return; }
+      if (key === "v" && onSeeOrigin) { e.preventDefault(); onSeeOrigin(); return; }
       if (e.key === "Delete") { e.preventDefault(); onDelete(); return; }
     }
     if (e.key !== "Tab" || !dialog.current) return;
@@ -242,6 +245,11 @@ export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onCl
             {closedNote && <span className="em-state">{closedNote}</span>}
           </span>
           <div className="em-tools">
+            {onSeeOrigin && (
+              <button type="button" className="em-tool" onClick={onSeeOrigin} title="Ir al mensaje de la conversación donde se dijo (V)">
+                <MessageSquareQuote size={14} aria-hidden="true" /> Ver dónde se dijo
+              </button>
+            )}
             {onRetake && (
               <button type="button" className="em-tool em-tool-main" onClick={onRetake} title="Escribirlo en la terminal para que Claude lo retome (R)">
                 <MessageSquareShare size={14} aria-hidden="true" /> Retomar en Claude
@@ -296,7 +304,7 @@ export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onCl
             </dl>
           )}
         </div>
-        <footer className="em-foot">Doble clic para editar · {onRetake && "R retomar en Claude · "}D atendido · A archivar · Supr eliminar · Esc cerrar</footer>
+        <footer className="em-foot">Doble clic para editar · {onRetake && "R retomar en Claude · "}{onSeeOrigin && "V ver dónde se dijo · "}D atendido · A archivar · Supr eliminar · Esc cerrar</footer>
       </div>
     </div>,
     document.body,

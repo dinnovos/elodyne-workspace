@@ -17,7 +17,7 @@ export interface Entity {
   occurred_day_only: boolean;
   fields: Record<string, unknown>;
   /** Where it comes from, e.g. {"kind": "file", "ref": "docs/decisions.md"}. */
-  origin: { kind?: string; ref?: unknown; session?: string; message?: string } | null;
+  origin: { kind?: string; ref?: unknown; session?: string; message?: string; seq?: number; quote?: string } | null;
   created_at: string;
 }
 

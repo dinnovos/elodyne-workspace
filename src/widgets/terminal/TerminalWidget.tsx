@@ -110,6 +110,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
         <SelectionToolbar
           text={selectedText}
           anchor={selectionAnchor}
+          projectId={projectId}
           session={conversation?.session_id ?? null}
           onDismiss={clearSelection}
         />

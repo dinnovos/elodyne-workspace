@@ -419,7 +419,8 @@ inbox. Never guess something into the memory.
 - Keep the user's words for decisions and agreements; put the reason in fields.rationale and \
 when it happened (not when you save it) in occurred_at, with the time when known.
 - The session-start briefing gives this conversation's session id: pass session=<id> to entity_save \
-so what you save is tied to the conversation it came from.
+so what you save is tied to the conversation it came from, and quote=<the words that justify it, \
+copied from an earlier message> so the user can jump to where it was said.
 - Never edit the project's own files to record any of this.
 - After saving, tell the user in one line per item what you saved.
 

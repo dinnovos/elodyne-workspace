@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiPost } from "../../lib/api/client";
-import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
+import { useDesktopStore } from "../../canvas/layout/store";
 import { StickyNote } from "lucide-react";
 import { ICON_PX, KindIcon } from "./kindIcons";
 import { SAVE_KINDS, SAVE_LABEL, type SaveKind } from "./transcriptApi";
@@ -11,8 +11,12 @@ import "../semantic-colors.css";
 interface Props {
   text: string;
   anchor: SelectionAnchor;
+  /** The project of the terminal the text came from (not the desktop's: a terminal opened from "Proyectos" has its own). */
+  projectId: string | null;
   /** The Claude Code conversation running in this terminal, when it is known: what is saved is tied to it. */
   session?: string | null;
+  /** The message of that conversation the selection starts in, when it is known: it is kept so the item can go back to it. */
+  seq?: number | null;
   onDismiss: () => void;
 }
 
@@ -119,13 +123,12 @@ function QuickForm({ label, defaultTitle, onConfirm, onCancel }: QuickFormProps)
   );
 }
 
-export function SelectionToolbar({ text, anchor, session, onDismiss }: Props) {
+export function SelectionToolbar({ text, anchor, projectId, session, seq, onDismiss }: Props) {
   const [action, setAction]     = useState<Action>(null);
   const [toast, setToast]       = useState<string | null>(null);
   const rootRef                 = useRef<HTMLDivElement>(null);
   const toastTimerRef           = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addWidget               = useDesktopStore(s => s.addWidget);
-  const projectId               = useDesktopProjectId();
 
   // M3 — cancel toast timer on unmount
   useEffect(() => {
@@ -169,6 +172,7 @@ export function SelectionToolbar({ text, anchor, session, onDismiss }: Props) {
         ...(projectId ? { project_id: projectId } : {}),
         // A conversation belongs to a project: without one the save stays loose.
         ...(projectId && session ? { session } : {}),
+        ...(projectId && session && seq != null ? { seq } : {}),
       });
       showToast(`Guardado como ${SAVE_LABEL[kind].toLowerCase()} ✓`);
     } catch (e) {

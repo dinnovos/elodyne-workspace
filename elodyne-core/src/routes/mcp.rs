@@ -298,6 +298,8 @@ struct EntitySaveArgs {
     allow_duplicate:      bool,
     /// The session id of this conversation (the session-start briefing gives it). A decision, task, error, idea, question or lesson is tied to that conversation; with kind=source subtype=conversation it saves the conversation's own summary.
     session:              Option<String>,
+    /// With session (or with id, to add it to an item already saved): the words from the conversation that justify this, 8 to 200 characters copied exactly, ideally the person's own words from an earlier message (not the turn you are writing: it may not be in the conversation's copy yet). Whitespace is collapsed. Elodyne uses them to take the person to the message where it was said. Not for people, components or the conversation's own summary.
+    quote:                Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -690,7 +692,7 @@ enum Saved {
     Similar(Vec<Entity>),
 }
 
-async fn create_entity(state: &AppState, a: &EntitySaveArgs, project: Option<&Project>) -> Result<Saved, String> {
+async fn create_entity(state: &AppState, a: &EntitySaveArgs, project: Option<&Project>, quote: Option<String>) -> Result<Saved, String> {
     let uid = &state.user_id;
     let kind = a.kind.as_deref().map(str::trim).filter(|k| !k.is_empty())
         .ok_or("kind is required to create (decision, task, person, component...; catalog_list shows all)")?;
@@ -764,7 +766,8 @@ async fn create_entity(state: &AppState, a: &EntitySaveArgs, project: Option<&Pr
                 status: a.status.clone(),
                 confirmation,
                 occurred_at: a.occurred_at.clone(),
-                origin: a.origin.clone().unwrap_or_else(|| json!({ "kind": "conversation" })),
+                origin: origin_with_quote(a.origin.clone(), quote)?
+                    .unwrap_or_else(|| json!({ "kind": "conversation" })),
                 fields: a.fields.clone().unwrap_or_else(|| json!({})),
                 created_by: "agent".to_string(),
                 created_by_name: Some(AGENT_NAME.to_string()),
@@ -791,7 +794,7 @@ async fn existing_person(state: &AppState, name: &str, emails: &[String]) -> Res
     }))
 }
 
-async fn update_entity(state: &AppState, id: &str, a: &EntitySaveArgs) -> Result<Entity, String> {
+async fn update_entity(state: &AppState, id: &str, a: &EntitySaveArgs, quote: Option<String>) -> Result<Entity, String> {
     let uid = &state.user_id;
     let current = state.entities.get(uid, id).await.map_err(err)?
         .ok_or_else(|| format!("no entity '{id}'; entity_find gives the ids"))?;
@@ -801,6 +804,9 @@ async fn update_entity(state: &AppState, id: &str, a: &EntitySaveArgs) -> Result
     // With a session, the project only says where the conversation lives (see `save_conversation`).
     if a.project.is_some() && a.session.is_none() {
         return Err("an entity cannot move to another project; leave project out when updating".to_string());
+    }
+    if quote.is_some() && !kind_takes_quote(&current.kind) {
+        return Err(format!("a {} takes no quote: it is for what was said in a conversation", current.kind));
     }
 
     match current.kind.as_str() {
@@ -849,7 +855,12 @@ async fn update_entity(state: &AppState, id: &str, a: &EntitySaveArgs) -> Result
             if a.take_identity.is_some() || a.emails.is_some() || a.aliases.is_some() || a.anchors.is_some() {
                 return Err("emails, aliases and take_identity are for people; anchors are for components".to_string());
             }
-            let patch = generic_patch(a, true);
+            let mut patch = generic_patch(a, true);
+            // A quote joins what the origin already says (session, place) instead of replacing it.
+            if quote.is_some() {
+                let base = a.origin.clone().or_else(|| Some(current.origin.clone()));
+                patch.origin = origin_with_quote(base, quote)?;
+            }
             if !patch_is_empty(&patch) {
                 state.entities.update(uid, &current.id, patch).await.map_err(err)?;
             }
@@ -868,6 +879,47 @@ fn session_of(a: &EntitySaveArgs) -> Result<Option<&str>, String> {
     }
 }
 
+/// Shortest and longest `quote` kept: under the first it matches almost any message; the second is
+/// what the conversation search accepts.
+const MIN_QUOTE_CHARS: usize = 8;
+const MAX_QUOTE_CHARS: usize = elodyne_memory::MAX_TRANSCRIPT_QUERY_CHARS;
+
+/// The `quote` of a call, checked and trimmed. It is text an agent wrote: it is only ever stored and
+/// searched for, never shown as markup or typed anywhere.
+fn quote_of(a: &EntitySaveArgs) -> Result<Option<String>, String> {
+    let Some(raw) = a.quote.as_deref() else { return Ok(None) };
+    let quote = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let length = quote.chars().count();
+    if length < MIN_QUOTE_CHARS || length > MAX_QUOTE_CHARS {
+        return Err(format!("quote is the exact words that justify this, {MIN_QUOTE_CHARS} to {MAX_QUOTE_CHARS} characters (it has {length}); leave it out if you have none"));
+    }
+    if a.id.is_none() && session_of(a)?.is_none() {
+        return Err("quote points into a conversation: pass session too".to_string());
+    }
+    if a.kind.as_deref().map(str::trim).is_some_and(|k| !kind_takes_quote(k)) || is_conversation_summary(a) {
+        return Err("quote is for what was said in a conversation (decision, task, error, idea, question, lesson), not for people, components or the conversation's own summary".to_string());
+    }
+    Ok(Some(quote))
+}
+
+/// `origin` with the quote added, over what the call said or, when updating, what the entity had.
+fn origin_with_quote(base: Option<Value>, quote: Option<String>) -> Result<Option<Value>, String> {
+    let Some(quote) = quote else { return Ok(base) };
+    let mut origin = match base {
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err("origin must be an object, like {\"kind\": \"conversation\"}".to_string()),
+        None => serde_json::Map::new(),
+    };
+    origin.entry("kind").or_insert_with(|| json!("conversation"));
+    origin.insert("quote".to_string(), Value::String(quote));
+    Ok(Some(Value::Object(origin)))
+}
+
+/// What carries a quote: the things said in a conversation. People and components are not.
+fn kind_takes_quote(kind: &str) -> bool {
+    !matches!(kind, "person" | "component")
+}
+
 /// True when the call saves the conversation's own summary.
 fn is_conversation_summary(a: &EntitySaveArgs) -> bool {
     a.kind.as_deref().map(str::trim) == Some("source") && a.subtype.as_deref().map(str::trim) == Some("conversation")
@@ -876,6 +928,7 @@ fn is_conversation_summary(a: &EntitySaveArgs) -> bool {
 async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, String> {
     let uid = &state.user_id;
     let session = session_of(&a)?;
+    let quote = quote_of(&a)?;
     let project = match &a.project {
         Some(p) if a.id.is_none() || session.is_some() => Some(resolve_project(state, p).await?),
         _ => None,
@@ -910,8 +963,8 @@ async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, Stri
     }
 
     let (entity, created) = match a.id.as_ref().or(conversation_id.as_ref()) {
-        Some(id) => (update_entity(state, &normalize_ref(id), &a).await?, false),
-        None => match create_entity(state, &a, project.as_ref()).await? {
+        Some(id) => (update_entity(state, &normalize_ref(id), &a, quote).await?, false),
+        None => match create_entity(state, &a, project.as_ref(), quote).await? {
             Saved::Entity(e, created) => (e, created),
             Saved::Similar(existing) => {
                 let lines: Vec<String> = existing.iter().map(entity_line).collect();
@@ -1759,6 +1812,84 @@ mod tests {
         let titles: HashSet<String> = from.iter().filter_map(|c| c.other.as_ref().map(|e| e.title.clone())).collect();
         assert_eq!(titles, HashSet::from(["Use weighted score".to_string(), "Write the migration".to_string()]));
         assert!(from.iter().all(|c| c.relation.relation == "came_from"));
+    }
+
+    /// The id inside "Saved decision «…» (entity:<id>) in …".
+    fn saved_id(out: &str) -> String {
+        let start = out.find("(entity:").expect("an id in the answer") + 1;
+        out[start..].split(')').next().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_quote_is_kept_in_the_origin_so_the_message_can_be_found_again() {
+        let w = world().await;
+        let out = entity_save(&w.state, save_args(json!({
+            "kind": "decision", "title": "Use weighted score", "project": w.project, "session": SESSION,
+            "quote": "  vamos a usar  puntaje
+ponderado  ",
+        }))).await.unwrap();
+        let saved = w.state.entities.get(&w.state.user_id, &saved_id(&out)).await.unwrap().unwrap();
+        assert_eq!(saved.origin, json!({ "kind": "conversation", "quote": "vamos a usar puntaje ponderado" }));
+    }
+
+    #[tokio::test]
+    async fn a_quote_added_later_joins_the_origin_it_already_had() {
+        let w = world().await;
+        let out = entity_save(&w.state, save_args(json!({
+            "kind": "decision", "title": "Use weighted score", "project": w.project, "session": SESSION,
+            "origin": { "kind": "conversation", "seq": 7 },
+        }))).await.unwrap();
+        let id = saved_id(&out);
+        entity_save(&w.state, save_args(json!({ "id": id, "quote": "vamos a usar puntaje ponderado" }))).await.unwrap();
+        let saved = w.state.entities.get(&w.state.user_id, &id).await.unwrap().unwrap();
+        assert_eq!(saved.origin, json!({ "kind": "conversation", "seq": 7, "quote": "vamos a usar puntaje ponderado" }));
+    }
+
+    #[tokio::test]
+    async fn a_quote_too_short_too_long_or_without_a_conversation_is_refused() {
+        let w = world().await;
+        let long = "x".repeat(MAX_QUOTE_CHARS + 1);
+        for (quote, session) in [("corto", Some(SESSION)), (long.as_str(), Some(SESSION)), ("una cita que sí alcanza", None)] {
+            let mut args = json!({ "kind": "decision", "title": "Never saved", "project": w.project, "quote": quote });
+            if let Some(session) = session { args["session"] = json!(session); }
+            let e = entity_save(&w.state, save_args(args)).await.unwrap_err();
+            assert!(e.contains("quote"), "{e}");
+        }
+        assert!(conversations_of(&w).await.is_empty(), "nothing was saved");
+    }
+
+    #[tokio::test]
+    async fn a_quote_is_refused_for_what_was_not_said_in_a_conversation() {
+        let w = world().await;
+        let quote = "una cita que sí alcanza";
+        for args in [
+            json!({ "kind": "person", "title": "Ana Pérez", "quote": quote, "session": SESSION, "project": w.project }),
+            json!({ "kind": "component", "title": "Login", "quote": quote, "session": SESSION, "project": w.project }),
+            json!({ "kind": "source", "subtype": "conversation", "title": "Resumen", "quote": quote, "session": SESSION, "project": w.project }),
+        ] {
+            let e = entity_save(&w.state, save_args(args)).await.unwrap_err();
+            assert!(e.contains("quote"), "{e}");
+        }
+        let out = entity_save(&w.state, save_args(json!({ "kind": "person", "title": "Ana Pérez" }))).await.unwrap();
+        let e = entity_save(&w.state, save_args(json!({ "id": saved_id(&out), "quote": quote }))).await.unwrap_err();
+        assert!(e.contains("takes no quote"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_quote_with_an_origin_that_is_not_an_object_is_refused_and_a_missing_kind_is_filled_in() {
+        let w = world().await;
+        let quote = "una cita que sí alcanza";
+        let e = entity_save(&w.state, save_args(json!({
+            "kind": "decision", "title": "Never saved", "project": w.project, "session": SESSION, "quote": quote, "origin": "texto",
+        }))).await.unwrap_err();
+        assert!(e.contains("origin must be an object"), "{e}");
+
+        let out = entity_save(&w.state, save_args(json!({
+            "kind": "decision", "title": "Use weighted score", "project": w.project, "session": SESSION, "quote": quote,
+            "origin": { "seq": 3 },
+        }))).await.unwrap();
+        let saved = w.state.entities.get(&w.state.user_id, &saved_id(&out)).await.unwrap().unwrap();
+        assert_eq!(saved.origin, json!({ "kind": "conversation", "seq": 3, "quote": quote }));
     }
 
     #[tokio::test]

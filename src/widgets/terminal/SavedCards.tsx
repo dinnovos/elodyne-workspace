@@ -5,7 +5,7 @@
 // R, or by dragging the row onto the terminal.
 
 import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Archive, ArchiveRestore, Check, ChevronDown, MessageSquareShare, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Check, ChevronDown, MessageSquareQuote, MessageSquareShare, RotateCcw, Trash2 } from "lucide-react";
 import type { Entity } from "../history/api";
 import { dayLabel, kindColor, kindLabel, localDay, localTime } from "../history/format";
 import { useConversationItems } from "../conversations/useConversationItems";
@@ -13,6 +13,7 @@ import { EntityModal } from "./EntityModal";
 import { KindIcon } from "./kindIcons";
 import { useItemActions, type ItemActions } from "./useItemActions";
 import type { Retake } from "./retake";
+import { jumpTargetOf, type JumpTarget } from "./originJump";
 
 /** What matters most to find again goes first; any other kind follows in the order it came. */
 const KIND_ORDER = ["decision", "task", "question", "error", "requirement", "idea", "lesson", "source"];
@@ -39,8 +40,10 @@ function instant(entity: Entity): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-function ItemRow({ entity, status, actions, retake, onRetake, onOpen }: {
-  entity: Entity; status: string; actions: ItemActions; retake?: Retake; onRetake: () => void; onOpen: () => void;
+function ItemRow({ entity, status, actions, retake, onRetake, onSeeOrigin, onOpen }: {
+  entity: Entity; status: string; actions: ItemActions; retake?: Retake; onRetake: () => void;
+  /** Present when the item knows where in the conversation it was said. */
+  onSeeOrigin?: () => void; onOpen: () => void;
 }) {
   const when = shortWhen(entity);
   const closed = CLOSED.has(status);
@@ -55,12 +58,13 @@ function ItemRow({ entity, status, actions, retake, onRetake, onOpen }: {
     else if (key === "a") { e.preventDefault(); toggleArchive(); }
     else if (e.key === "Delete") { e.preventDefault(); actions.remove(entity); }
     else if (key === "r" && retake) { e.preventDefault(); onRetake(); }
+    else if (key === "v" && onSeeOrigin) { e.preventDefault(); onSeeOrigin(); }
   };
 
   return (
     <li className={`sc-row${closed ? " sc-closed" : ""}${archived ? " sc-archived" : ""}`}>
       <button type="button" className="sc-card" title={entity.title} onClick={onOpen} onKeyDown={onKeyDown}
-        aria-keyshortcuts={retake ? "R D A Delete" : "D A Delete"}
+        aria-keyshortcuts={`${retake ? "R " : ""}${onSeeOrigin ? "V " : ""}D A Delete`}
         onPointerDown={retake ? e => retake.beginDrag(entity, e, onRetake) : undefined}>
         <span className="sc-title">{entity.title}</span>
         {when && <time className="sc-when" dateTime={entity.occurred_at ?? undefined}>{when}</time>}
@@ -73,6 +77,12 @@ function ItemRow({ entity, status, actions, retake, onRetake, onOpen }: {
         )}
       </button>
       <span className="sc-actions">
+        {onSeeOrigin && (
+          <button type="button" className="sc-act" onClick={onSeeOrigin}
+            aria-label={`Ver dónde se dijo «${entity.title}»`} title="Ver dónde se dijo (V)">
+            <MessageSquareQuote size={14} aria-hidden="true" />
+          </button>
+        )}
         {retake && (
           <button type="button" className="sc-act sc-act-main" onClick={onRetake}
             aria-label={`Retomar «${entity.title}» en Claude`} title="Retomar en Claude (R, o arrástralo a la terminal)">
@@ -115,7 +125,11 @@ function Group({ id, label, icon, color, entities, folded, onToggle, children }:
   );
 }
 
-export function SavedCards({ entityId, retake }: { entityId: string; retake?: Retake }) {
+export function SavedCards({ entityId, retake, onSeeOrigin }: {
+  entityId: string; retake?: Retake;
+  /** Takes the person to the message of the conversation where an item was said. */
+  onSeeOrigin?: (target: JumpTarget) => void;
+}) {
   const { items, truncated, error } = useConversationItems(entityId, true);
   const actions = useItemActions(items);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -154,9 +168,16 @@ export function SavedCards({ entityId, retake }: { entityId: string; retake?: Re
     if (next.has(group)) next.delete(group); else next.add(group);
     return next;
   });
+  /** The way back to the message an item came from, when the item knows it. */
+  const originOf = (entity: Entity): (() => void) | undefined => {
+    if (!onSeeOrigin) return undefined;
+    const target = jumpTargetOf(entity);
+    return target ? () => onSeeOrigin(target) : undefined;
+  };
+  const seeOpenedOrigin = opened ? originOf(opened) : undefined;
   const rows = (entities: Entity[]) => entities.map(entity => (
     <ItemRow key={entity.id} entity={entity} status={actions.statusOf(entity)} actions={actions} retake={retake}
-      onRetake={() => { takeUp(entity); }} onOpen={() => setOpenId(entity.id)} />
+      onRetake={() => { takeUp(entity); }} onSeeOrigin={originOf(entity)} onOpen={() => setOpenId(entity.id)} />
   ));
   const listId = (group: string) => `sc-${entityId}-${group}`;
 
@@ -211,6 +232,7 @@ export function SavedCards({ entityId, retake }: { entityId: string; retake?: Re
           }}
           onDelete={() => { actions.remove(opened); setOpenId(null); }}
           onRetake={retake ? () => { takeUp(opened); setOpenId(null); } : undefined}
+          onSeeOrigin={seeOpenedOrigin ? () => { setOpenId(null); seeOpenedOrigin(); } : undefined}
           onClose={() => setOpenId(null)}
         />
       )}
