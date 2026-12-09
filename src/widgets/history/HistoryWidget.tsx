@@ -2,7 +2,7 @@
 // one thing connects to the rest (Relations). It follows the desktop's project and updates
 // by itself when Claude saves something or new commits are read.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopProjectId } from "../../canvas/layout/store";
 import { fetchPeople, fetchThread, type Entity, type Person, type TimelineFilters } from "./api";
@@ -11,6 +11,9 @@ import { Timeline, type Selection } from "./Timeline";
 import { Relations } from "./Relations";
 import { EntitySearch } from "./EntitySearch";
 import { FilterMenu } from "./FilterMenu";
+import { EntityOpener } from "./EntityOpener";
+import { ItemToast } from "../terminal/ItemToast";
+import { useItemActions } from "../terminal/useItemActions";
 import "../semantic-colors.css";
 import "./HistoryWidget.css";
 
@@ -31,7 +34,12 @@ export function HistoryWidget(_props: WidgetProps) {
   const [center, setCenter] = useState<string | null>(null);
   const [trail, setTrail] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
+  /** The item whose modal is open. */
+  const [opened, setOpened] = useState<Entity | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const data = useHistory(projectId, filters);
+  const entities = useMemo(() => data.items.flatMap(i => (i.type === "entity" ? [i.entity] : [])), [data.items]);
+  const actions = useItemActions(entities);
 
   // Typing settles before searching.
   useEffect(() => {
@@ -58,6 +66,7 @@ export function HistoryWidget(_props: WidgetProps) {
     setCenter(null);
     setTrail([]);
     setSearching(false);
+    setOpened(null);
     setMode("timeline");
   }, [projectId]);
 
@@ -151,7 +160,7 @@ export function HistoryWidget(_props: WidgetProps) {
   }
 
   return (
-    <div className="hw-root">
+    <div className="hw-root" ref={rootRef} tabIndex={-1}>
       <div className="hw-toolbar">
         <div className="hw-tabs" role="group" aria-label="Vista de la historia">
           <button type="button" aria-pressed={mode === "timeline"} className={mode === "timeline" ? "on" : ""} onClick={() => setMode("timeline")}>
@@ -185,11 +194,15 @@ export function HistoryWidget(_props: WidgetProps) {
           data={data}
           filters={filters}
           selection={selection}
+          openedId={opened?.id ?? null}
           thread={thread}
           reveal={reveal}
           onRevealed={() => setReveal(null)}
           onSelect={setSelection}
+          onOpen={setOpened}
           onOpenRelations={openRelations}
+          isHidden={actions.isHidden}
+          statusOf={actions.statusOf}
         />
       ) : center && !searching ? (
         <Relations
@@ -198,6 +211,21 @@ export function HistoryWidget(_props: WidgetProps) {
         />
       ) : (
         <EntitySearch projectId={projectId} onPick={pickFromSearch} onClose={center ? () => setSearching(false) : undefined} />
+      )}
+      {actions.toast && <ItemToast toast={actions.toast} dismiss={actions.dismiss} className="hw-toast" />}
+      {opened && (
+        <EntityOpener
+          entity={opened}
+          projectId={projectId}
+          actions={actions}
+          onThread={e => setSelection({ id: e.id, key: { ref: e.id }, title: e.title })}
+          onOpenRelations={openRelations}
+          onClose={() => {
+            setOpened(null);
+            // The row the modal was opened from may be gone (deleted, or the view changed): keep the focus in the widget.
+            window.requestAnimationFrame(() => { if (document.activeElement === document.body) rootRef.current?.focus(); });
+          }}
+        />
       )}
     </div>
   );

@@ -14,6 +14,9 @@ import { authorLabel } from "../history/Detail";
 import { entityDate, fieldLabel, fieldValue, kindColor, kindLabel } from "../history/format";
 import { KindIcon } from "./kindIcons";
 import { RichText } from "./RichText";
+import "../semantic-colors.css";
+import "../conversations/ConversationsWidget.css";
+import "./TerminalWidget.css";
 
 const FOCUSABLE = "button:not([disabled]), input, textarea, select, [tabindex]:not([tabindex='-1'])";
 const TITLE_MAX = 200;
@@ -59,7 +62,7 @@ function Editable({ label, empty, filled, onEdit, children }: {
   );
 }
 
-export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onSeeOrigin, onClose }: {
+export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onSeeOrigin, extra, extraTools, onClose }: {
   entity: Entity;
   /** The status shown (the one just chosen, before the server's list catches up). */
   status: string;
@@ -69,6 +72,10 @@ export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onSe
   onRetake?: () => void;
   /** Present when the item knows where in the conversation it was said. */
   onSeeOrigin?: () => void;
+  /** More to read under the item's own text (what it is connected to, a question to answer). */
+  extra?: ReactNode;
+  /** More buttons at the start of the header's tools. */
+  extraTools?: ReactNode;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -245,6 +252,7 @@ export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onSe
             {closedNote && <span className="em-state">{closedNote}</span>}
           </span>
           <div className="em-tools">
+            {extraTools}
             {onSeeOrigin && (
               <button type="button" className="em-tool" onClick={onSeeOrigin} title="Ir al mensaje de la conversación donde se dijo (V)">
                 <MessageSquareQuote size={14} aria-hidden="true" /> Ver dónde se dijo
@@ -296,6 +304,7 @@ export function EntityModal({ entity, status, onStatus, onDelete, onRetake, onSe
               <div className="em-content"><RichText text={content ?? ""} /></div>
             </Editable>
           )}
+          {extra}
           {fields.length > 0 && (
             <dl className="em-fields">
               {fields.map(([key, value]) => (

@@ -10,9 +10,10 @@ import type { Entity } from "../history/api";
 import { dayLabel, kindColor, kindLabel, localDay, localTime } from "../history/format";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { EntityModal } from "./EntityModal";
+import { ItemToast } from "./ItemToast";
 import { KindIcon } from "./kindIcons";
 import { useItemActions, type ItemActions } from "./useItemActions";
-import type { Retake } from "./retake";
+import { RETAKE_NOT_CONNECTED_NOTE, RETAKE_TYPED_NOTE, type Retake } from "./retake";
 import { jumpTargetOf, type JumpTarget } from "./originJump";
 
 /** What matters most to find again goes first; any other kind follows in the order it came. */
@@ -157,8 +158,8 @@ export function SavedCards({ entityId, retake, onSeeOrigin }: {
   const takeUp = (entity: Entity): boolean => {
     if (!retake) return false;
     const typed = retake.send(entity);
-    if (typed) actions.notify("Escrito en la terminal. Pulsa Enter para que Claude lo retome.");
-    else actions.notify("La terminal no está conectada: reconéctala y vuelve a intentarlo.", true);
+    if (typed) actions.notify(RETAKE_TYPED_NOTE);
+    else actions.notify(RETAKE_NOT_CONNECTED_NOTE, true);
     return typed;
   };
 
@@ -215,13 +216,7 @@ export function SavedCards({ entityId, retake, onSeeOrigin }: {
       {truncated && (
         <p className="cv-muted sc-truncated">Hay más elementos de los que caben aquí: se muestran los más recientes.</p>
       )}
-      {actions.toast && (
-        <div className={`sc-toast${actions.toast.error ? " sc-toast-error" : ""}`} role={actions.toast.error ? "alert" : "status"}>
-          <span>{actions.toast.text}</span>
-          {actions.toast.undo && <button type="button" onClick={actions.toast.undo}>Deshacer</button>}
-          <button type="button" className="sc-toast-close" aria-label="Cerrar aviso" onClick={actions.dismiss}>×</button>
-        </div>
-      )}
+      {actions.toast && <ItemToast toast={actions.toast} dismiss={actions.dismiss} />}
       {opened && (
         <EntityModal
           entity={opened}

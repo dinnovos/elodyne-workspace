@@ -25,10 +25,10 @@ function makeData(over: Partial<HistoryData> = {}): HistoryData {
 
 function show(props: Partial<React.ComponentProps<typeof Timeline>> = {}) {
   const handlers = {
-    onRevealed: vi.fn(), onSelect: vi.fn(), onOpenRelations: vi.fn(),
+    onRevealed: vi.fn(), onSelect: vi.fn(), onOpen: vi.fn(), onOpenRelations: vi.fn(),
   };
   const all = {
-    data: makeData(), filters: NO_FILTERS, selection: null, thread: null, reveal: null,
+    data: makeData(), filters: NO_FILTERS, selection: null, openedId: null, thread: null, reveal: null,
     ...handlers, ...props,
   };
   const view = render(<Timeline {...all} />);
@@ -127,10 +127,24 @@ describe("the empty and failing states", () => {
 });
 
 describe("selecting", () => {
-  it("selects an entity by its reference", () => {
-    const { onSelect } = show({ data: makeData({ items: [decision] }) });
+  it("opens an entity's detail instead of lighting a thread", () => {
+    const { onSelect, onOpen } = show({ data: makeData({ items: [decision] }) });
     fireEvent.click(screen.getByRole("button", { name: /Asignación por zona/ }));
-    expect(onSelect).toHaveBeenCalledWith({ id: "entity:1", key: { ref: "entity:1" }, title: "Asignación por zona" });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen.mock.calls[0][0].id).toBe("entity:1");
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("marks the row whose detail is open, hides what was deleted and shows the status just chosen", () => {
+    const { container } = show({
+      data: makeData({ items: [decision, dayOnly] }),
+      openedId: "entity:1",
+      isHidden: id => id === "entity:2",
+      statusOf: () => "done",
+    });
+    expect(container.querySelectorAll(".hw-item")).toHaveLength(1);
+    expect(container.querySelector(".hw-item.selected")).not.toBeNull();
+    expect(container.querySelector(".hw-state--done")?.textContent).toBe("atendido");
   });
 
   it("selects a day's commits by their shas", () => {

@@ -6,44 +6,11 @@ import { useEffect, useState } from "react";
 import { fetchConnections, type Connection, type Connections, type Entity } from "./api";
 import { entityDate, kindColor, kindLabel, own, shortSha, statusColor, statusLabel } from "./format";
 import { Detail } from "./Detail";
+import { INCOMING, OUTGOING, type Side } from "./relationLabels";
 import { useResume } from "../conversations/useResume";
-
-type Side = "left" | "right" | "chain";
 
 /** Things that are not events: they have no date to be missing. */
 const NOT_EVENTS = ["person", "component", "lesson"];
-
-/** How a relation reads from the centre, and on which side it goes. */
-const OUTGOING: Record<string, [Side, string]> = {
-  came_from: ["left", "Salió de"],
-  decided_by: ["left", "Decidió"],
-  requested_by: ["left", "Lo pidió"],
-  reported_by: ["left", "Lo reportó"],
-  born_from: ["left", "Nació de"],
-  answers: ["left", "Responde a"],
-  depends_on: ["left", "Depende de"],
-  part_of: ["left", "Es parte de"],
-  took_part_in: ["right", "Participó en"],
-  assigned_to: ["right", "Asignada a"],
-  affects: ["right", "Afecta a"],
-  related_to: ["right", "Relacionado con"],
-  replaces: ["chain", "Reemplaza a"],
-};
-const INCOMING: Record<string, [Side, string]> = {
-  came_from: ["right", "Generó"],
-  decided_by: ["right", "Decidió"],
-  requested_by: ["right", "Pidió"],
-  reported_by: ["right", "Reportó"],
-  born_from: ["right", "Dio origen a"],
-  answers: ["right", "Respondida por"],
-  depends_on: ["right", "Lo necesitan"],
-  part_of: ["right", "Contiene"],
-  took_part_in: ["left", "Participaron"],
-  assigned_to: ["right", "Tiene asignado"],
-  affects: ["left", "Lo afectan"],
-  related_to: ["right", "Relacionado con"],
-  replaces: ["chain", "Reemplazada por"],
-};
 
 /** Waits for a pause in the changes before reading again. */
 const REFRESH_MS = 800;

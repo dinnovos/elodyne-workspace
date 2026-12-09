@@ -78,7 +78,7 @@ describe("the timeline's day labels", () => {
     render(
       <Timeline
         data={data()} filters={{ kinds: null, person: null, q: "" }}
-        selection={null} thread={null} reveal={null} onRevealed={() => {}} onSelect={() => {}} onOpenRelations={() => {}}
+        selection={null} openedId={null} thread={null} reveal={null} onRevealed={() => {}} onSelect={() => {}} onOpen={() => {}} onOpenRelations={() => {}}
       />,
     );
     expect(labels()[0]).toBe("Hoy");

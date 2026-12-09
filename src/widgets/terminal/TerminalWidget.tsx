@@ -1,4 +1,4 @@
-import { useRef, useCallback, useMemo, useState } from "react";
+import { useEffect, useRef, useCallback, useMemo, useState } from "react";
 import { PANEL_MIN_PX, usePanelWidth } from "./usePanelWidth";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
@@ -11,6 +11,7 @@ import { retakePrompt, type Retake } from "./retake";
 import { ConversationPanel } from "./ConversationPanel";
 import { useTerminalConversation } from "./useTerminalConversation";
 import { useAttachments } from "./useAttachments";
+import { registerTerminalTyper } from "./terminalTypers";
 import { TERMINAL_KEY_ATTRIBUTE } from "./dropTarget";
 import { Paperclip } from "lucide-react";
 import "./TerminalWidget.css";
@@ -51,6 +52,8 @@ export function TerminalWidget({ id, config }: WidgetProps) {
     () => ({ send: entity => typeText(retakePrompt(entity)), beginDrag: entityDrag.begin }),
     [typeText, entityDrag.begin],
   );
+  // Other widgets (History) can type at this prompt while it is on screen.
+  useEffect(() => registerTerminalTyper(id, typeText), [id, typeText]);
   const attachments = useAttachments(id, containerRef, typeText, status === "connected");
   const conversation = useTerminalConversation(id);
   // Open by default once there is a conversation to show; a choice of the person wins afterwards.

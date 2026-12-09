@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const project = vi.hoisted(() => ({ id: "p1" as string | null }));
 vi.mock("../../canvas/layout/store", () => ({
   useDesktopProjectId: () => project.id,
-  useDesktopStore: (select: (s: { addWidget: () => void }) => unknown) => select({ addWidget: () => {} }),
+  useDesktopStore: (select: (s: { addWidget: () => void; widgets: never[]; canvases: never[] }) => unknown) =>
+    select({ addWidget: () => {}, widgets: [], canvases: [] }),
 }));
 vi.mock("./api", async importOriginal => {
   const real = await importOriginal<typeof import("./api")>();
@@ -40,6 +41,11 @@ const banner = () => document.querySelector(".hw-thread")?.textContent ?? "";
 const click = async (name: string | RegExp) => {
   fireEvent.click(screen.getByRole("button", { name }));
   await flush();
+};
+/** Opens an item's detail and lights its thread from there: the way a thread is asked for now. */
+const pick = async (name: string | RegExp) => {
+  await click(name);
+  await click("Resaltar hilo");
 };
 
 beforeEach(() => {
@@ -91,7 +97,7 @@ describe("the thread", () => {
   it("lights what is connected to the selection and dims the rest", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     expect(fetchThread).toHaveBeenCalledWith({ ref: "entity:a" });
     expect(banner()).toContain("Hilo de Asignación por zona · 1 conectados resaltados");
     const dimmed = [...document.querySelectorAll(".hw-item.dim")].map(e => e.getAttribute("data-item-id"));
@@ -101,7 +107,7 @@ describe("the thread", () => {
   it("is dropped with 'quitar hilo'", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Quitar hilo");
     expect(document.querySelector(".hw-thread")).toBeNull();
     expect(document.querySelectorAll(".hw-item.dim")).toHaveLength(0);
@@ -110,7 +116,7 @@ describe("the thread", () => {
   it("picks up what Claude linked since, after the changes pause", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     fetchThread.mockResolvedValueOnce({ refs: ["entity:b", "entity:c"] });
     emitChange("memory");
     await advance(1_000);
@@ -120,7 +126,7 @@ describe("the thread", () => {
   it("keeps what was lit when the second read fails, instead of dimming everything (audit B12)", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     expect(banner()).toContain("1 conectados");
     fetchThread.mockRejectedValueOnce(new Error("busy"));
     emitChange("memory");
@@ -132,7 +138,7 @@ describe("the thread", () => {
   it("is not asked for again and again while Claude saves a burst of things (audit perf 5)", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     expect(fetchThread).toHaveBeenCalledTimes(1);
     for (let i = 0; i < 8; i++) {
       emitChange("memory");
@@ -147,7 +153,7 @@ describe("relations", () => {
   it("open for the selection and come back to the same selection", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Ver relaciones");
     expect(fetchConnections).toHaveBeenCalledWith("entity:a");
     expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
@@ -161,7 +167,7 @@ describe("relations", () => {
   it("open straight from the tab when something is selected", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Relaciones");
     expect(fetchConnections).toHaveBeenCalledWith("entity:a");
   });
@@ -177,7 +183,7 @@ describe("relations", () => {
     }));
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Ver relaciones");
     fireEvent.click(screen.getByRole("button", { name: /Reunión con operaciones/ }));
     await flush();
@@ -193,7 +199,7 @@ describe("relations", () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Ver relaciones");
     scroll.mockClear();
     await click("Ver su hilo en la línea de tiempo");
@@ -245,7 +251,7 @@ describe("changing project", () => {
   it("starts clean: no selection, no thread, back on the timeline, with the new project's history", async () => {
     const view = mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Ver relaciones");
     expect(document.querySelector(".hw-center-title")).not.toBeNull();
 
@@ -288,7 +294,7 @@ describe("from a person's detail to the timeline", () => {
     fetchTimeline.mockResolvedValue(page([entityItem("p", "Algo de Ana", "2026-11-10T16:15:00+00:00")]));
     mount();
     await flush();
-    await click(/Algo de Ana/);
+    await pick(/Algo de Ana/);
     await click("Ver relaciones");
     await click("Ver todo lo de Ana Ruiz en la Historia");
 
@@ -318,7 +324,7 @@ describe("finding something to open", () => {
   it("can be searched again from what is open, and cancelled to stay where it was", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Ver relaciones");
     expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
 
@@ -331,7 +337,7 @@ describe("finding something to open", () => {
   it("leaves the thing it came from one step back, so Atrás returns to it", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Ver relaciones");
     await click("Buscar otra cosa");
     await click(/Ana Ruiz/);
@@ -367,14 +373,14 @@ describe("finding something to open", () => {
     fetchConnections.mockImplementation(async id => ({ entity: { ...entity("x", "Lo que se abre", "2026-11-10T16:15:00+00:00"), id }, connections: [], truncated: false }));
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Ver relaciones");
     await click("Buscar otra cosa");
     screen.getByPlaceholderText(placeholder);
 
     // Leaves by the tab, picks something else in the timeline and opens its relations.
     await click("Línea de tiempo");
-    await click(/Asignación manual/);
+    await pick(/Asignación manual/);
     await click("Ver relaciones");
     expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
     expect(document.querySelector(".hw-center-title")).not.toBeNull();
@@ -383,7 +389,7 @@ describe("finding something to open", () => {
   it("shows what was open, not the search, when coming back to the tab", async () => {
     mount();
     await flush();
-    await click(/Asignación por zona/);
+    await pick(/Asignación por zona/);
     await click("Ver relaciones");
     await click("Buscar otra cosa");
     await click("Línea de tiempo");

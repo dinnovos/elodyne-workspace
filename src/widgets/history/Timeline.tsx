@@ -33,12 +33,20 @@ interface Props {
   /** What is being filtered: the empty state says whether a filter is the reason for nothing. */
   filters: TimelineFilters;
   selection: Selection | null;
+  /** The item whose modal is open: its row reads as the one in hand. */
+  openedId: string | null;
   thread: Set<string> | null;
   /** An item to scroll to (loading older pages if it is not there yet). */
   reveal: string | null;
   onRevealed: () => void;
   onSelect: (s: Selection | null) => void;
+  /** A click on an item that is an entity: its detail opens. */
+  onOpen: (entity: Entity) => void;
   onOpenRelations: (entityId: string) => void;
+  /** Items deleted here that wait out their "Deshacer" are not shown. */
+  isHidden?: (id: string) => boolean;
+  /** The status just chosen here, before the list catches up. */
+  statusOf?: (entity: Entity) => string;
 }
 
 function selectionOf(item: TimelineItem): Selection {
@@ -47,7 +55,7 @@ function selectionOf(item: TimelineItem): Selection {
     : { id: item.id, key: { shas: item.commits.map(c => c.sha) }, title: `${item.commits.length} commits de ${item.author}` };
 }
 
-export function Timeline({ data, filters, selection, thread, reveal, onRevealed, onSelect, onOpenRelations }: Props) {
+export function Timeline({ data, filters, selection, openedId, thread, reveal, onRevealed, onSelect, onOpen, onOpenRelations, isHidden, statusOf }: Props) {
   const feedRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const revealPages = useRef(0);
@@ -56,17 +64,21 @@ export function Timeline({ data, filters, selection, thread, reveal, onRevealed,
   const days = useMemo(() => {
     const out: { day: string; items: TimelineItem[] }[] = [];
     for (const item of data.items) {
+      if (item.type === "entity" && isHidden?.(item.entity.id)) continue;
       const day = itemDay(item);
       const last = out[out.length - 1];
       if (last && last.day === day) last.items.push(item);
       else out.push({ day, items: [item] });
     }
     return out;
-  }, [data.items]);
+  }, [data.items, isHidden]);
 
   const commitPrefixes = useMemo(() => threadCommitPrefixes(thread), [thread]);
   const selectedId = selection?.id ?? null;
-  const pickItem = useCallback((item: TimelineItem) => onSelect(selectionOf(item)), [onSelect]);
+  const pickItem = useCallback(
+    (item: TimelineItem) => (item.type === "entity" ? onOpen(item.entity) : onSelect(selectionOf(item))),
+    [onSelect, onOpen],
+  );
 
   const freshAbove = scrolled ? data.fresh.size : 0;
   const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -146,7 +158,8 @@ export function Timeline({ data, filters, selection, thread, reveal, onRevealed,
                   key={itemId(item)}
                   item={item}
                   dim={!inThread(item, thread, commitPrefixes)}
-                  selected={selectedId === itemId(item)}
+                  selected={selectedId === itemId(item) || openedId === itemId(item)}
+                  status={item.type === "entity" ? statusOf?.(item.entity) : undefined}
                   fresh={data.fresh.has(itemId(item))}
                   onSelect={pickItem}
                 />
@@ -173,8 +186,10 @@ export function Timeline({ data, filters, selection, thread, reveal, onRevealed,
   );
 }
 
-const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, onSelect }: {
-  item: TimelineItem; dim: boolean; selected: boolean; fresh: boolean; onSelect: (item: TimelineItem) => void;
+const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, status, onSelect }: {
+  item: TimelineItem; dim: boolean; selected: boolean; fresh: boolean;
+  /** The status chosen here and not yet in the list. */
+  status?: string; onSelect: (item: TimelineItem) => void;
 }) {
   const [open, setOpen] = useState(false);
   const cls = `hw-item${dim ? " dim" : ""}${selected ? " selected" : ""}${fresh ? " fresh" : ""}`;
@@ -209,7 +224,7 @@ const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, onSelect }
   const hint = item.links.find(l => l.direction === "outgoing" && own(HINTS, l.relation) && l.title);
   // A decision another one replaced reads as replaced even if nobody changed its status.
   const replaced = item.links.some(l => l.relation === "replaces" && l.direction === "incoming");
-  const state = stateChip(e, replaced);
+  const state = stateChip(status && status !== e.status ? { ...e, status } : e, replaced);
   const meta = [...new Set(people), ...new Set(components)].join(" · ");
   // A fact whose day is all that is known has no hour to show.
   const time = e.occurred_at && !e.occurred_day_only ? localTime(e.occurred_at) : null;

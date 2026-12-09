@@ -27,3 +27,7 @@ export function retakePrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): s
   const id = plain(entity.id).replace(/ /g, "");
   return `Retoma esto de Elodyne: ${kind} ${id}. Léelo con entity_get y propón cómo seguir.`;
 }
+
+/** What the person is told once the pointer is typed, and when it could not be. */
+export const RETAKE_TYPED_NOTE = "Escrito en la terminal. Pulsa Enter para que Claude lo retome.";
+export const RETAKE_NOT_CONNECTED_NOTE = "La terminal no está conectada: reconéctala y vuelve a intentarlo.";
