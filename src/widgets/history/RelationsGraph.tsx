@@ -1,0 +1,378 @@
+// Relations mode as a 3D constellation: the entity you came to in the middle, what is around it
+// as solids joined by lines, and the camera flying to whatever you pick. The scene itself is
+// graph/scene.ts; this is the screen around it: the kinds you can switch off, the panel of the
+// selected entity with what it connects to, and the keyboard.
+
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { fetchGraph, type Connection, type Entity, type Graph } from "./api";
+import { kindColor, kindLabel } from "./format";
+import { Detail } from "./Detail";
+import { conversationOf } from "./Relations";
+import { relationLabel } from "./relationLabels";
+import { useResume } from "../conversations/useResume";
+import { useTheme } from "../../hooks/useTheme";
+import { layoutGraph, type Point3 } from "./graph/layout";
+import {
+  NO_FILTERS, connectionsOf, cycle, hopsFrom, indexGraph, kindCounts, needsAttention, sameGraph, toggleKind, visibleIds, visibleNeighbors,
+  type GraphFilters,
+} from "./graph/model";
+import { readPaletteOf } from "./graph/palette";
+import { GraphScene } from "./graph/scene";
+
+/** Waits for a pause in the changes before reading again. */
+const REFRESH_MS = 800;
+/** Hops around the centre that are read. */
+const GRAPH_DEPTH = 2;
+/** What "Solo 2 saltos" keeps: this many hops from the selected node. */
+const NEAR_HOPS = 2;
+const TITLE_CHARS = 34;
+
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => window.matchMedia?.(REDUCED_MOTION).matches ?? false);
+  useEffect(() => {
+    const query = window.matchMedia?.(REDUCED_MOTION);
+    if (!query) return;
+    const onChange = () => setReduced(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return reduced;
+}
+
+/** The neighbourhood of an entity, kept current: read again when the memory changes, once the changes pause. */
+function useGraph(centerId: string): { graph: Graph | null; error: string | null } {
+  const [graph, setGraph] = useState<Graph | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let timer: number | undefined;
+    let sequence = 0;
+    const load = () => {
+      const mine = ++sequence;
+      fetchGraph(centerId, GRAPH_DEPTH)
+        .then(g => {
+          if (!alive || mine !== sequence) return;
+          // Reading the same thing again keeps the scene as it is.
+          setGraph(previous => (previous && sameGraph(previous, g) ? previous : g));
+          setError(null);
+        })
+        .catch(e => { if (alive && mine === sequence) setError(e instanceof Error ? e.message : String(e)); });
+    };
+    setError(null);
+    load();
+    const onChange = (e: Event) => {
+      const resource = (e as CustomEvent<{ resource?: string }>).detail?.resource;
+      if (resource !== "memory" && resource !== "*") return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(load, REFRESH_MS);
+    };
+    window.addEventListener("elodyne:data-changed", onChange);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      window.removeEventListener("elodyne:data-changed", onChange);
+    };
+  }, [centerId]);
+  return { graph, error };
+}
+
+interface Props {
+  centerId: string;
+  /** Makes an entity the centre: reads its own neighbourhood. */
+  onOpen: (id: string) => void;
+  onBack: () => void;
+  onShowInTimeline: (entity: Entity) => void;
+  onShowPerson?: (personId: string) => void;
+  onSearch?: () => void;
+  /** Opens the entity's modal. */
+  onOpenEntity: (entity: Entity) => void;
+  /** The graphics could not be started or were taken away: the caller shows the list instead. */
+  onUnavailable: () => void;
+}
+
+function shorten(text: string): string {
+  return text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}…` : text;
+}
+
+export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onShowPerson, onSearch, onOpenEntity, onUnavailable }: Props) {
+  const { graph, error } = useGraph(centerId);
+  const { theme } = useTheme();
+  const reducedMotion = useReducedMotion();
+  const resume = useResume();
+  const hostRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<GraphScene | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(centerId);
+  const [trail, setTrail] = useState<string[]>([]);
+  const [filters, setFilters] = useState<GraphFilters>(NO_FILTERS);
+  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set([centerId]));
+
+  // What is drawn is the graph of the centre asked for: while a new one is read, the last scene stays as it was and nothing can be picked in it.
+  const index = useMemo(() => (graph && graph.center === centerId ? indexGraph(graph) : null), [graph, centerId]);
+  // The forces run once per graph, before anything is drawn; a graph read again starts from where its nodes were.
+  const lastPositions = useRef<{ center: string; positions: Map<string, Point3> } | null>(null);
+  const positions = useMemo(() => {
+    if (!graph) return null;
+    const before = lastPositions.current?.center === graph.center ? lastPositions.current.positions : undefined;
+    const placed = layoutGraph(graph, before);
+    lastPositions.current = { center: graph.center, positions: placed };
+    return placed;
+  }, [graph]);
+  const visible = useMemo(() => (index ? visibleIds(index, filters, selectedId) : null), [index, filters, selectedId]);
+  const selected = selectedId && index ? index.byId.get(selectedId) ?? null : null;
+
+  // The latest of what the scene's callbacks need, without making a new scene for each change.
+  const latest = useRef({ selectedId, visible, index, onOpenEntity, onUnavailable });
+  useLayoutEffect(() => { latest.current = { selectedId, visible, index, onOpenEntity, onUnavailable }; });
+
+  const choose = useCallback((id: string | null) => {
+    const { selectedId: current, visible: shown, index: idx } = latest.current;
+    if (id === null) { setSelectedId(null); return; }
+    if (!idx?.byId.has(id)) return;
+    // Picking something the filters hide shows it: the person is going there.
+    if (shown && !shown.has(id)) setFilters(NO_FILTERS);
+    if (current && current !== id) setTrail(t => [...t, current]);
+    setVisited(v => (v.has(id) ? v : new Set(v).add(id)));
+    setSelectedId(id);
+  }, []);
+
+  const goBack = useCallback(() => {
+    if (trail.length > 0) {
+      setSelectedId(trail[trail.length - 1]);
+      setTrail(t => t.slice(0, -1));
+    } else if (latest.current.selectedId !== null) {
+      setSelectedId(null);
+      sceneRef.current?.fit();
+    }
+  }, [trail]);
+
+  // The camera flies when the person picks something, not when the data is read again.
+  const flownTo = useRef<string | null>(null);
+
+  // A new centre starts over, and the camera flies to it once its graph is there.
+  useEffect(() => {
+    setSelectedId(centerId);
+    setTrail([]);
+    setVisited(new Set([centerId]));
+    flownTo.current = null;
+  }, [centerId]);
+
+  // What was selected or on the way back may be gone after the graph is read again.
+  useEffect(() => {
+    if (!index) return;
+    setTrail(t => {
+      const kept = t.filter(id => index.byId.has(id));
+      return kept.length === t.length ? t : kept;
+    });
+    setSelectedId(id => (id === null || index.byId.has(id) ? id : index.byId.has(centerId) ? centerId : null));
+  }, [index, centerId]);
+
+  // The scene lives as long as this screen.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let scene: GraphScene;
+    try {
+      scene = new GraphScene(host, {
+        onSelect: id => choose(id),
+        onOpen: id => { const e = latest.current.index?.byId.get(id); if (e) latest.current.onOpenEntity(e); },
+        onContextLost: () => latest.current.onUnavailable(),
+      }, {
+        edgeText: (edge, selectedNode) => relationLabel(edge.relation, edge.from === selectedNode ? "outgoing" : "incoming"),
+        reducedMotion: false,
+      });
+    } catch (e) {
+      console.error("The relations graph could not start its graphics", e);
+      latest.current.onUnavailable();
+      return;
+    }
+    sceneRef.current = scene;
+    return () => { scene.dispose(); sceneRef.current = null; };
+  }, [choose]);
+
+  useEffect(() => { sceneRef.current?.setOptions({ reducedMotion }); }, [reducedMotion]);
+
+  // The scene reads the colours of the theme it is in; a new theme is read again.
+  useEffect(() => {
+    if (hostRef.current) sceneRef.current?.setPalette(readPaletteOf(hostRef.current));
+  }, [theme]);
+
+  useEffect(() => {
+    if (index && positions) sceneRef.current?.setGraph(index, positions);
+  }, [index, positions]);
+
+  useEffect(() => {
+    if (visible) sceneRef.current?.setVisible(visible);
+  }, [index, visible]);
+
+  useEffect(() => {
+    if (!index) return;
+    if (selectedId !== null && !index.byId.has(selectedId)) return;
+    const fly = flownTo.current !== selectedId;
+    flownTo.current = selectedId;
+    sceneRef.current?.setSelection(selectedId, fly);
+  }, [index, selectedId]);
+
+  // Picking from the panel can remove the very button that had the focus (the list of what is
+  // connected changes with the selection): the focus stays in the graph, so the keys keep working.
+  const firstSelection = useRef(true);
+  useEffect(() => {
+    if (firstSelection.current) { firstSelection.current = false; return; }
+    if (document.activeElement === document.body) viewRef.current?.focus({ preventScroll: true });
+  }, [selectedId]);
+
+  const connections = useMemo(() => (index && selectedId ? connectionsOf(index, selectedId) : []), [index, selectedId]);
+  const asConnections: Connection[] = useMemo(() => connections.map(c => ({
+    relation: c.edge.relation, direction: c.direction, confirmation: c.edge.confirmation, ref: c.other.id, other: c.other, commit: null,
+  })), [connections]);
+  const conversation = selected ? conversationOf(selected, asConnections) : null;
+  const counts = useMemo(() => (index ? kindCounts(index) : []), [index]);
+  const attentionCount = useMemo(() => (index ? index.graph.nodes.filter(needsAttention).length : 0), [index]);
+  const exploredCount = index ? [...visited].filter(id => index.byId.has(id)).length : 0;
+  const atEdge = useMemo(
+    () => (index && selectedId ? hopsFrom(index, centerId).get(selectedId) === GRAPH_DEPTH : false),
+    [index, selectedId, centerId],
+  );
+  const filtering = filters.hiddenKinds.size > 0 || filters.onlyAttention;
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("input, textarea")) return;
+    const onButton = target.closest("button, a") !== null;
+    if (event.key === "Escape") { event.preventDefault(); goBack(); return; }
+    if (event.key.toLowerCase() === "f" && !event.ctrlKey && !event.metaKey) { sceneRef.current?.fit(); return; }
+    if (event.key === "Enter" && selected && !onButton) { event.preventDefault(); onOpenEntity(selected); return; }
+    if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && index && visible && selectedId) {
+      event.preventDefault();
+      const ring = visibleNeighbors(index, selectedId, visible);
+      const next = cycle(ring, trail[trail.length - 1] ?? null, event.key === "ArrowRight" ? 1 : -1);
+      if (next) choose(next);
+    }
+  };
+
+  const onLegend = (kind: string, solo: boolean) => {
+    const kinds = counts.map(c => c.kind);
+    setFilters(f => ({ ...f, hiddenKinds: toggleKind(f.hiddenKinds, kind, kinds, solo) }));
+  };
+
+  const loading = index === null;
+  const centerEntity = index?.byId.get(centerId) ?? null;
+  const helpId = useId();
+
+  return (
+    <div className="hw-graph" role="region" aria-label="Grafo de relaciones" onKeyDown={onKeyDown}>
+      <div className="hw-crumbs">
+        <button type="button" className="hw-ghost hw-bordered" onClick={onBack}>← Atrás</button>
+        <span className="hw-crumb current">{centerEntity?.title ?? "…"}</span>
+        {onSearch && <button type="button" className="hw-ghost hw-bordered" onClick={onSearch}>Buscar otra cosa</button>}
+        {centerEntity?.occurred_at && (
+          <button type="button" className="hw-link-button" onClick={() => onShowInTimeline(centerEntity)}>Ver su hilo en la línea de tiempo</button>
+        )}
+      </div>
+
+      {error && <div className="hw-note hw-error">No pude leer sus relaciones: {error}</div>}
+      {graph?.truncated && <div className="hw-note">Tiene muchas conexiones: se muestran las primeras {graph.nodes.length}.</div>}
+
+      <div className="hw-graph-stage">
+        <div className="hw-graph-view" ref={viewRef} tabIndex={0} role="group" aria-label="Escena 3D de relaciones" aria-describedby={helpId}>
+          <div className="hw-graph-canvas" ref={hostRef} aria-hidden="true" />
+          <p id={helpId} className="hw-sr">
+            Flechas izquierda y derecha pasan entre lo conectado, Enter abre el elemento, Escape vuelve, F muestra todo el grafo.
+          </p>
+          <div className="hw-sr" role="status" aria-live="polite">
+            {selected ? `${kindLabel(selected.kind, selected.subtype)}: ${selected.title}. ${connections.length === 1 ? "1 conexión" : `${connections.length} conexiones`}.` : ""}
+          </div>
+
+          {loading && !error && <div className="hw-graph-loading">Cargando…</div>}
+
+          {index && (
+            <>
+              <div className="hw-g-legend" role="group" aria-label="Tipos">
+                {counts.map(({ kind, count }) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    className={`hw-g-flt${filters.hiddenKinds.has(kind) ? "" : " on"}`}
+                    style={{ "--k": kindColor(kind) } as React.CSSProperties}
+                    aria-pressed={!filters.hiddenKinds.has(kind)}
+                    title="Clic: mostrar u ocultar · Mayús+clic: solo este"
+                    onClick={e => onLegend(kind, e.shiftKey)}
+                  >
+                    <i aria-hidden="true" /><span>{kindLabel(kind)}</span><em>{count}</em>
+                  </button>
+                ))}
+                {attentionCount > 0 && (
+                  <button
+                    type="button"
+                    className={`hw-g-flt attention${filters.onlyAttention ? " on" : ""}`}
+                    aria-pressed={filters.onlyAttention}
+                    onClick={() => setFilters(f => ({ ...f, onlyAttention: !f.onlyAttention }))}
+                  >
+                    <i aria-hidden="true" /><span>Solo por revisar</span><em>{attentionCount}</em>
+                  </button>
+                )}
+                {filtering && (
+                  <button type="button" className="hw-g-flt reset" onClick={() => setFilters(f => ({ ...NO_FILTERS, maxHops: f.maxHops }))}>
+                    Mostrar todo
+                  </button>
+                )}
+              </div>
+
+              <div className="hw-g-bar">
+              <span className="hw-g-count">
+                Explorado <b>{exploredCount}</b> de <b>{index.graph.nodes.length}</b>
+                {attentionCount > 0 && <> · por revisar <b className="attention">{attentionCount}</b></>}
+              </span>
+                <button type="button" onClick={() => sceneRef.current?.fit()}>Ver todo (F)</button>
+                <button
+                  type="button"
+                  aria-pressed={filters.maxHops !== null}
+                  className={filters.maxHops !== null ? "on" : ""}
+                  onClick={() => setFilters(f => ({ ...f, maxHops: f.maxHops === null ? NEAR_HOPS : null }))}
+                >
+                  Solo {NEAR_HOPS} saltos
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        {selected && (
+          <aside className="hw-g-panel" aria-label="Elemento seleccionado">
+            <div className="hw-g-kind">
+              <span style={{ color: kindColor(selected.kind) }}>{kindLabel(selected.kind, selected.subtype)}</span>
+              {needsAttention(selected) && <span className="attention"> · {selected.confirmation === "suggested" ? "por revisar" : "abierta"}</span>}
+            </div>
+            <h3>{selected.title}</h3>
+            <p>{selected.summary || "Sin resumen."}</p>
+            <div className="hw-g-actions">
+              <button type="button" className="primary" onClick={() => onOpenEntity(selected)}>Abrir</button>
+              {selected.id !== centerId && <button type="button" onClick={() => onOpen(selected.id)}>Centrar aquí</button>}
+              <button type="button" onClick={goBack}>{trail.length > 0 ? "Anterior (Esc)" : "Quitar selección (Esc)"}</button>
+              {conversation && (
+                <button type="button" onClick={() => resume(conversation.session, false)}>
+                  {conversation.itself ? "Retomar esta conversación" : "Abrir la conversación"}
+                </button>
+              )}
+            </div>
+            <div className="hw-g-section">Conectado con · {connections.length}</div>
+            {connections.length === 0 && <div className="hw-muted hw-italic">Nada más conectado en este recorte.</div>}
+            <div className="hw-g-chips">
+              {connections.map(c => (
+                <button key={c.edge.id} type="button" className="hw-g-chip" style={{ "--k": kindColor(c.other.kind) } as React.CSSProperties} onClick={() => choose(c.other.id)}>
+                  <i aria-hidden="true" />
+                  <span>{shorten(c.other.title)}</span>
+                  <em>· {relationLabel(c.edge.relation, c.direction)}</em>
+                </button>
+              ))}
+            </div>
+            {atEdge && <div className="hw-note">Puede haber más conexiones más allá: «Centrar aquí» las muestra.</div>}
+            <Detail id={selected.id} onShowPerson={onShowPerson} />
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

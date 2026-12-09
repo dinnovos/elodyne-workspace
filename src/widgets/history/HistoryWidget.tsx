@@ -8,7 +8,7 @@ import { useDesktopProjectId } from "../../canvas/layout/store";
 import { fetchPeople, fetchThread, type Entity, type Person, type TimelineFilters } from "./api";
 import { useHistory } from "./useHistory";
 import { Timeline, type Selection } from "./Timeline";
-import { Relations } from "./Relations";
+import { RelationsView } from "./RelationsView";
 import { EntitySearch } from "./EntitySearch";
 import { FilterMenu } from "./FilterMenu";
 import { EntityOpener } from "./EntityOpener";
@@ -205,9 +205,9 @@ export function HistoryWidget(_props: WidgetProps) {
           statusOf={actions.statusOf}
         />
       ) : center && !searching ? (
-        <Relations
+        <RelationsView
           centerId={center} trail={trail} onOpen={recenter} onBack={back} onShowInTimeline={showInTimeline}
-          onShowPerson={showPerson} onSearch={() => setSearching(true)}
+          onShowPerson={showPerson} onSearch={() => setSearching(true)} onOpenEntity={setOpened}
         />
       ) : (
         <EntitySearch projectId={projectId} onPick={pickFromSearch} onClose={center ? () => setSearching(false) : undefined} />

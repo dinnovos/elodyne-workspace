@@ -566,3 +566,113 @@ button.hw-conn-item { cursor: pointer; }
 button.hw-conn-item:hover { background: var(--bg-hover); }
 button.hw-conn-item:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .hw-conn-plain { cursor: default; }
+
+/* The relations graph: the stage is the theme's own void; the view holds the scene and what floats over it, the panel sits beside or below it. */
+.hw-graph { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 14px 14px; }
+.hw-graph-stage {
+  flex: 1;
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--bg-void);
+}
+.hw-graph-view {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 190px;
+  overflow: hidden;
+  /* Its own stacking context: three.js gives the labels a large z-index that must stay inside the scene. */
+  isolation: isolate;
+  container: hwgv / inline-size;
+}
+.hw-graph-view:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.hw-graph-canvas { position: absolute; inset: 0; z-index: 0; }
+.hw-graph-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-muted); pointer-events: none; }
+
+.hw-g-legend, .hw-g-bar {
+  position: absolute;
+  z-index: 1;
+  border: 1px solid var(--border-default);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+}
+.hw-g-legend { top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; border-radius: 10px; }
+.hw-g-flt {
+  display: flex; align-items: center; gap: 7px;
+  padding: 2px 8px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer; text-align: left;
+}
+.hw-g-flt:hover { background: var(--bg-hover); }
+.hw-g-flt:focus-visible, .hw-g-chip:focus-visible, .hw-g-bar button:focus-visible, .hw-g-actions button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.hw-g-flt i, .hw-g-chip i { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--k, var(--hw-other)); }
+.hw-g-flt em { font-style: normal; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.hw-g-flt.on { border-color: var(--border-strong); }
+.hw-g-flt:not(.on) { color: var(--text-muted); }
+.hw-g-flt:not(.on) i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--k, var(--hw-other)); }
+.hw-g-flt.attention { --k: var(--hw-review); }
+.hw-g-flt.reset { color: var(--hw-hint); justify-content: center; }
+
+.hw-g-count { align-self: center; padding: 0 8px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.hw-g-count b { color: var(--text-primary); font-weight: 600; }
+.hw-graph .attention { color: var(--hw-review); }
+
+.hw-g-bar { bottom: 10px; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100% - 20px); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 5px; border-radius: 10px; }
+.hw-g-bar button, .hw-g-actions button {
+  padding: 4px 11px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: transparent; color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer;
+}
+.hw-g-bar button:hover, .hw-g-actions button:hover { background: var(--bg-hover); }
+.hw-g-bar button.on { border-color: var(--accent-border); background: var(--accent-dim); }
+.hw-g-actions button.primary { border-color: transparent; background: var(--hw-on-accent-bg); color: var(--color-white); font-weight: 500; }
+
+/* The selected entity: under the scene when the widget is narrow, beside it when it is wide. */
+.hw-g-panel {
+  flex: 0 1 auto;
+  max-height: 40%;
+  overflow-y: auto;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--border-default);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+}
+.hw-g-kind { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.hw-g-panel h3 { margin: 4px 0 6px; font-size: 15px; line-height: 1.3; }
+.hw-g-panel p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0 0 8px; color: var(--text-muted); font-size: 12.5px; line-height: 1.45; }
+.hw-g-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.hw-g-section { margin: 10px 0 6px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.hw-g-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.hw-g-chip {
+  display: flex; align-items: baseline; gap: 7px; max-width: 100%;
+  padding: 4px 9px; border: 1px solid var(--border-default); border-radius: 6px;
+  background: transparent; color: var(--text-primary); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.hw-g-chip i { align-self: center; }
+.hw-g-chip em { font-style: normal; color: var(--text-muted); white-space: nowrap; }
+.hw-g-chip:hover { background: var(--bg-hover); }
+.hw-g-panel .hw-note { margin: 8px 0 0; }
+
+/* Labels over the scene (placed by three.js; only the text of the entity, never HTML). */
+.hw-g-label {
+  max-width: 240px; padding: 2px 8px; overflow: hidden;
+  border: 1px solid var(--border-default); border-radius: 6px;
+  background: var(--bg-raised); color: var(--text-primary);
+  font-size: 12px; line-height: 1.35; white-space: nowrap; text-overflow: ellipsis;
+  transition: opacity 0.15s; pointer-events: none;
+}
+.hw-g-label.sel { border-color: var(--accent-border); font-weight: 600; }
+.hw-g-label.edge { padding: 1px 7px; border-style: dashed; color: var(--text-muted); font-size: 11px; }
+
+@container (min-width: 700px) {
+  .hw-graph-stage { flex-direction: row; }
+  .hw-g-panel { flex: 0 0 320px; max-height: none; border-top: 0; border-left: 1px solid var(--border-default); }
+}
+@container hwgv (max-width: 480px) {
+  .hw-g-count { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hw-g-label { transition: none; }
+}
