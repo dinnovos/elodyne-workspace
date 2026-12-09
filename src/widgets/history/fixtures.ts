@@ -1,6 +1,6 @@
 // Test builders for the History widget: entities, timeline items and API pages.
 
-import type { Entity, EntityDetail, Link, Summary, TimelineItem, TimelinePage } from "./api";
+import type { Entity, EntityDetail, Graph, Link, Summary, TimelineItem, TimelinePage } from "./api";
 
 export function entity(id: string, title: string, at: string | null, over: Partial<Entity> = {}): Entity {
   return {
@@ -60,4 +60,15 @@ export function detail(over: Partial<EntityDetail> = {}): EntityDetail {
 
 export function detailCommit(sha: string, title = `work ${sha}`, author = "Ana Ruiz", minutesAgo = 60) {
   return { sha, title, author, occurred_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(), files_total: 2 };
+}
+
+/** A graph from entities and `[from, to]` pairs of ids (without the `entity:` prefix); the first entity is the centre. */
+export function graphOf(nodes: Entity[], pairs: [string, string][], over: Partial<Graph> = {}): Graph {
+  return {
+    center: nodes[0].id, nodes, truncated: false, depth: 2,
+    edges: pairs.map(([from, to], i) => ({
+      id: `r${i}`, from: `entity:${from}`, to: `entity:${to}`, relation: "related_to", confirmation: "confirmed",
+    })),
+    ...over,
+  };
 }

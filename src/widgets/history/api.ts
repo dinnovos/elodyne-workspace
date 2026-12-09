@@ -182,6 +182,32 @@ export function fetchConnections(id: string, withArchived = false): Promise<Conn
   return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/connections`, withArchived ? { archived: "true" } : undefined);
 }
 
+export interface GraphEdge {
+  id: string;
+  /** Entity references (`entity:<id>`); the relation reads from `from` to `to`. */
+  from: string;
+  to: string;
+  relation: string;
+  confirmation: string;
+}
+
+/** An entity's neighbourhood: the entities within `depth` hops and the relations among them. */
+export interface Graph {
+  center: string;
+  /** Nearest first. */
+  nodes: Entity[];
+  edges: GraphEdge[];
+  /** More entities were around than the server returns. */
+  truncated: boolean;
+  depth: number;
+}
+
+export function fetchGraph(id: string, depth: number, withArchived = false): Promise<Graph> {
+  const query: Record<string, string> = { depth: String(depth) };
+  if (withArchived) query.archived = "true";
+  return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/graph`, query);
+}
+
 export function fetchPeople(): Promise<Person[]> {
   return apiGet<Person[]>("/api/v1/people");
 }

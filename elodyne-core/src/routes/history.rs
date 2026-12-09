@@ -6,6 +6,7 @@
 //   GET /api/v1/thread?ref=entity:<id>           everything connected to one thing (or to
 //   GET /api/v1/thread?shas=<sha>,<sha>          a group of commits), up to three hops
 //   GET /api/v1/entities/{id}/connections        one entity and what it connects to
+//   GET /api/v1/entities/{id}/graph              its neighbourhood as nodes and edges (graph.rs)
 //   GET /api/v1/entities/{id}/detail             what else it is: its own fields, a person's emails,
 //                                                a component's folders, the latest commits of either
 //   GET /api/v1/entities/{id}/content            its full text, which no other route carries
@@ -41,8 +42,8 @@ use crate::state::AppState;
 
 /// Kinds that are not events.
 pub(crate) const NOT_EVENTS: [&str; 3] = ["person", "component", "lesson"];
-/// Kinds that end a thread walk: everything touches them.
-const HUB_KINDS: [&str; 2] = ["person", "component"];
+/// Kinds that end a thread walk: everything touches them. (The graph's node shapes mirror this in `graph/shapes.ts`.)
+pub(crate) const HUB_KINDS: [&str; 2] = ["person", "component"];
 /// Kinds marked on the activity strip.
 const MILESTONE_KINDS: [&str; 4] = ["decision", "source", "error", "idea"];
 /// The pseudo-kind that asks for commits.
@@ -59,17 +60,17 @@ const DEFAULT_WEEKS: i64 = 26;
 const UNDATED_LIMIT: usize = 100;
 const MILESTONE_LIMIT: usize = 500;
 
-fn error(status: StatusCode, msg: &dyn std::fmt::Display) -> Response {
+pub(crate) fn error(status: StatusCode, msg: &dyn std::fmt::Display) -> Response {
     (status, Json(serde_json::json!({ "error": msg.to_string() }))).into_response()
 }
 
 /// An unexpected failure: the detail goes to the log, not to whoever asked.
-fn internal(e: &dyn std::fmt::Display) -> Response {
+pub(crate) fn internal(e: &dyn std::fmt::Display) -> Response {
     tracing::error!(error = %e, "history request failed");
     error(StatusCode::INTERNAL_SERVER_ERROR, &"internal error")
 }
 
-fn memory_error(e: &MemoryError) -> Response {
+pub(crate) fn memory_error(e: &MemoryError) -> Response {
     match e {
         MemoryError::Invalid(_) => error(StatusCode::BAD_REQUEST, e),
         MemoryError::NotFound(_) => error(StatusCode::NOT_FOUND, e),
@@ -94,7 +95,7 @@ fn local_day(instant: &str, tz: FixedOffset) -> String {
     })
 }
 
-fn bare_id(reference: &str) -> Option<&str> {
+pub(crate) fn bare_id(reference: &str) -> Option<&str> {
     reference.strip_prefix("entity:")
 }
 

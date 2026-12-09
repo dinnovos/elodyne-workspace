@@ -31,7 +31,7 @@ mod skills;
 mod state;
 mod transcripts;
 
-use routes::{activity, admin, reviews, canvas, claude_integration, conversations, entities, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
+use routes::{activity, admin, reviews, canvas, claude_integration, conversations, entities, graph, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
 use state::AppState;
 
 #[tokio::main]
@@ -134,6 +134,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/entities",                 post(entities::create))
         .route("/api/v1/entities/{id}",            axum::routing::patch(entities::update).delete(entities::delete))
         .route("/api/v1/entities/{id}/connections", get(history::connections))
+        .route("/api/v1/entities/{id}/graph",       get(graph::neighbourhood))
         .route("/api/v1/projects/{id}/entities",   get(history::search))
         .route("/api/v1/entities/{id}/detail",     get(history::detail))
         .route("/api/v1/entities/{id}/content",    get(history::content))

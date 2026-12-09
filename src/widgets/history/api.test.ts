@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../lib/api/client", () => ({ apiGet: vi.fn(), apiPatch: vi.fn() }));
 
 import { apiGet, apiPatch } from "../../lib/api/client";
-import { currentTz, fetchSummary, fetchTimeline, itemId, itemInstant, itemTime, setOccurredAt } from "./api";
+import { currentTz, fetchGraph, fetchSummary, fetchTimeline, itemId, itemInstant, itemTime, setOccurredAt } from "./api";
 import { commitItem, entityItem } from "./fixtures";
 
 const get = vi.mocked(apiGet);
@@ -72,5 +72,15 @@ describe("what an item says about when", () => {
   it("has an id for both kinds of item", () => {
     expect(itemId(entityItem("a", "a", null))).toBe("entity:a");
     expect(itemId(commitItem("2026-11-25", "ana", ["a".repeat(40)], "2026-11-25T10:00:00+00:00"))).toBe("commits:2026-11-25:ana");
+  });
+});
+
+describe("the graph request", () => {
+  it("sends the hops asked for, encodes the id and adds archived only when asked", async () => {
+    get.mockResolvedValue({});
+    await fetchGraph("entity:a/b", 2);
+    await fetchGraph("entity:a", 3, true);
+    expect(get.mock.calls[0]).toEqual(["/api/v1/entities/entity%3Aa%2Fb/graph", { depth: "2" }]);
+    expect(get.mock.calls[1]).toEqual(["/api/v1/entities/entity%3Aa/graph", { depth: "3", archived: "true" }]);
   });
 });
