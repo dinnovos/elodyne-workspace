@@ -206,6 +206,8 @@ export class GraphScene {
   private hovered: NodeView | null = null;
   private visible: ReadonlySet<string> = new Set();
   private snapPresence = false;
+  /** When each node that arrived began its ripple (performance.now), kept across a rebuild of the scene while it lasts. */
+  private arrivals = new Map<string, number>();
   private flight: Flight | null = null;
   private pressedAt: { x: number; y: number } | null = null;
   private frame = 0;
@@ -366,6 +368,13 @@ export class GraphScene {
     const keep = previousSelection && !recentred ? this.nodeById.get(previousSelection) ?? null : null;
     this.selected = keep;
     this.applyFocus();
+    // The ripples of what arrived a moment ago go on through a rebuild; another centre is another graph.
+    const now = performance.now();
+    for (const [id, at] of this.arrivals) {
+      const node = this.nodeById.get(id);
+      if (recentred || !node || now - at >= ARRIVAL_MS) this.arrivals.delete(id);
+      else this.startRipple(node, at);
+    }
     // A rebuild is not an entrance: at the first frame nodes sit where the filters and the selection put them.
     this.snapPresence = true;
     if (!keep) this.fit(false);
@@ -378,14 +387,19 @@ export class GraphScene {
     for (const id of ids) {
       const node = this.nodeById.get(id);
       if (!node) continue;
-      node.arrivedAt = now;
-      if (node.ripple) continue;
-      node.ripple = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: this.ringMap, color: this.palette?.hot ?? FALLBACK_COLORS.ink, transparent: true, depthWrite: false,
-        blending: this.palette?.additive === false ? THREE.NormalBlending : THREE.AdditiveBlending,
-      }));
-      node.group.add(node.ripple);
+      this.arrivals.set(id, now);
+      this.startRipple(node, now);
     }
+  }
+
+  private startRipple(node: NodeView, at: number): void {
+    node.arrivedAt = at;
+    if (node.ripple) return;
+    node.ripple = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: this.ringMap, color: this.palette?.hot ?? FALLBACK_COLORS.ink, transparent: true, depthWrite: false,
+      blending: this.palette?.additive === false ? THREE.NormalBlending : THREE.AdditiveBlending,
+    }));
+    node.group.add(node.ripple);
   }
 
   /** What the filters leave on screen. */
@@ -712,6 +726,7 @@ export class GraphScene {
       ripple.material.dispose();
       node.ripple = null;
       node.arrivedAt = null;
+      this.arrivals.delete(node.id);
       return;
     }
     const scale = this.reducedMotion ? ARRIVAL_STILL_SCALE : ARRIVAL_FROM_SCALE + (ARRIVAL_TO_SCALE - ARRIVAL_FROM_SCALE) * ease(t);

@@ -36,6 +36,7 @@ import type { Graph } from "./api";
 import { deferred, detail, entity, graphOf } from "./fixtures";
 import { RelationsGraph } from "./RelationsGraph";
 import { advance, emitChange, flush } from "./testing";
+import { ANNOUNCE_MS, REREAD_GAP_MS } from "./useAnnouncement";
 import { TOUR_STEP_MS } from "./useGraphTour";
 
 const fetchGraph = vi.mocked(api.fetchGraph);
@@ -531,6 +532,7 @@ describe("the guided tour", () => {
     await advance(TOUR_STEP_MS + 10);
     expect(screen.queryByRole("group", { name: "Recorrido" })).toBeNull();
     expect(screen.getByRole("button", { name: "Recorrer" })).toBeTruthy();
+    await advance(REREAD_GAP_MS + 10);
     expect(screen.getByText("Recorrido terminado.")).toBeTruthy();
   });
 
@@ -613,6 +615,50 @@ describe("the guided tour", () => {
     (document.activeElement as HTMLElement).blur();
     fireEvent.click(within(screen.getByRole("group", { name: "Recorrido" })).getByRole("button", { name: "Terminar" }));
     expect(document.activeElement).toBe(view());
+  });
+
+  it("says so and stops when a refresh removes the node it was visiting", async () => {
+    vi.useFakeTimers();
+    show();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Recorrido" })).getByRole("button", { name: "Siguiente" }));
+    expect(selectedTitle()).toBe("Reunión con operaciones");
+    fetchGraph.mockResolvedValue(graphOf([center, task, ana, far], [["c", "p"], ["t", "c"]]));
+    emitChange("memory");
+    await advance(900);
+    // The notice is queued once React has drawn what was read, and spoken a moment later.
+    await advance(REREAD_GAP_MS + 10);
+    expect(screen.queryByRole("group", { name: "Recorrido" })).toBeNull();
+    expect(screen.getByText("Recorrido detenido: el elemento ya no está.")).toBeTruthy();
+  });
+
+  it("stops when the filters change, so it never visits what was just hidden", async () => {
+    show();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    expect(screen.getByRole("group", { name: "Recorrido" })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("group", { name: "Tipos" })).getByRole("button", { name: /Idea/ }));
+    expect(screen.queryByRole("group", { name: "Recorrido" })).toBeNull();
+  });
+
+  it("tells the end again when it ends a second time within the notice", async () => {
+    vi.useFakeTimers();
+    show();
+    await flush();
+    const finish = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+      for (let i = 0; i < 4; i++) fireEvent.click(within(screen.getByRole("group", { name: "Recorrido" })).getByRole("button", { name: "Siguiente" }));
+      fireEvent.click(within(screen.getByRole("group", { name: "Recorrido" })).getByRole("button", { name: "Terminar" }));
+    };
+    await finish();
+    await advance(REREAD_GAP_MS + 10);
+    expect(screen.getByText("Recorrido terminado.")).toBeTruthy();
+    await finish();
+    // The region empties before it says it again: that is what makes a reader read it twice.
+    expect(screen.queryByText("Recorrido terminado.")).toBeNull();
+    await advance(REREAD_GAP_MS + 10);
+    expect(screen.getByText("Recorrido terminado.")).toBeTruthy();
   });
 
   it("starts paused for someone who asked for less motion", async () => {
@@ -759,6 +805,8 @@ describe("what arrives while it is open", () => {
     fetchGraph.mockResolvedValue(arrival());
     emitChange("memory");
     await advance(900);
+    // The notice is queued once React has drawn what was read, and spoken a moment later.
+    await advance(REREAD_GAP_MS + 10);
     expect(scene().pulse).toHaveBeenCalledTimes(1);
     expect([...scene().pulse.mock.calls[0][0]]).toEqual([fresh.id]);
     expect(screen.getByText("Nuevo en el grafo: Algo recién llegado.")).toBeTruthy();
@@ -773,6 +821,8 @@ describe("what arrives while it is open", () => {
     fetchGraph.mockResolvedValue(more);
     emitChange("memory");
     await advance(900);
+    // The notice is queued once React has drawn what was read, and spoken a moment later.
+    await advance(REREAD_GAP_MS + 10);
     expect(screen.getByText("2 elementos nuevos en el grafo.")).toBeTruthy();
   });
 
@@ -792,7 +842,10 @@ describe("what arrives while it is open", () => {
     fetchGraph.mockResolvedValue(arrival());
     emitChange("memory");
     await advance(900);
-    await advance(8100);
+    // The notice is queued once React has drawn what was read, and spoken a moment later.
+    await advance(REREAD_GAP_MS + 10);
+    expect(screen.getByText(/Nuevo en el grafo/)).toBeTruthy();
+    await advance(ANNOUNCE_MS + 10);
     expect(screen.queryByText(/Nuevo en el grafo/)).toBeNull();
   });
 });

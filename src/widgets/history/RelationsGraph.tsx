@@ -9,6 +9,7 @@ import { kindColor, kindLabel } from "./format";
 import { Detail } from "./Detail";
 import { GraphSearch } from "./GraphSearch";
 import { GraphTimeAxis } from "./GraphTimeAxis";
+import { useAnnouncement } from "./useAnnouncement";
 import { useGraphTour } from "./useGraphTour";
 import { conversationOf } from "./Relations";
 import { relationLabel } from "./relationLabels";
@@ -31,8 +32,6 @@ const GRAPH_DEPTH = 2;
 /** What "Solo 2 saltos" keeps: this many hops from the selected node. */
 const NEAR_HOPS = 2;
 const TITLE_CHARS = 34;
-/** How long a notice about what arrived or ended stays in the live region. */
-const ANNOUNCE_MS = 8000;
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
@@ -117,8 +116,8 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
   const [filters, setFilters] = useState<GraphFilters>(NO_FILTERS);
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set([centerId]));
   const [axisOpen, setAxisOpen] = useState(false);
-  /** What was just told to screen readers apart from the selection: what arrived, the end of a tour. */
-  const [announcement, setAnnouncement] = useState("");
+  /** What is told to screen readers apart from the selection: what arrived, how a tour ended. */
+  const [announcement, announce] = useAnnouncement();
 
   // What is drawn is the graph of the centre asked for: while a new one is read, the last scene stays as it was and nothing can be picked in it.
   const index = useMemo(() => (graph && graph.center === centerId ? indexGraph(graph) : null), [graph, centerId]);
@@ -155,7 +154,7 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
     setVisited(v => (v.has(id) ? v : new Set(v).add(id)));
     setSelectedId(id);
   }, []);
-  const tour = useGraphTour({ onVisit: visit, onEnd: () => { setAnnouncement("Recorrido terminado."); viewRef.current?.focus({ preventScroll: true }); }, reducedMotion });
+  const tour = useGraphTour({ onVisit: visit, onEnd: () => { announce("Recorrido terminado."); viewRef.current?.focus({ preventScroll: true }); }, reducedMotion });
 
   const goBack = useCallback(() => {
     if (trail.length > 0) {
@@ -182,10 +181,16 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
     stopTour();
   }, [centerId, stopTour]);
 
-  // The person picked something else while a tour ran: the tour is over.
+  // The person picked something else while a tour ran, or what it was visiting is gone: the tour is over.
   useEffect(() => {
-    if (tour.tour && selectedId !== tour.current) stopTour();
-  }, [tour.tour, tour.current, selectedId, stopTour]);
+    if (!tour.tour || selectedId === tour.current) return;
+    const gone = tour.current !== null && index !== null && !index.byId.has(tour.current);
+    stopTour();
+    if (gone) announce("Recorrido detenido: el elemento ya no está.");
+  }, [tour.tour, tour.current, selectedId, index, stopTour, announce]);
+
+  // Its stops were chosen with the filters as they were: when they change, the tour no longer fits.
+  useEffect(() => { stopTour(); }, [filters, stopTour]);
 
   // What was selected or on the way back may be gone after the graph is read again.
   useEffect(() => {
@@ -237,14 +242,8 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
     if (fresh.length === 0) return;
     sceneRef.current?.pulse(fresh);
     const first = index.byId.get(fresh[0]);
-    setAnnouncement(fresh.length === 1 && first ? `Nuevo en el grafo: ${first.title}.` : `${fresh.length} elementos nuevos en el grafo.`);
-  }, [index, positions]);
-
-  useEffect(() => {
-    if (!announcement) return;
-    const timer = window.setTimeout(() => setAnnouncement(""), ANNOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [announcement]);
+    announce(fresh.length === 1 && first ? `Nuevo en el grafo: ${first.title}.` : `${fresh.length} elementos nuevos en el grafo.`);
+  }, [index, positions, announce]);
 
   useEffect(() => {
     if (visible) sceneRef.current?.setVisible(visible);
