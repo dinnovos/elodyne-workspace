@@ -592,14 +592,12 @@ button.hw-conn-item:focus-visible { outline: 2px solid var(--border-focus); outl
 .hw-graph-canvas { position: absolute; inset: 0; z-index: 0; }
 .hw-graph-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-muted); pointer-events: none; }
 
-.hw-g-legend, .hw-g-bar {
-  position: absolute;
-  z-index: 1;
+.hw-g-legend, .hw-g-bar, .hw-g-time {
   border: 1px solid var(--border-default);
   background: var(--bg-raised);
   color: var(--text-primary);
 }
-.hw-g-legend { top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; border-radius: 10px; }
+.hw-g-legend { position: absolute; z-index: 1; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; border-radius: 10px; }
 .hw-g-flt {
   display: flex; align-items: center; gap: 7px;
   padding: 2px 8px; border: 1px solid transparent; border-radius: 6px;
@@ -619,13 +617,55 @@ button.hw-conn-item:focus-visible { outline: 2px solid var(--border-focus); outl
 .hw-g-count b { color: var(--text-primary); font-weight: 600; }
 .hw-graph .attention { color: var(--hw-review); }
 
-.hw-g-bar { bottom: 10px; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100% - 20px); display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 5px; border-radius: 10px; }
+/* What floats at the bottom of the scene: the dates (when open) over the bar of actions. */
+.hw-g-dock { position: absolute; z-index: 1; bottom: 10px; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100% - 20px); display: flex; flex-direction: column; gap: 6px; }
+.hw-g-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 5px; border-radius: 10px; }
+.hw-g-tour { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
 .hw-g-bar button, .hw-g-actions button {
   padding: 4px 11px; border: 1px solid var(--border-strong); border-radius: 6px;
   background: transparent; color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer;
 }
 .hw-g-bar button:hover, .hw-g-actions button:hover { background: var(--bg-hover); }
 .hw-g-bar button.on { border-color: var(--accent-border); background: var(--accent-dim); }
+.hw-g-bar button:disabled { opacity: 0.45; cursor: default; }
+.hw-g-bar button:disabled:hover { background: transparent; }
+
+/* The search inside the graph: its results open upwards, the bar is at the bottom. */
+.hw-g-search { position: relative; display: flex; align-items: center; }
+.hw-g-search input {
+  width: 128px; padding: 4px 9px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: transparent; color: var(--text-primary); font: inherit; font-size: 12px;
+}
+.hw-g-search input::placeholder { color: var(--text-muted); }
+.hw-g-search input:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.hw-g-results {
+  position: absolute; z-index: 2; bottom: calc(100% + 8px); left: 0; width: 300px; max-width: calc(100vw - 40px); max-height: 240px; overflow-y: auto;
+  margin: 0; padding: 4px; list-style: none;
+  border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-raised); color: var(--text-primary);
+}
+.hw-g-results li { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 5px; font-size: 12px; cursor: pointer; }
+.hw-g-results li.on { background: var(--bg-hover); box-shadow: inset 0 0 0 1px var(--accent-border); }
+.hw-g-results li i { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--k, var(--hw-other)); }
+.hw-g-results li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hw-g-results li em { flex-shrink: 0; font-style: normal; color: var(--text-muted); }
+.hw-g-results.none { padding: 6px 10px; font-size: 12px; color: var(--text-muted); }
+
+/* The dates: bars of how much happened in each stretch, and two sliders to keep a range. */
+.hw-g-time { display: grid; gap: 6px; min-width: 260px; padding: 8px 10px; border-radius: 10px; }
+.hw-g-time-bars { display: flex; align-items: flex-end; gap: 2px; height: 34px; }
+.hw-g-time-bars i { flex: 1; border-radius: 2px 2px 0 0; background: var(--border-strong); }
+.hw-g-time-bars i.in { background: var(--hw-bar); }
+.hw-g-time-sliders { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 14px; }
+.hw-g-time-sliders label { flex: 1 1 120px; display: grid; gap: 2px; font-size: 11px; color: var(--text-muted); }
+.hw-g-time-sliders label b { color: var(--text-primary); font-weight: 600; }
+.hw-g-time-sliders input[type="range"] { width: 100%; margin: 0; accent-color: var(--hw-on-accent-bg); }
+.hw-g-time-sliders input[type="range"]:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.hw-g-time-sliders button {
+  padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: transparent; color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer;
+}
+.hw-g-time-sliders button:hover { background: var(--bg-hover); }
+.hw-g-time-sliders button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .hw-g-actions button.primary { border-color: transparent; background: var(--hw-on-accent-bg); color: var(--color-white); font-weight: 500; }
 
 /* The selected entity: under the scene when the widget is narrow, beside it when it is wide. */

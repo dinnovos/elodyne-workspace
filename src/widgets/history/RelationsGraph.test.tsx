@@ -11,12 +11,13 @@ interface FakeScene {
   setPalette: ReturnType<typeof vi.fn>;
   setOptions: ReturnType<typeof vi.fn>;
   fit: ReturnType<typeof vi.fn>;
+  pulse: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
 }
 const scenes = vi.hoisted(() => ({ list: [] as unknown[], failToStart: false }));
 vi.mock("./graph/scene", () => ({
   GraphScene: class {
-    setGraph = vi.fn(); setVisible = vi.fn(); setSelection = vi.fn(); setPalette = vi.fn(); setOptions = vi.fn(); fit = vi.fn(); dispose = vi.fn();
+    setGraph = vi.fn(); setVisible = vi.fn(); setSelection = vi.fn(); setPalette = vi.fn(); setOptions = vi.fn(); fit = vi.fn(); pulse = vi.fn(); dispose = vi.fn();
     constructor(_host: HTMLElement, public callbacks: unknown, public options: unknown) {
       if (scenes.failToStart) throw new Error("no graphics");
       scenes.list.push(this);
@@ -35,6 +36,7 @@ import type { Graph } from "./api";
 import { deferred, detail, entity, graphOf } from "./fixtures";
 import { RelationsGraph } from "./RelationsGraph";
 import { advance, emitChange, flush } from "./testing";
+import { TOUR_STEP_MS } from "./useGraphTour";
 
 const fetchGraph = vi.mocked(api.fetchGraph);
 const fetchDetail = vi.mocked(api.fetchDetail);
@@ -67,6 +69,11 @@ const lastVisible = (): Set<string> => {
   const calls = scene().setVisible.mock.calls;
   return calls[calls.length - 1][0] as Set<string>;
 };
+/** The panel is there and what React does after drawing it (telling the scene) has been done: the DOM shows up a moment before. */
+const ready = async () => {
+  await screen.findByRole("complementary");
+  await act(async () => {});
+};
 const panel = () => screen.getByRole("complementary", { name: "Elemento seleccionado" });
 
 beforeEach(() => {
@@ -94,7 +101,7 @@ describe("the graph of an entity", () => {
 
   it("lists what it is connected to, each with how the relation reads", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     const chips = panel().querySelectorAll(".hw-g-chip");
     expect([...chips].map(c => c.textContent)).toEqual([
       "Reunión con operaciones· Salió de", "Migrar la cola· Lo afectan", "Ana Ruiz· Relacionado con",
@@ -103,7 +110,7 @@ describe("the graph of an entity", () => {
 
   it("counts the kinds and what waits for someone, and how much has been explored", async () => {
     const { container } = show();
-    await screen.findByRole("complementary");
+    await ready();
     const legend = screen.getByRole("group", { name: "Tipos" });
     expect(within(legend).getByRole("button", { name: /Decisión/ }).textContent).toContain("1");
     expect(within(legend).getByRole("button", { name: /Solo por revisar/ }).textContent).toContain("1");
@@ -125,7 +132,7 @@ describe("the graph of an entity", () => {
 
   it("starts the scene with the relation names in Spanish", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     const text = scene().options.edgeText;
     expect(text({ relation: "came_from", from: "x" }, "x")).toBe("Salió de");
     expect(text({ relation: "came_from", from: "x" }, "y")).toBe("Generó");
@@ -135,7 +142,7 @@ describe("the graph of an entity", () => {
 describe("moving through it", () => {
   it("flies to a neighbour picked in the panel and can go back", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     fireEvent.click(within(panel()).getByRole("button", { name: /Reunión con operaciones/ }));
     expect(within(panel()).getByRole("heading", { name: "Reunión con operaciones" })).toBeTruthy();
     expect(scene().setSelection).toHaveBeenLastCalledWith(meeting.id, true);
@@ -147,7 +154,7 @@ describe("moving through it", () => {
 
   it("selects what is clicked in the scene, and clears the selection on empty space", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     act(() => scene().callbacks.onSelect(task.id));
     expect(within(panel()).getByRole("heading", { name: "Migrar la cola" })).toBeTruthy();
     act(() => scene().callbacks.onSelect(null));
@@ -157,14 +164,14 @@ describe("moving through it", () => {
 
   it("ignores a click on something that is not in the graph", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     act(() => scene().callbacks.onSelect("entity:nowhere"));
     expect(within(panel()).getByRole("heading", { name: "Asignación por zona" })).toBeTruthy();
   });
 
   it("counts each place visited once", async () => {
     const { container } = show();
-    await screen.findByRole("complementary");
+    await ready();
     act(() => scene().callbacks.onSelect(task.id));
     act(() => scene().callbacks.onSelect(center.id));
     act(() => scene().callbacks.onSelect(task.id));
@@ -173,7 +180,7 @@ describe("moving through it", () => {
 
   it("moves between neighbours with the arrow keys and back with Escape", async () => {
     const { container } = show();
-    await screen.findByRole("complementary");
+    await ready();
     const region = container.querySelector(".hw-graph") as HTMLElement;
     fireEvent.keyDown(region, { key: "ArrowRight" });
     expect(within(panel()).getByRole("heading", { name: "Reunión con operaciones" })).toBeTruthy();
@@ -185,7 +192,7 @@ describe("moving through it", () => {
 
   it("keeps the keyboard in the graph when the button that had the focus goes away", async () => {
     const { container } = show();
-    await screen.findByRole("complementary");
+    await ready();
     within(panel()).getByRole("button", { name: /Reunión con operaciones/ }).focus();
     // The far idea is connected only to the meeting: the list of buttons is replaced.
     act(() => scene().callbacks.onSelect(far.id));
@@ -194,7 +201,7 @@ describe("moving through it", () => {
 
   it("shows the whole graph with F, but not while typing", async () => {
     const { container } = show();
-    await screen.findByRole("complementary");
+    await ready();
     const region = container.querySelector(".hw-graph") as HTMLElement;
     fireEvent.keyDown(region, { key: "f" });
     expect(scene().fit).toHaveBeenCalledTimes(1);
@@ -207,7 +214,7 @@ describe("moving through it", () => {
   it("opens the selected one with Enter, but leaves Enter alone on a button", async () => {
     const onOpenEntity = vi.fn();
     const { container } = show({ onOpenEntity });
-    await screen.findByRole("complementary");
+    await ready();
     const region = container.querySelector(".hw-graph") as HTMLElement;
     fireEvent.keyDown(region, { key: "Enter" });
     expect(onOpenEntity).toHaveBeenCalledWith(center);
@@ -220,7 +227,7 @@ describe("opening and recentring", () => {
   it("opens the modal from the button and from a double click in the scene", async () => {
     const onOpenEntity = vi.fn();
     show({ onOpenEntity });
-    await screen.findByRole("complementary");
+    await ready();
     fireEvent.click(within(panel()).getByRole("button", { name: "Abrir" }));
     expect(onOpenEntity).toHaveBeenLastCalledWith(center);
     act(() => scene().callbacks.onOpen(task.id));
@@ -230,7 +237,7 @@ describe("opening and recentring", () => {
   it("offers to make another entity the centre, and not for the centre itself", async () => {
     const onOpen = vi.fn();
     show({ onOpen });
-    await screen.findByRole("complementary");
+    await ready();
     expect(within(panel()).queryByRole("button", { name: "Centrar aquí" })).toBeNull();
     act(() => scene().callbacks.onSelect(task.id));
     fireEvent.click(within(panel()).getByRole("button", { name: "Centrar aquí" }));
@@ -239,7 +246,7 @@ describe("opening and recentring", () => {
 
   it("warns that an entity at the edge may have more connections than were read", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     expect(screen.queryByText(/Puede haber más conexiones/)).toBeNull();
     act(() => scene().callbacks.onSelect(far.id));
     expect(screen.getByText(/Puede haber más conexiones/)).toBeTruthy();
@@ -251,7 +258,7 @@ describe("the kinds as filters", () => {
 
   it("hides a kind from the scene and brings it back", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     fireEvent.click(legendButton(/Tarea/));
     expect([...lastVisible()]).not.toContain(task.id);
     expect(legendButton(/Tarea/).getAttribute("aria-pressed")).toBe("false");
@@ -261,21 +268,21 @@ describe("the kinds as filters", () => {
 
   it("keeps only one kind with Shift", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     fireEvent.click(legendButton(/Tarea/), { shiftKey: true });
     expect([...lastVisible()].sort()).toEqual([center.id, task.id].sort());
   });
 
   it("keeps only what waits for someone", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     fireEvent.click(legendButton(/Solo por revisar/));
     expect([...lastVisible()].sort()).toEqual([center.id, task.id].sort());
   });
 
   it("keeps only what is within two hops of the selected one with 'Solo 2 saltos'", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     act(() => scene().callbacks.onSelect(far.id));
     fireEvent.click(screen.getByRole("button", { name: "Solo 2 saltos" }));
     // From the far idea: the meeting is 1 hop, the centre 2, the task and the person 3.
@@ -287,7 +294,7 @@ describe("the kinds as filters", () => {
 
   it("shows again what the filters hide when the person goes there", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     fireEvent.click(legendButton(/Tarea/));
     act(() => scene().callbacks.onSelect(task.id));
     expect(legendButton(/Tarea/).getAttribute("aria-pressed")).toBe("true");
@@ -343,7 +350,7 @@ describe("staying current", () => {
 
   it("starts over around a new centre, and nothing of the old graph can be picked meanwhile", async () => {
     const { rerender } = show();
-    await screen.findByRole("complementary");
+    await ready();
     act(() => scene().callbacks.onSelect(task.id));
     const next = deferred<Graph>();
     fetchGraph.mockReturnValue(next.promise);
@@ -379,7 +386,7 @@ function graphOfCentre(e: typeof task): Graph {
 describe("the rest of the screen", () => {
   it("clears the selection and shows the whole graph with Escape when there is nowhere to go back to", async () => {
     const { container } = show();
-    await screen.findByRole("complementary");
+    await ready();
     fireEvent.keyDown(container.querySelector(".hw-graph") as HTMLElement, { key: "Escape" });
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(scene().fit).toHaveBeenCalledTimes(1);
@@ -387,7 +394,7 @@ describe("the rest of the screen", () => {
 
   it("reads the colours again when the theme changes", async () => {
     show();
-    await screen.findByRole("complementary");
+    await ready();
     const before = scene().setPalette.mock.calls.length;
     const store = await import("../../hooks/themeStore");
     act(() => store.setTheme(store.getTheme() === "light" ? "dark" : "light"));
@@ -400,7 +407,7 @@ describe("the rest of the screen", () => {
     const query = { matches: false, addEventListener: (_: string, l: () => void) => listeners.push(l), removeEventListener: vi.fn() };
     const spy = vi.spyOn(window, "matchMedia").mockReturnValue(query as unknown as MediaQueryList);
     show();
-    await screen.findByRole("complementary");
+    await ready();
     query.matches = true;
     act(() => listeners.forEach(l => l()));
     expect(scene().setOptions).toHaveBeenLastCalledWith({ reducedMotion: true });
@@ -410,7 +417,7 @@ describe("the rest of the screen", () => {
   it("goes to the timeline from the header when the centre has a date", async () => {
     const onShowInTimeline = vi.fn();
     show({ onShowInTimeline });
-    await screen.findByRole("complementary");
+    await ready();
     fireEvent.click(screen.getByRole("button", { name: "Ver su hilo en la línea de tiempo" }));
     expect(onShowInTimeline).toHaveBeenCalledWith(center);
   });
@@ -428,8 +435,365 @@ describe("the rest of the screen", () => {
   it("says one connection in the singular", async () => {
     fetchGraph.mockResolvedValue(graphOf([center, meeting], [["c", "m"]]));
     show();
-    await screen.findByRole("complementary");
-    expect(screen.getByRole("status").textContent).toContain("1 conexión.");
+    await ready();
+    expect(screen.getByText(/1 conexión\./)).toBeTruthy();
+  });
+});
+
+/** The panel's heading: which node is selected. */
+const selectedTitle = () => panel().querySelector(":scope > h3")?.textContent;
+const searchBox = () => screen.getByRole("combobox", { name: "Buscar en el grafo" });
+
+describe("finding a node by name", () => {
+  it("opens with the slash key, lists matches as you type and flies to the one picked with Enter", async () => {
+    const { container } = show();
+    await ready();
+    fireEvent.keyDown(container.querySelector(".hw-graph") as HTMLElement, { key: "/" });
+    expect(document.activeElement).toBe(searchBox());
+    fireEvent.change(searchBox(), { target: { value: "migrar" } });
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map(o => o.textContent)).toEqual(["Migrar la colaTarea"]);
+    fireEvent.keyDown(searchBox(), { key: "Enter" });
+    expect(selectedTitle()).toBe("Migrar la cola");
+    expect(scene().setSelection).toHaveBeenLastCalledWith(task.id, true);
+    expect((searchBox() as HTMLInputElement).value).toBe("");
+    expect(document.activeElement?.classList.contains("hw-graph-view")).toBe(true);
+  });
+
+  it("moves through the results with the arrows", async () => {
+    show();
+    await ready();
+    fireEvent.change(searchBox(), { target: { value: "a" } });
+    const options = () => screen.getAllByRole("option");
+    expect(options()[0].getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(searchBox(), { key: "ArrowDown" });
+    expect(options()[1].getAttribute("aria-selected")).toBe("true");
+    expect(searchBox().getAttribute("aria-activedescendant")).toBe(options()[1].id);
+    fireEvent.keyDown(searchBox(), { key: "ArrowUp" });
+    fireEvent.keyDown(searchBox(), { key: "ArrowUp" });
+    expect(options()[options().length - 1].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("picks with the mouse", async () => {
+    show();
+    await ready();
+    fireEvent.change(searchBox(), { target: { value: "lejos" } });
+    fireEvent.mouseDown(screen.getByRole("option", { name: /Lejos de aquí/ }));
+    expect(selectedTitle()).toBe("Lejos de aquí");
+  });
+
+  it("flies again to what is already selected", async () => {
+    show();
+    await ready();
+    const before = scene().setSelection.mock.calls.length;
+    fireEvent.change(searchBox(), { target: { value: "asignación" } });
+    fireEvent.keyDown(searchBox(), { key: "Enter" });
+    expect(scene().setSelection.mock.calls.length).toBe(before + 1);
+    expect(scene().setSelection).toHaveBeenLastCalledWith(center.id, true);
+  });
+
+  it("finds what the filters hide, and shows it", async () => {
+    show();
+    await ready();
+    fireEvent.click(within(screen.getByRole("group", { name: "Tipos" })).getByRole("button", { name: /Idea/ }));
+    expect(lastVisible().has(far.id)).toBe(false);
+    fireEvent.change(searchBox(), { target: { value: "lejos" } });
+    fireEvent.keyDown(searchBox(), { key: "Enter" });
+    expect(lastVisible().has(far.id)).toBe(true);
+  });
+
+  it("says when nothing matches, and Escape clears it without going back", async () => {
+    show();
+    await ready();
+    fireEvent.click(within(panel()).getByRole("button", { name: /Reunión con operaciones/ }));
+    fireEvent.change(searchBox(), { target: { value: "zanahoria" } });
+    expect(screen.getByText("Nada con ese nombre en este grafo.")).toBeTruthy();
+    fireEvent.keyDown(searchBox(), { key: "Escape" });
+    expect((searchBox() as HTMLInputElement).value).toBe("");
+    expect(selectedTitle()).toBe("Reunión con operaciones");
+  });
+});
+
+describe("the guided tour", () => {
+  const stops = () => within(screen.getByRole("group", { name: "Recorrido" })).getByText(/Recorrido/).textContent;
+
+  it("visits the nodes from the centre outwards, by itself, and ends by itself", async () => {
+    vi.useFakeTimers();
+    show();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    expect(stops()).toBe("Recorrido 1 de 5");
+    expect(selectedTitle()).toBe("Asignación por zona");
+    for (const [i, title] of ["Reunión con operaciones", "Migrar la cola", "Ana Ruiz", "Lejos de aquí"].entries()) {
+      await advance(TOUR_STEP_MS + 10);
+      expect(selectedTitle(), `stop ${i + 2}`).toBe(title);
+    }
+    expect(stops()).toBe("Recorrido 5 de 5");
+    await advance(TOUR_STEP_MS + 10);
+    expect(screen.queryByRole("group", { name: "Recorrido" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Recorrer" })).toBeTruthy();
+    expect(screen.getByText("Recorrido terminado.")).toBeTruthy();
+  });
+
+  it("flies to each stop", async () => {
+    vi.useFakeTimers();
+    show();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    await advance(TOUR_STEP_MS + 10);
+    expect(scene().setSelection).toHaveBeenLastCalledWith(meeting.id, true);
+  });
+
+  it("waits while it is paused and goes on when told", async () => {
+    vi.useFakeTimers();
+    show();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pausar" }));
+    await advance(TOUR_STEP_MS * 3);
+    expect(stops()).toBe("Recorrido 1 de 5");
+    fireEvent.click(screen.getByRole("button", { name: "Seguir" }));
+    await advance(TOUR_STEP_MS + 10);
+    expect(stops()).toBe("Recorrido 2 de 5");
+  });
+
+  it("is stepped by hand with the buttons and the arrow keys, and cannot go before the first stop", async () => {
+    const { container } = show();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    const bar = within(screen.getByRole("group", { name: "Recorrido" }));
+    expect((bar.getByRole("button", { name: "Anterior" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(bar.getByRole("button", { name: "Siguiente" }));
+    expect(selectedTitle()).toBe("Reunión con operaciones");
+    fireEvent.keyDown(container.querySelector(".hw-graph") as HTMLElement, { key: "ArrowRight" });
+    expect(selectedTitle()).toBe("Migrar la cola");
+    fireEvent.keyDown(container.querySelector(".hw-graph") as HTMLElement, { key: "ArrowLeft" });
+    expect(selectedTitle()).toBe("Reunión con operaciones");
+  });
+
+  it("stops with Escape, which does not also go back", async () => {
+    const { container } = show();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Recorrido" })).getByRole("button", { name: "Siguiente" }));
+    fireEvent.keyDown(container.querySelector(".hw-graph") as HTMLElement, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Recorrido" })).toBeNull();
+    expect(selectedTitle()).toBe("Reunión con operaciones");
+  });
+
+  it("is over when the person picks something else", async () => {
+    show();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    fireEvent.click(within(panel()).getByRole("button", { name: /Ana Ruiz/ }));
+    expect(screen.queryByRole("group", { name: "Recorrido" })).toBeNull();
+    expect(selectedTitle()).toBe("Ana Ruiz");
+  });
+
+  it("does not fill the way back with the stops", async () => {
+    show();
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Recorrido" })).getByRole("button", { name: "Siguiente" }));
+    fireEvent.click(screen.getByRole("button", { name: "Detener (Esc)" }));
+    expect(within(panel()).getByRole("button", { name: "Quitar selección (Esc)" })).toBeTruthy();
+  });
+
+  it("keeps the keyboard in the graph: when it starts, when it is stopped and when it ends", async () => {
+    show();
+    await ready();
+    const view = () => document.querySelector(".hw-graph-view");
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    expect(document.activeElement).toBe(view());
+    const stopButton = screen.getByRole("button", { name: "Detener (Esc)" });
+    stopButton.focus();
+    fireEvent.click(stopButton);
+    expect(document.activeElement).toBe(view());
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    for (let i = 0; i < 4; i++) fireEvent.click(within(screen.getByRole("group", { name: "Recorrido" })).getByRole("button", { name: "Siguiente" }));
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.click(within(screen.getByRole("group", { name: "Recorrido" })).getByRole("button", { name: "Terminar" }));
+    expect(document.activeElement).toBe(view());
+  });
+
+  it("starts paused for someone who asked for less motion", async () => {
+    vi.useFakeTimers();
+    const query = { matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    const spy = vi.spyOn(window, "matchMedia").mockReturnValue(query as unknown as MediaQueryList);
+    show();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    await advance(TOUR_STEP_MS * 2);
+    expect(stops()).toBe("Recorrido 1 de 5");
+    expect(screen.getByRole("button", { name: "Seguir" })).toBeTruthy();
+    spy.mockRestore();
+  });
+
+  it("only visits what the filters leave", async () => {
+    show();
+    await ready();
+    fireEvent.click(within(screen.getByRole("group", { name: "Tipos" })).getByRole("button", { name: /Tarea/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Recorrer" }));
+    expect(stops()).toBe("Recorrido 1 de 4");
+  });
+});
+
+describe("the dates", () => {
+  const dated = () => {
+    const nodes = [
+      entity("c", "Centro", "2026-11-01T12:00:00+00:00"),
+      entity("a", "Temprano", "2026-11-02T12:00:00+00:00", { kind: "task" }),
+      entity("b", "Tardío", "2026-11-30T12:00:00+00:00", { kind: "idea" }),
+      entity("p", "Ana Ruiz", null, { kind: "person" }),
+    ];
+    return graphOf(nodes, [["c", "a"], ["c", "b"], ["c", "p"]]);
+  };
+  const open = () => fireEvent.click(screen.getByRole("button", { name: "Fechas" }));
+  const slider = (name: string) => screen.getByRole("slider", { name: new RegExp(name) }) as HTMLInputElement;
+
+  it("offers no dates when there is nothing to choose between", async () => {
+    show();
+    await ready();
+    expect(screen.queryByRole("button", { name: "Fechas" })).toBeNull();
+  });
+
+  it("shows the span as a range and keeps only what falls inside, and what has no date", async () => {
+    fetchGraph.mockResolvedValue(dated());
+    show({ centerId: "entity:c" });
+    await ready();
+    open();
+    expect(slider("Desde").value).toBe("0");
+    expect(slider("Hasta").value).toBe("24");
+    fireEvent.change(slider("Desde"), { target: { value: "12" } });
+    expect([...lastVisible()].sort()).toEqual(["entity:b", "entity:c", "entity:p"]);
+  });
+
+  it("does not let one end pass the other", async () => {
+    fetchGraph.mockResolvedValue(dated());
+    show({ centerId: "entity:c" });
+    await ready();
+    open();
+    fireEvent.change(slider("Hasta"), { target: { value: "5" } });
+    fireEvent.change(slider("Desde"), { target: { value: "10" } });
+    expect(slider("Hasta").value).toBe("10");
+    expect(slider("Desde").value).toBe("10");
+  });
+
+  it("can be cleared, and closing it clears it", async () => {
+    fetchGraph.mockResolvedValue(dated());
+    show({ centerId: "entity:c" });
+    await ready();
+    open();
+    fireEvent.change(slider("Desde"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Todo el período" }));
+    expect(lastVisible().size).toBe(4);
+    fireEvent.change(slider("Desde"), { target: { value: "12" } });
+    expect(lastVisible().size).toBe(3);
+    open();
+    expect(lastVisible().size).toBe(4);
+    expect(screen.queryByRole("slider")).toBeNull();
+  });
+
+  it("gives each slider the date it stands on, not just a number", async () => {
+    fetchGraph.mockResolvedValue(dated());
+    show({ centerId: "entity:c" });
+    await ready();
+    open();
+    expect(slider("Desde").getAttribute("aria-valuetext")).toMatch(/1 nov/);
+    expect(slider("Hasta").getAttribute("aria-valuetext")).toMatch(/30 nov/);
+  });
+
+  it("forgets the range when the centre changes", async () => {
+    fetchGraph.mockResolvedValue(dated());
+    const { rerender } = show({ centerId: "entity:c" });
+    await ready();
+    open();
+    fireEvent.change(slider("Desde"), { target: { value: "12" } });
+    expect(lastVisible().size).toBe(3);
+    const other = dated();
+    other.center = "entity:a";
+    fetchGraph.mockResolvedValue(other);
+    rerender(<RelationsGraph centerId="entity:a" onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} onUnavailable={noop} />);
+    await ready();
+    expect(lastVisible().size).toBe(4);
+  });
+
+  it("forgets the range when what arrives changes the span, because it was chosen on another scale", async () => {
+    vi.useFakeTimers();
+    fetchGraph.mockResolvedValue(dated());
+    show({ centerId: "entity:c" });
+    await flush();
+    open();
+    fireEvent.change(slider("Desde"), { target: { value: "12" } });
+    expect(lastVisible().size).toBe(3);
+    const later = dated();
+    later.nodes.push(entity("z", "Más tarde", "2026-12-20T12:00:00+00:00", { kind: "idea" }));
+    later.edges.push({ id: "rz", from: "entity:c", to: "entity:z", relation: "related_to", confirmation: "confirmed" });
+    fetchGraph.mockResolvedValue(later);
+    emitChange("memory");
+    await advance(900);
+    expect(lastVisible().has("entity:a")).toBe(true);
+    expect(lastVisible().has("entity:z")).toBe(true);
+  });
+
+  it("counts a range as a filter: Mostrar todo clears it", async () => {
+    fetchGraph.mockResolvedValue(dated());
+    show({ centerId: "entity:c" });
+    await ready();
+    open();
+    fireEvent.change(slider("Desde"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mostrar todo" }));
+    expect(lastVisible().size).toBe(4);
+    expect(slider("Desde").value).toBe("0");
+  });
+});
+
+describe("what arrives while it is open", () => {
+  const fresh = entity("n", "Algo recién llegado", null, { kind: "idea" });
+  const arrival = () => graphOf([center, meeting, task, ana, far, fresh], [["c", "m"], ["t", "c"], ["c", "p"], ["m", "f"], ["c", "n"]]);
+
+  it("makes it ripple and tells it, once the memory changes", async () => {
+    vi.useFakeTimers();
+    show();
+    await flush();
+    expect(scene().pulse).not.toHaveBeenCalled();
+    fetchGraph.mockResolvedValue(arrival());
+    emitChange("memory");
+    await advance(900);
+    expect(scene().pulse).toHaveBeenCalledTimes(1);
+    expect([...scene().pulse.mock.calls[0][0]]).toEqual([fresh.id]);
+    expect(screen.getByText("Nuevo en el grafo: Algo recién llegado.")).toBeTruthy();
+  });
+
+  it("counts several", async () => {
+    vi.useFakeTimers();
+    show();
+    await flush();
+    const more = arrival();
+    more.nodes.push(entity("o", "Otra más", null, { kind: "idea" }));
+    fetchGraph.mockResolvedValue(more);
+    emitChange("memory");
+    await advance(900);
+    expect(screen.getByText("2 elementos nuevos en el grafo.")).toBeTruthy();
+  });
+
+  it("stays quiet when the same thing is read again, and at the first reading", async () => {
+    vi.useFakeTimers();
+    show();
+    await flush();
+    emitChange("memory");
+    await advance(900);
+    expect(scene().pulse).not.toHaveBeenCalled();
+  });
+
+  it("forgets the notice after a while", async () => {
+    vi.useFakeTimers();
+    show();
+    await flush();
+    fetchGraph.mockResolvedValue(arrival());
+    emitChange("memory");
+    await advance(900);
+    await advance(8100);
+    expect(screen.queryByText(/Nuevo en el grafo/)).toBeNull();
   });
 });
 
@@ -437,7 +801,7 @@ describe("when the graphics fail", () => {
   it("asks for the list if the browser takes the context away", async () => {
     const onUnavailable = vi.fn();
     show({ onUnavailable });
-    await screen.findByRole("complementary");
+    await ready();
     act(() => scene().callbacks.onContextLost());
     expect(onUnavailable).toHaveBeenCalledTimes(1);
   });
@@ -453,7 +817,7 @@ describe("when the graphics fail", () => {
 
   it("frees the scene when it leaves", async () => {
     const { unmount } = show();
-    await screen.findByRole("complementary");
+    await ready();
     const s = scene();
     unmount();
     expect(s.dispose).toHaveBeenCalledTimes(1);

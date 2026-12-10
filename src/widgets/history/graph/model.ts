@@ -3,6 +3,7 @@
 
 import type { Entity, Graph, GraphEdge } from "../api";
 import { KIND_LABEL, stateChip } from "../format";
+import { inRange, type TimeRange } from "./time";
 
 export interface GraphIndex {
   graph: Graph;
@@ -57,9 +58,11 @@ export interface GraphFilters {
   onlyAttention: boolean;
   /** Only what is this many hops from the selected node; null shows everything. */
   maxHops: number | null;
+  /** Only what happened between these dates (what has no date stays); null shows all dates. */
+  range: TimeRange | null;
 }
 
-export const NO_FILTERS: GraphFilters = { hiddenKinds: new Set(), onlyAttention: false, maxHops: null };
+export const NO_FILTERS: GraphFilters = { hiddenKinds: new Set(), onlyAttention: false, maxHops: null, range: null };
 
 /** What the filters leave on screen. The selected node never disappears: it is where the person is. */
 export function visibleIds(index: GraphIndex, filters: GraphFilters, selectedId: string | null): Set<string> {
@@ -69,6 +72,7 @@ export function visibleIds(index: GraphIndex, filters: GraphFilters, selectedId:
     if (node.id === selectedId) { visible.add(node.id); continue; }
     if (filters.hiddenKinds.has(node.kind)) continue;
     if (filters.onlyAttention && !needsAttention(node)) continue;
+    if (filters.range && !inRange(node, filters.range)) continue;
     if (hops && filters.maxHops !== null && (hops.get(node.id) ?? Infinity) > filters.maxHops) continue;
     visible.add(node.id);
   }

@@ -75,6 +75,12 @@ const PULSE_SPEED = 2.4;
 const REDUCED_PULSE = 0.7;
 const PULSE_MIN = 0.55;
 const PULSE_RANGE = 0.45;
+/** What arrives while the graph is on screen announces itself with one ripple that opens and fades. */
+const ARRIVAL_MS = 3200;
+const ARRIVAL_FROM_SCALE = 2.5;
+const ARRIVAL_TO_SCALE = 13;
+const ARRIVAL_STILL_SCALE = 6;
+const ARRIVAL_OPACITY = 0.95;
 /** Brightness of an edge: at rest, around the selection, away from it; and of a relation saved with a doubt. */
 const EDGE_REST = 0.55;
 const EDGE_TOUCHING = 1;
@@ -102,6 +108,9 @@ interface NodeView {
   material: THREE.MeshStandardMaterial;
   hit: THREE.Mesh;
   ring: THREE.Sprite | null;
+  /** The ripple of a node that has just arrived, and when it began (performance.now); null when there is none. */
+  ripple: THREE.Sprite | null;
+  arrivedAt: number | null;
   label: CSS2DObject;
   /** How present it is now, and how present it is becoming (0 hidden, DIM faint, 1 full). */
   shown: number;
@@ -271,6 +280,11 @@ export class GraphScene {
         node.ring.material.blending = blending;
         node.ring.material.needsUpdate = true;
       }
+      if (node.ripple) {
+        node.ripple.material.color.set(palette.hot);
+        node.ripple.material.blending = blending;
+        node.ripple.material.needsUpdate = true;
+      }
     }
     for (const layer of [this.lines, this.particles]) {
       if (!layer) continue;
@@ -331,7 +345,7 @@ export class GraphScene {
       group.position.set(x, y, z);
       this.group.add(group);
       const view: NodeView = {
-        id: entity.id, index: i, entity, size, position: group.position, group, mesh, material, hit, ring, label,
+        id: entity.id, index: i, entity, size, position: group.position, group, mesh, material, hit, ring, ripple: null, arrivedAt: null, label,
         shown: 1, target: 1, hops: Infinity,
       };
       hit.userData.node = view;
@@ -356,6 +370,22 @@ export class GraphScene {
     this.snapPresence = true;
     if (!keep) this.fit(false);
     else if (wasFlying) this.flyTo(keep);
+  }
+
+  /** Makes these nodes announce themselves with a ripple: they arrived while the graph was open. */
+  pulse(ids: Iterable<string>): void {
+    const now = performance.now();
+    for (const id of ids) {
+      const node = this.nodeById.get(id);
+      if (!node) continue;
+      node.arrivedAt = now;
+      if (node.ripple) continue;
+      node.ripple = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this.ringMap, color: this.palette?.hot ?? FALLBACK_COLORS.ink, transparent: true, depthWrite: false,
+        blending: this.palette?.additive === false ? THREE.NormalBlending : THREE.AdditiveBlending,
+      }));
+      node.group.add(node.ripple);
+    }
   }
 
   /** What the filters leave on screen. */
@@ -668,7 +698,25 @@ export class GraphScene {
         node.ring.material.opacity = pulse * v;
         node.ring.scale.setScalar(node.size * (this.reducedMotion ? RING_SCALE : PULSE_BASE + pulse));
       }
+      if (node.ripple && node.arrivedAt !== null) this.updateRipple(node, seconds * 1000, v);
     }
+  }
+
+  /** One ripple per arrival: it opens (or, with reduced motion, stays put) while it fades, then goes. */
+  private updateRipple(node: NodeView, nowMs: number, presence: number): void {
+    const ripple = node.ripple;
+    if (!ripple || node.arrivedAt === null) return;
+    const t = (nowMs - node.arrivedAt) / ARRIVAL_MS;
+    if (t >= 1) {
+      node.group.remove(ripple);
+      ripple.material.dispose();
+      node.ripple = null;
+      node.arrivedAt = null;
+      return;
+    }
+    const scale = this.reducedMotion ? ARRIVAL_STILL_SCALE : ARRIVAL_FROM_SCALE + (ARRIVAL_TO_SCALE - ARRIVAL_FROM_SCALE) * ease(t);
+    ripple.scale.setScalar(node.size * scale);
+    ripple.material.opacity = ARRIVAL_OPACITY * (1 - t) * presence;
   }
 
   private updateEdges(seconds: number): void {

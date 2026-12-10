@@ -7,10 +7,14 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { fetchGraph, type Connection, type Entity, type Graph } from "./api";
 import { kindColor, kindLabel } from "./format";
 import { Detail } from "./Detail";
+import { GraphSearch } from "./GraphSearch";
+import { GraphTimeAxis } from "./GraphTimeAxis";
+import { useGraphTour } from "./useGraphTour";
 import { conversationOf } from "./Relations";
 import { relationLabel } from "./relationLabels";
 import { useResume } from "../conversations/useResume";
 import { useTheme } from "../../hooks/useTheme";
+import { newNodes, tourOrder } from "./graph/explore";
 import { layoutGraph, type Point3 } from "./graph/layout";
 import {
   NO_FILTERS, connectionsOf, cycle, hopsFrom, indexGraph, kindCounts, needsAttention, sameGraph, toggleKind, visibleIds, visibleNeighbors,
@@ -18,6 +22,7 @@ import {
 } from "./graph/model";
 import { readPaletteOf } from "./graph/palette";
 import { GraphScene } from "./graph/scene";
+import { timeSpan } from "./graph/time";
 
 /** Waits for a pause in the changes before reading again. */
 const REFRESH_MS = 800;
@@ -26,6 +31,8 @@ const GRAPH_DEPTH = 2;
 /** What "Solo 2 saltos" keeps: this many hops from the selected node. */
 const NEAR_HOPS = 2;
 const TITLE_CHARS = 34;
+/** How long a notice about what arrived or ended stays in the live region. */
+const ANNOUNCE_MS = 8000;
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
@@ -103,11 +110,15 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
   const resume = useResume();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const sceneRef = useRef<GraphScene | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(centerId);
   const [trail, setTrail] = useState<string[]>([]);
   const [filters, setFilters] = useState<GraphFilters>(NO_FILTERS);
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set([centerId]));
+  const [axisOpen, setAxisOpen] = useState(false);
+  /** What was just told to screen readers apart from the selection: what arrived, the end of a tour. */
+  const [announcement, setAnnouncement] = useState("");
 
   // What is drawn is the graph of the centre asked for: while a new one is read, the last scene stays as it was and nothing can be picked in it.
   const index = useMemo(() => (graph && graph.center === centerId ? indexGraph(graph) : null), [graph, centerId]);
@@ -138,6 +149,14 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
     setSelectedId(id);
   }, []);
 
+  // A tour moves the selection without filling the way back: it is not a path the person walked.
+  const visit = useCallback((id: string) => {
+    if (!latest.current.index?.byId.has(id)) return;
+    setVisited(v => (v.has(id) ? v : new Set(v).add(id)));
+    setSelectedId(id);
+  }, []);
+  const tour = useGraphTour({ onVisit: visit, onEnd: () => { setAnnouncement("Recorrido terminado."); viewRef.current?.focus({ preventScroll: true }); }, reducedMotion });
+
   const goBack = useCallback(() => {
     if (trail.length > 0) {
       setSelectedId(trail[trail.length - 1]);
@@ -151,13 +170,22 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
   // The camera flies when the person picks something, not when the data is read again.
   const flownTo = useRef<string | null>(null);
 
+  const stopTour = tour.stop;
+
   // A new centre starts over, and the camera flies to it once its graph is there.
   useEffect(() => {
     setSelectedId(centerId);
     setTrail([]);
     setVisited(new Set([centerId]));
+    setAxisOpen(false);
     flownTo.current = null;
-  }, [centerId]);
+    stopTour();
+  }, [centerId, stopTour]);
+
+  // The person picked something else while a tour ran: the tour is over.
+  useEffect(() => {
+    if (tour.tour && selectedId !== tour.current) stopTour();
+  }, [tour.tour, tour.current, selectedId, stopTour]);
 
   // What was selected or on the way back may be gone after the graph is read again.
   useEffect(() => {
@@ -199,9 +227,24 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
     if (hostRef.current) sceneRef.current?.setPalette(readPaletteOf(hostRef.current));
   }, [theme]);
 
+  // What arrives while the graph is open is shown with a ripple, and told.
+  const lastIndex = useRef<typeof index>(null);
   useEffect(() => {
-    if (index && positions) sceneRef.current?.setGraph(index, positions);
+    if (!index || !positions) return;
+    const fresh = newNodes(lastIndex.current, index);
+    lastIndex.current = index;
+    sceneRef.current?.setGraph(index, positions);
+    if (fresh.length === 0) return;
+    sceneRef.current?.pulse(fresh);
+    const first = index.byId.get(fresh[0]);
+    setAnnouncement(fresh.length === 1 && first ? `Nuevo en el grafo: ${first.title}.` : `${fresh.length} elementos nuevos en el grafo.`);
   }, [index, positions]);
+
+  useEffect(() => {
+    if (!announcement) return;
+    const timer = window.setTimeout(() => setAnnouncement(""), ANNOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [announcement]);
 
   useEffect(() => {
     if (visible) sceneRef.current?.setVisible(visible);
@@ -235,13 +278,47 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
     () => (index && selectedId ? hopsFrom(index, centerId).get(selectedId) === GRAPH_DEPTH : false),
     [index, selectedId, centerId],
   );
-  const filtering = filters.hiddenKinds.size > 0 || filters.onlyAttention;
+  const span = useMemo(() => (index ? timeSpan(index) : null), [index]);
+  const axisShown = axisOpen && span !== null;
+  // The dates may stop being a choice (what had them is gone): the range goes with them.
+  useEffect(() => {
+    if (index && !span) setFilters(f => (f.range ? { ...f, range: null } : f));
+  }, [index, span]);
+  // A range means something only on the scale it was chosen on: when the earliest or the latest date changes, it starts over.
+  const spanMin = span?.min;
+  const spanMax = span?.max;
+  useEffect(() => {
+    setFilters(f => (f.range ? { ...f, range: null } : f));
+  }, [spanMin, spanMax]);
+  const filtering = filters.hiddenKinds.size > 0 || filters.onlyAttention || filters.range !== null;
+  const focusView = () => viewRef.current?.focus({ preventScroll: true });
+  const pickFromSearch = (id: string) => {
+    // Picking what is already selected still flies to it: that is what was asked for.
+    if (id === selectedId) sceneRef.current?.setSelection(id, true);
+    else choose(id);
+  };
+  const toggleAxis = () => {
+    if (axisOpen) setFilters(f => (f.range ? { ...f, range: null } : f));
+    setAxisOpen(open => !open);
+  };
+  const startTour = () => {
+    if (!index || !visible) return;
+    tour.start(tourOrder(index, centerId, visible));
+    // The button that was pressed goes away: the keys (←/→, Esc) must keep working.
+    focusView();
+  };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea")) return;
     const onButton = target.closest("button, a") !== null;
-    if (event.key === "Escape") { event.preventDefault(); goBack(); return; }
+    if (event.key === "Escape") { event.preventDefault(); if (tour.tour) tour.stop(); else goBack(); return; }
+    if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); searchRef.current?.focus(); return; }
+    if (tour.tour && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+      event.preventDefault();
+      tour.step(event.key === "ArrowRight" ? 1 : -1);
+      return;
+    }
     if (event.key.toLowerCase() === "f" && !event.ctrlKey && !event.metaKey) { sceneRef.current?.fit(); return; }
     if (event.key === "Enter" && selected && !onButton) { event.preventDefault(); onOpenEntity(selected); return; }
     if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && index && visible && selectedId) {
@@ -279,11 +356,13 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
         <div className="hw-graph-view" ref={viewRef} tabIndex={0} role="group" aria-label="Escena 3D de relaciones" aria-describedby={helpId}>
           <div className="hw-graph-canvas" ref={hostRef} aria-hidden="true" />
           <p id={helpId} className="hw-sr">
-            Flechas izquierda y derecha pasan entre lo conectado, Enter abre el elemento, Escape vuelve, F muestra todo el grafo.
+            Flechas izquierda y derecha pasan entre lo conectado, Enter abre el elemento, Escape vuelve, F muestra todo el grafo, barra inclinada busca en el grafo.
           </p>
           <div className="hw-sr" role="status" aria-live="polite">
             {selected ? `${kindLabel(selected.kind, selected.subtype)}: ${selected.title}. ${connections.length === 1 ? "1 conexión" : `${connections.length} conexiones`}.` : ""}
           </div>
+
+          <div className="hw-sr" role="status" aria-live="polite">{announcement}</div>
 
           {loading && !error && <div className="hw-graph-loading">Cargando…</div>}
 
@@ -320,20 +399,40 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
                 )}
               </div>
 
-              <div className="hw-g-bar">
-              <span className="hw-g-count">
-                Explorado <b>{exploredCount}</b> de <b>{index.graph.nodes.length}</b>
-                {attentionCount > 0 && <> · por revisar <b className="attention">{attentionCount}</b></>}
-              </span>
-                <button type="button" onClick={() => sceneRef.current?.fit()}>Ver todo (F)</button>
-                <button
-                  type="button"
-                  aria-pressed={filters.maxHops !== null}
-                  className={filters.maxHops !== null ? "on" : ""}
-                  onClick={() => setFilters(f => ({ ...f, maxHops: f.maxHops === null ? NEAR_HOPS : null }))}
-                >
-                  Solo {NEAR_HOPS} saltos
-                </button>
+              <div className="hw-g-dock">
+                {axisShown && span && (
+                  <GraphTimeAxis index={index} span={span} range={filters.range} onChange={range => setFilters(f => ({ ...f, range }))} />
+                )}
+                <div className="hw-g-bar">
+                  <span className="hw-g-count">
+                    Explorado <b>{exploredCount}</b> de <b>{index.graph.nodes.length}</b>
+                    {attentionCount > 0 && <> · por revisar <b className="attention">{attentionCount}</b></>}
+                  </span>
+                  <GraphSearch index={index} inputRef={searchRef} onPick={pickFromSearch} onLeave={focusView} />
+                  <button type="button" onClick={() => sceneRef.current?.fit()}>Ver todo (F)</button>
+                  <button
+                    type="button"
+                    aria-pressed={filters.maxHops !== null}
+                    className={filters.maxHops !== null ? "on" : ""}
+                    onClick={() => setFilters(f => ({ ...f, maxHops: f.maxHops === null ? NEAR_HOPS : null }))}
+                  >
+                    Solo {NEAR_HOPS} saltos
+                  </button>
+                  {span && (
+                    <button type="button" aria-pressed={axisOpen} className={axisOpen ? "on" : ""} onClick={toggleAxis}>Fechas</button>
+                  )}
+                  {tour.tour ? (
+                    <div className="hw-g-tour" role="group" aria-label="Recorrido">
+                      <span className="hw-g-count">Recorrido <b>{tour.tour.at + 1}</b> de <b>{tour.tour.order.length}</b></span>
+                      <button type="button" onClick={() => tour.step(-1)} disabled={tour.tour.at === 0}>Anterior</button>
+                      <button type="button" aria-pressed={tour.tour.playing} onClick={tour.togglePlay}>{tour.tour.playing ? "Pausar" : "Seguir"}</button>
+                      <button type="button" onClick={() => tour.step(1)}>{tour.tour.at === tour.tour.order.length - 1 ? "Terminar" : "Siguiente"}</button>
+                      <button type="button" onClick={() => { tour.stop(); focusView(); }}>Detener (Esc)</button>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={startTour} disabled={(visible?.size ?? 0) < 2}>Recorrer</button>
+                  )}
+                </div>
               </div>
             </>
           )}
