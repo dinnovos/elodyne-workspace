@@ -9,26 +9,13 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import type { Entity, GraphEdge } from "../api";
-import { fitDistance, flightDistance, radiusOf } from "./framing";
+import { ease, fitDistance, flightDistance, radiusOf } from "./framing";
 import type { Point3 } from "./layout";
 import { hopsFrom, needsAttention, type GraphIndex } from "./model";
 import { FALLBACK_COLORS, type GraphPalette } from "./palette";
-import { nodeSize, shapeOf } from "./shapes";
-
-export interface SceneCallbacks {
-  /** A node was clicked (its id), or the empty space (null). */
-  onSelect: (id: string | null) => void;
-  /** A node was double-clicked: the person wants its content. */
-  onOpen: (id: string) => void;
-  /** The browser took the graphics context away (it will not come back by itself). */
-  onContextLost: () => void;
-}
-
-export interface SceneOptions {
-  /** How a relation reads from the selected node ("Salió de", "Generó"...). */
-  edgeText: (edge: GraphEdge, selectedId: string) => string;
-  reducedMotion: boolean;
-}
+import type { GraphView, SceneCallbacks, SceneOptions } from "./view";
+import { nodeSize } from "./nodeSize";
+import { shapeOf } from "./shapes";
 
 const FLIGHT_MS = 950;
 /** Nodes out of the selected one's reach are drawn this faint. */
@@ -136,8 +123,6 @@ interface Flight {
   toTarget: THREE.Vector3;
 }
 
-const ease = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
-
 /** A soft dot for the particles, and a ring for what waits for someone. */
 function dotTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -170,7 +155,7 @@ function ringTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas);
 }
 
-export class GraphScene {
+export class GraphScene implements GraphView {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly labels = new CSS2DRenderer();
   private readonly scene = new THREE.Scene();

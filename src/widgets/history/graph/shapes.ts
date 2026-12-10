@@ -17,19 +17,7 @@ const SHAPES: Record<string, () => THREE.BufferGeometry> = {
 
 const OTHER_SHAPE = (): THREE.BufferGeometry => new THREE.SphereGeometry(0.8, 12, 10);
 
-/** Kinds everything touches: drawn a little larger so they read as hubs. */
-const HUB_KINDS = new Set(["person", "component"]);
-const HUB_SCALE = 1.25;
-
 /** A new geometry for the kind; the caller owns it and disposes it. */
 export function shapeOf(kind: string): THREE.BufferGeometry {
   return (Object.prototype.hasOwnProperty.call(SHAPES, kind) ? SHAPES[kind] : OTHER_SHAPE)();
-}
-
-/** Scene units per node: the widget is small, so the solids are large enough to be told apart at the distance the camera keeps. */
-const NODE_SCALE = 1.7;
-
-/** How big a node is drawn: more connections, a little bigger; hubs bigger still. */
-export function nodeSize(kind: string, degree: number): number {
-  return NODE_SCALE * (HUB_KINDS.has(kind) ? HUB_SCALE : 1) * (0.85 + 0.2 * Math.sqrt(Math.max(1, degree)));
 }

@@ -29,6 +29,9 @@ export function fitDistance(radius: number, fovDegrees: number, aspect: number):
   return Math.max(MIN_FIT_DISTANCE, (radius * FIT_MARGIN) / Math.sin(half));
 }
 
+/** Slow at both ends: how a camera moves between two places, 0 to 1. */
+export const ease = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
 /** The largest distance of any of `points` from the origin. */
 export function radiusOf(points: Iterable<Point3>): number {
   let largest = 0;

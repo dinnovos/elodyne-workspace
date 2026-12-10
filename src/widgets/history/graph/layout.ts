@@ -20,6 +20,9 @@ export const REFRESH_TICKS = 100;
 
 export type Point3 = readonly [number, number, number];
 
+/** Space or plane: in a plane every node has z = 0. */
+export type Dimensions = 2 | 3;
+
 interface Body extends SimulationNodeDatum {
   id: string;
 }
@@ -27,20 +30,21 @@ interface Body extends SimulationNodeDatum {
 /**
  * Positions for every node, the centre fixed at the origin. Edges to nodes not in the graph are ignored.
  * With `previous` (the positions of the same graph before it was read again) the nodes that were there
- * start where they were, so one more node does not shuffle the whole scene.
+ * start where they were, so one more node does not shuffle the whole scene. With `dimensions` 2 the forces act
+ * only on x and y and every z is 0: a plane for the flat view (previous positions of the other kind are not reused).
  */
-export function layoutGraph(graph: Graph, previous?: ReadonlyMap<string, Point3>): Map<string, Point3> {
+export function layoutGraph(graph: Graph, previous?: ReadonlyMap<string, Point3>, dimensions: Dimensions = 3): Map<string, Point3> {
   const ids = new Set(graph.nodes.map(n => n.id));
   const bodies: Body[] = graph.nodes.map(n => {
     if (n.id === graph.center) return { id: n.id, x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 0 };
     const before = previous?.get(n.id);
-    return before ? { id: n.id, x: before[0], y: before[1], z: before[2] } : { id: n.id };
+    return before ? { id: n.id, x: before[0], y: before[1], z: dimensions === 3 ? before[2] : 0 } : { id: n.id };
   });
   const links: SimulationLinkDatum<Body>[] = graph.edges
     .filter(e => e.from !== e.to && ids.has(e.from) && ids.has(e.to))
     .map(e => ({ source: e.from, target: e.to }));
 
-  const simulation = forceSimulation<Body>(bodies, 3)
+  const simulation = forceSimulation<Body>(bodies, dimensions)
     .force("link", forceLink<Body, SimulationLinkDatum<Body>>(links).id(b => b.id).distance(LINK_DISTANCE))
     .force("charge", forceManyBody<Body>().strength(REPULSION))
     .force("collide", forceCollide<Body>(NODE_RADIUS))
@@ -48,6 +52,6 @@ export function layoutGraph(graph: Graph, previous?: ReadonlyMap<string, Point3>
   simulation.tick(previous ? REFRESH_TICKS : SETTLE_TICKS);
 
   const placed = new Map<string, Point3>();
-  for (const b of bodies) placed.set(b.id, [b.x ?? 0, b.y ?? 0, b.z ?? 0]);
+  for (const b of bodies) placed.set(b.id, [b.x ?? 0, b.y ?? 0, dimensions === 3 ? b.z ?? 0 : 0]);
   return placed;
 }
