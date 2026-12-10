@@ -66,10 +66,21 @@ export interface Milestone {
   occurred_day_only: boolean;
 }
 
+/** What waits for someone, among the dated things of the project. */
+export type AttentionKind = "new" | "review" | "open";
+
+export interface AttentionCounts {
+  /** Saved after the last visit; null when no visit was given to count from. */
+  new: number | null;
+  review: number;
+  open: number;
+}
+
 export interface Summary {
   weeks: { start: string; commits: number }[];
   milestones: Milestone[];
   undated: Entity[];
+  attention: AttentionCounts;
 }
 
 export interface Connection {
@@ -129,6 +140,10 @@ export interface TimelineFilters {
   kinds: string[] | null;
   person: string | null;
   q: string;
+  /** Only what waits for someone. */
+  attention?: AttentionKind | null;
+  /** The last visit, for `attention: "new"`. */
+  since?: string | null;
 }
 
 /** Minutes east of UTC now, so the server groups commits by the viewer's day. Read on every
@@ -157,11 +172,18 @@ export function fetchTimeline(projectId: string, filters: TimelineFilters, befor
   if (filters.kinds) params.kinds = filters.kinds.join(",");
   if (filters.person) params.person = filters.person;
   if (filters.q.trim()) params.q = filters.q.trim();
+  if (filters.attention) {
+    params.attention = filters.attention;
+    if (filters.attention === "new" && filters.since) params.since = filters.since;
+  }
   return apiGet<TimelinePage>(`/api/v1/projects/${encodeURIComponent(projectId)}/timeline`, params);
 }
 
-export function fetchSummary(projectId: string): Promise<Summary> {
-  return apiGet<Summary>(`/api/v1/projects/${encodeURIComponent(projectId)}/timeline/summary`, { tz: currentTz(), weeks: 26 });
+/** `since` is the last visit: with it the answer says how much was saved after it. */
+export function fetchSummary(projectId: string, since?: string | null): Promise<Summary> {
+  const params: Record<string, string | number> = { tz: currentTz(), weeks: 26 };
+  if (since) params.since = since;
+  return apiGet<Summary>(`/api/v1/projects/${encodeURIComponent(projectId)}/timeline/summary`, params);
 }
 
 export function fetchThread(selection: { ref: string } | { shas: string[] }): Promise<{ refs: string[] }> {

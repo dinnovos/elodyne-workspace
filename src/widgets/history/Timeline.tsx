@@ -1,14 +1,14 @@
 // Timeline mode: the undated band, the activity strip and the day-by-day feed, newest first.
 // Selecting an item lights up its thread (what is connected to it) and dims the rest.
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type UIEvent } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type UIEvent } from "react";
 import {
-  itemId, setOccurredAt,
+  itemId, itemInstant, setOccurredAt,
   type Entity, type Summary, type TimelineFilters, type TimelineItem,
 } from "./api";
 import type { HistoryData } from "./useHistory";
 import {
-  KIND_COLOR, itemDay, kindColor, kindLabel, localTime, own,
+  KIND_COLOR, itemDay, kindColor, kindLabel, localDay, localTime, own,
   relativeDayLabel, shortSha, stateChip,
 } from "./format";
 import { Glyph, KindIcon } from "./icons";
@@ -17,6 +17,11 @@ import { useToday } from "./useToday";
 
 /** What links say about an item: where it came from. */
 const HINTS: Record<string, string> = { came_from: "Salió de", replaces: "Reemplaza a", answers: "Responde a", born_from: "Nació de" };
+
+/** How long something new is in view before its dot goes out. */
+const NEW_DOT_MS = 2_000;
+/** How much of a row must be on screen to count as seen. */
+const SEEN_RATIO = 0.6;
 
 /** Pages asked for, at most, to reach an item the user wants to see. */
 const MAX_REVEAL_PAGES = 15;
@@ -32,6 +37,8 @@ interface Props {
   data: HistoryData;
   /** What is being filtered: the empty state says whether a filter is the reason for nothing. */
   filters: TimelineFilters;
+  /** The last visit: what was saved after it carries a dot, and a line shows where it falls in the list. */
+  since?: string | null;
   selection: Selection | null;
   /** The item whose modal is open: its row reads as the one in hand. */
   openedId: string | null;
@@ -55,7 +62,7 @@ function selectionOf(item: TimelineItem): Selection {
     : { id: item.id, key: { shas: item.commits.map(c => c.sha) }, title: `${item.commits.length} commits de ${item.author}` };
 }
 
-export function Timeline({ data, filters, selection, openedId, thread, reveal, onRevealed, onSelect, onOpen, onOpenRelations, isHidden, statusOf }: Props) {
+export function Timeline({ data, filters, since = null, selection, openedId, thread, reveal, onRevealed, onSelect, onOpen, onOpenRelations, isHidden, statusOf }: Props) {
   const feedRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const revealPages = useRef(0);
@@ -73,6 +80,15 @@ export function Timeline({ data, filters, selection, openedId, thread, reveal, o
     return out;
   }, [data.items, isHidden]);
 
+  // The list is in the order things happened, so the line falls where what happened before the last visit starts
+  // (a fact saved later but dated earlier is below it, and carries a dot for being new). With nothing above it, there is no line.
+  const sinceMs = since ? Date.parse(since) : NaN;
+  const visitBefore = useMemo(() => {
+    if (!Number.isFinite(sinceMs)) return null;
+    const shown = days.flatMap(d => d.items);
+    const at = shown.findIndex(item => itemInstant(item) < sinceMs);
+    return at > 0 ? itemId(shown[at]) : null;
+  }, [days, sinceMs]);
   const commitPrefixes = useMemo(() => threadCommitPrefixes(thread), [thread]);
   const selectedId = selection?.id ?? null;
   const pickItem = useCallback(
@@ -154,22 +170,25 @@ export function Timeline({ data, filters, selection, openedId, thread, reveal, o
             <div className="hw-day-label">{relativeDayLabel(group.day, today)}</div>
             <div className="hw-day-items">
               {group.items.map(item => (
-                <FeedItem
-                  key={itemId(item)}
-                  item={item}
-                  dim={!inThread(item, thread, commitPrefixes)}
-                  selected={selectedId === itemId(item) || openedId === itemId(item)}
-                  status={item.type === "entity" ? statusOf?.(item.entity) : undefined}
-                  fresh={data.fresh.has(itemId(item))}
-                  onSelect={pickItem}
-                />
+                <Fragment key={itemId(item)}>
+                  {itemId(item) === visitBefore && since && <VisitLine since={since} today={today} />}
+                  <FeedItem
+                    item={item}
+                    dim={!inThread(item, thread, commitPrefixes)}
+                    selected={selectedId === itemId(item) || openedId === itemId(item)}
+                    status={item.type === "entity" ? statusOf?.(item.entity) : undefined}
+                    fresh={data.fresh.has(itemId(item))}
+                    isNew={item.type === "entity" && Number.isFinite(sinceMs) && Date.parse(item.entity.created_at) > sinceMs}
+                    onSelect={pickItem}
+                  />
+                </Fragment>
               ))}
             </div>
           </div>
         ))}
         {!data.loading && days.length === 0 && !data.error && (
           <div className="hw-empty">
-            {filters.kinds || filters.person || filters.q
+            {filters.kinds || filters.person || filters.q || filters.attention
               ? "Nada con estos filtros."
               : "Todavía no hay nada con fecha. Cuando Claude guarde decisiones, reuniones o tareas, aparecerán aquí."}
           </div>
@@ -186,12 +205,40 @@ export function Timeline({ data, filters, selection, openedId, thread, reveal, o
   );
 }
 
-const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, status, onSelect }: {
+/** Where the last visit falls among the things the list shows. */
+function VisitLine({ since, today }: { since: string; today: string }) {
+  const label = `Antes de tu última visita · ${relativeDayLabel(localDay(since), today)}`;
+  return <div className="hw-visit" role="separator" aria-label={label}><span aria-hidden="true">{label}</span></div>;
+}
+
+/** A dot for what was saved since the last visit: it goes out once the row has been in view for a moment. */
+function useNewDot(isNew: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!isNew || seen || !el || typeof IntersectionObserver === "undefined") return;
+    let timer: number | undefined;
+    const observer = new IntersectionObserver(entries => {
+      window.clearTimeout(timer);
+      // Entries can queue up: the last one says where the row is now.
+      if (entries[entries.length - 1]?.isIntersecting) timer = window.setTimeout(() => setSeen(true), NEW_DOT_MS);
+    }, { threshold: SEEN_RATIO });
+    observer.observe(el);
+    return () => { observer.disconnect(); window.clearTimeout(timer); };
+  }, [isNew, seen]);
+  return { ref, showDot: isNew && !seen };
+}
+
+const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, isNew, status, onSelect }: {
   item: TimelineItem; dim: boolean; selected: boolean; fresh: boolean;
+  /** Saved after the last visit. */
+  isNew: boolean;
   /** The status chosen here and not yet in the list. */
   status?: string; onSelect: (item: TimelineItem) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { ref, showDot } = useNewDot(isNew);
   const cls = `hw-item${dim ? " dim" : ""}${selected ? " selected" : ""}${fresh ? " fresh" : ""}`;
 
   if (item.type === "commits") {
@@ -229,12 +276,16 @@ const FeedItem = memo(function FeedItem({ item, dim, selected, fresh, status, on
   // A fact whose day is all that is known has no hour to show.
   const time = e.occurred_at && !e.occurred_day_only ? localTime(e.occurred_at) : null;
   return (
-    <div className={cls} data-item-id={e.id} style={{ "--k": kindColor(e.kind) } as CSSProperties}>
+    <div className={cls} data-item-id={e.id} style={{ "--k": kindColor(e.kind) } as CSSProperties} ref={ref}>
       <button type="button" className="hw-row" aria-pressed={selected} onClick={() => onSelect(item)}>
         <span className="hw-bar" aria-hidden="true" />
         <KindIcon kind={e.kind} />
         <span className="hw-body">
-          <span className="hw-title">{e.title}</span>
+          <span className="hw-title">
+            {showDot && <i className="hw-new-dot" aria-hidden="true" />}
+            {e.title}
+            {showDot && <span className="hw-sr"> (nueva)</span>}
+          </span>
           <span className="hw-line">
             <span className="hw-kindname">{kindLabel(e.kind, e.subtype)}</span>
             {meta && <span className="hw-meta">{meta}</span>}

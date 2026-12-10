@@ -74,7 +74,8 @@ export interface StateChip {
   tone: StateTone;
 }
 
-/** Kinds that wait for someone until they are attended to. */
+/** Kinds that wait for someone until they are attended to. The server counts "abiertas" with the same
+ *  rule (`OPEN_KINDS`, `OPEN_STATES` and `OPEN_CLAUSE` in entity_store.rs): change one, change the other. */
 const OPEN_KINDS = new Set(["task", "error", "question", "requirement"]);
 
 /**

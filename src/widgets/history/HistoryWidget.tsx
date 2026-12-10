@@ -5,8 +5,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopProjectId } from "../../canvas/layout/store";
-import { fetchPeople, fetchThread, type Entity, type Person, type TimelineFilters } from "./api";
+import { fetchPeople, fetchThread, type AttentionKind, type Entity, type Person, type TimelineFilters } from "./api";
 import { useHistory } from "./useHistory";
+import { useLastVisit } from "./useLastVisit";
+import { AttentionBand } from "./AttentionBand";
 import { Timeline, type Selection } from "./Timeline";
 import { RelationsView } from "./RelationsView";
 import { EntitySearch } from "./EntitySearch";
@@ -37,7 +39,13 @@ export function HistoryWidget(_props: WidgetProps) {
   /** The item whose modal is open. */
   const [opened, setOpened] = useState<Entity | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const data = useHistory(projectId, filters);
+  const visit = useLastVisit(projectId);
+  // What is new is counted from the last visit, so the filter carries it.
+  const requested = useMemo(
+    () => (filters.attention === "new" ? { ...filters, since: visit.since } : filters),
+    [filters, visit.since],
+  );
+  const data = useHistory(projectId, requested, visit.since);
   const entities = useMemo(() => data.items.flatMap(i => (i.type === "entity" ? [i.entity] : [])), [data.items]);
   const actions = useItemActions(entities);
 
@@ -98,6 +106,13 @@ export function HistoryWidget(_props: WidgetProps) {
       window.removeEventListener("elodyne:data-changed", onChange);
     };
   }, [selection]);
+
+  const pickAttention = (kind: AttentionKind | null) => setFilters(f => ({ ...f, attention: kind }));
+  const markSeen = () => {
+    // The things that were new no longer are: the filter that listed them has nothing left to say.
+    if (filters.attention === "new") pickAttention(null);
+    visit.markSeen();
+  };
 
   const openRelations = useCallback((id: string) => {
     setTrail([]);
@@ -189,10 +204,21 @@ export function HistoryWidget(_props: WidgetProps) {
         )}
       </div>
 
+      {mode === "timeline" && (
+        <AttentionBand
+          counts={data.summary?.attention ?? null}
+          active={filters.attention ?? null}
+          onPick={pickAttention}
+          onMarkSeen={markSeen}
+          onUndo={visit.undo}
+        />
+      )}
+
       {mode === "timeline" ? (
         <Timeline
           data={data}
           filters={filters}
+          since={visit.since}
           selection={selection}
           openedId={opened?.id ?? null}
           thread={thread}

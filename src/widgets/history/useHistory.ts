@@ -66,7 +66,8 @@ export interface HistoryData {
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function useHistory(projectId: string | null, filters: TimelineFilters): HistoryData {
+/** `since` is the last visit: the summary then says how much was saved after it. */
+export function useHistory(projectId: string | null, filters: TimelineFilters, since: string | null = null): HistoryData {
   const [items, setItems] = useState<TimelineItem[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
@@ -80,6 +81,8 @@ export function useHistory(projectId: string | null, filters: TimelineFilters): 
 
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const sinceRef = useRef(since);
+  sinceRef.current = since;
   /** Changes with the project or the filters: answers to older requests are dropped. */
   const generation = useRef(0);
   /** Changes with every refresh: a slower, older refresh never overwrites a newer one. */
@@ -123,7 +126,7 @@ export function useHistory(projectId: string | null, filters: TimelineFilters): 
     try {
       const loaded = itemsRef.current;
       const target = loaded.length ? Math.min(...loaded.map(itemInstant)) : -Infinity;
-      const summaryRequest = fetchSummary(projectId);
+      const summaryRequest = fetchSummary(projectId, sinceRef.current);
       const pages: TimelineItem[][] = [];
       let cursor: string | null = null;
       let first = true;
@@ -166,7 +169,7 @@ export function useHistory(projectId: string | null, filters: TimelineFilters): 
     const gen = generation.current;
     setLoading(true);
     try {
-      const [page, sum] = await Promise.all([fetchTimeline(projectId, filters), fetchSummary(projectId)]);
+      const [page, sum] = await Promise.all([fetchTimeline(projectId, filters), fetchSummary(projectId, sinceRef.current)]);
       if (gen !== generation.current) return;
       setItems(mergeItems(page.items));
       setNextBefore(page.next_before);
@@ -209,6 +212,11 @@ export function useHistory(projectId: string | null, filters: TimelineFilters): 
     setMoreError(null);
     void load();
   }, [load]);
+
+  // The last visit moved (everything was marked as seen, or that was undone): the counts follow it.
+  useEffect(() => {
+    if (loadedOnce.current) void refreshRef.current();
+  }, [since]);
 
   const loadMore = useCallback(() => {
     if (!projectId || !nextBefore || loadingMore || moreError) return;

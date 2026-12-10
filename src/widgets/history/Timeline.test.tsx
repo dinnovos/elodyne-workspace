@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./api", async importOriginal => {
   const real = await importOriginal<typeof import("./api")>();
@@ -297,5 +297,91 @@ describe("the activity strip", () => {
     show({ data: makeData({ summary: withStrip }), thread: new Set(["entity:other"]) });
     const marker = screen.getByRole("button", { name: "Decisión: Asignación por zona" });
     expect(marker.style.opacity).toBe("0.2");
+  });
+});
+
+describe("since the last visit", () => {
+  const SINCE = "2026-10-01T00:00:00.000Z";
+  const recent = entityItem("n", "Guardada ayer", "2026-11-10T16:15:00+00:00", { created_at: "2026-11-11T09:00:00+00:00" });
+  const older = entityItem("o", "De hace tiempo", "2026-09-02T12:00:00+00:00", { created_at: "2026-09-03T09:00:00+00:00" });
+
+  it("draws a line where the visit falls, between what is newer and what is older", () => {
+    const { container } = show({ since: SINCE, data: makeData({ items: [recent, older] }) });
+    const line = screen.getByRole("separator");
+    expect(line.getAttribute("aria-label")).toMatch(/^Antes de tu última visita · /);
+    const rows = [...container.querySelectorAll(".hw-item, .hw-visit")].map(e => (e.classList.contains("hw-visit") ? "line" : e.getAttribute("data-item-id")));
+    expect(rows).toEqual(["entity:n", "line", "entity:o"]);
+  });
+
+  it("draws no line when nothing is newer than the visit, or when nothing is older", () => {
+    show({ since: "2026-12-01T00:00:00.000Z", data: makeData({ items: [recent, older] }) });
+    expect(screen.queryByRole("separator")).toBeNull();
+  });
+
+  it("draws no line without a visit, or with everything shown newer than it", () => {
+    const first = show({ since: null, data: makeData({ items: [recent, older] }) });
+    expect(screen.queryByRole("separator")).toBeNull();
+    first.unmount();
+    show({ since: "2026-01-01T00:00:00.000Z", data: makeData({ items: [recent, older] }) });
+    expect(screen.queryByRole("separator")).toBeNull();
+  });
+
+  it("puts a dot, and a word for a screen reader, only on what was saved after the visit", () => {
+    const { container } = show({ since: SINCE, data: makeData({ items: [recent, older] }) });
+    const rows = [...container.querySelectorAll(".hw-item")];
+    expect(rows[0].querySelector(".hw-new-dot")).not.toBeNull();
+    expect(rows[0].textContent).toContain("(nueva)");
+    expect(rows[1].querySelector(".hw-new-dot")).toBeNull();
+  });
+
+  it("puts no dot on commits", () => {
+    const { container } = show({ since: "2000-01-01T00:00:00.000Z", data: makeData({ items: [commits] }) });
+    expect(container.querySelector(".hw-new-dot")).toBeNull();
+  });
+
+  describe("the dot goes out once the row has been in view", () => {
+    let intersect: (visible: boolean) => void;
+    let options: IntersectionObserverInit | undefined;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.stubGlobal("IntersectionObserver", class {
+        constructor(cb: (entries: { isIntersecting: boolean }[]) => void, init?: IntersectionObserverInit) {
+          intersect = v => cb([{ isIntersecting: v }]);
+          options = init;
+        }
+        observe() {}
+        disconnect() {}
+      });
+    });
+    afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+    it("after two seconds in view, not before", () => {
+      const { container } = show({ since: SINCE, data: makeData({ items: [recent] }) });
+      act(() => intersect(true));
+      act(() => { vi.advanceTimersByTime(1_900); });
+      expect(container.querySelector(".hw-new-dot")).not.toBeNull();
+      act(() => { vi.advanceTimersByTime(200); });
+      expect(container.querySelector(".hw-new-dot")).toBeNull();
+      expect(container.textContent).not.toContain("(nueva)");
+    });
+
+    it("only when most of the row is on screen, not a sliver of it", () => {
+      show({ since: SINCE, data: makeData({ items: [recent] }) });
+      expect(options?.threshold).toBeGreaterThanOrEqual(0.5);
+    });
+
+    it("never when it leaves the view before the time is over", () => {
+      const { container } = show({ since: SINCE, data: makeData({ items: [recent] }) });
+      act(() => intersect(true));
+      act(() => { vi.advanceTimersByTime(1_500); });
+      act(() => intersect(false));
+      act(() => { vi.advanceTimersByTime(5_000); });
+      expect(container.querySelector(".hw-new-dot")).not.toBeNull();
+    });
+  });
+
+  it("says an attention filter is the reason when nothing is listed", () => {
+    show({ filters: { ...NO_FILTERS, attention: "review" } });
+    screen.getByText("Nada con estos filtros.");
   });
 });

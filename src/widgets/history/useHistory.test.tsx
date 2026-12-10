@@ -363,3 +363,27 @@ describe("changing project", () => {
     expect(titles(result.current.items)).toEqual(["B"]);
   });
 });
+
+describe("the last visit", () => {
+  const mountSince = (since: string | null) =>
+    renderHook(({ s }) => useHistory("p1", NO_FILTERS, s), { initialProps: { s: since } });
+
+  it("goes with the summary, so it can count what was saved after it", async () => {
+    fetchTimeline.mockResolvedValue(page([A]));
+    mountSince("2026-11-01T00:00:00.000Z");
+    await flush();
+    expect(fetchSummary).toHaveBeenCalledWith("p1", "2026-11-01T00:00:00.000Z");
+  });
+
+  it("reads the summary again, without reloading the list, when it moves", async () => {
+    fetchTimeline.mockResolvedValue(page([A]));
+    const { result, rerender } = mountSince("2026-11-01T00:00:00.000Z");
+    await flush();
+    fetchSummary.mockResolvedValue(summary({ attention: { new: 0, review: 0, open: 0 } }));
+    rerender({ s: "2026-11-30T00:00:00.000Z" });
+    await flush();
+    expect(fetchSummary).toHaveBeenLastCalledWith("p1", "2026-11-30T00:00:00.000Z");
+    expect(result.current.summary?.attention.new).toBe(0);
+    expect(titles(result.current.items)).toEqual(["A"]);
+  });
+});

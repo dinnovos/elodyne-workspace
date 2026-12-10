@@ -14,6 +14,28 @@ beforeEach(() => {
   patch.mockReset();
 });
 
+describe("what waits for someone", () => {
+  it("asks the timeline only for it, and gives the last visit only for what is new", async () => {
+    get.mockResolvedValue({});
+    await fetchTimeline("p1", { kinds: null, person: null, q: "", attention: "review", since: "2026-11-01T00:00:00Z" });
+    await fetchTimeline("p1", { kinds: null, person: null, q: "", attention: "new", since: "2026-11-01T00:00:00Z" });
+    await fetchTimeline("p1", { kinds: null, person: null, q: "" });
+    const [review, fresh, plain] = get.mock.calls.map(c => c[1] as Record<string, unknown>);
+    expect(review).toMatchObject({ attention: "review" });
+    expect(review).not.toHaveProperty("since");
+    expect(fresh).toMatchObject({ attention: "new", since: "2026-11-01T00:00:00Z" });
+    expect(plain).not.toHaveProperty("attention");
+  });
+
+  it("gives the summary the last visit, when there is one", async () => {
+    get.mockResolvedValue({});
+    await fetchSummary("p1", "2026-11-01T00:00:00Z");
+    await fetchSummary("p1");
+    expect(get.mock.calls[0][1]).toMatchObject({ since: "2026-11-01T00:00:00Z" });
+    expect(get.mock.calls[1][1]).not.toHaveProperty("since");
+  });
+});
+
 describe("what the viewer's zone sends the server", () => {
   it("is read on every request, east of UTC in minutes", () => {
     expect(currentTz()).toBe(-300); // Bogota

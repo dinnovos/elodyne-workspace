@@ -74,7 +74,7 @@ beforeEach(() => {
   fetchGraph.mockImplementation(answerAs("Asignación por zona"));
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
 
 describe("opening", () => {
   it("asks for a project when the desktop has none", async () => {
@@ -216,6 +216,77 @@ describe("relations", () => {
     expect(scroll).toHaveBeenCalled();
     expect(document.querySelector(".hw-item.selected")?.getAttribute("data-item-id")).toBe("entity:a");
     scroll.mockRestore();
+  });
+});
+
+describe("what waits for someone", () => {
+  const VISIT = "elodyne:history-visit:p1";
+  const counted = (over = {}) => summary({ attention: { new: 2, review: 3, open: 4, ...over } });
+
+  it("counts from the last visit, which is now the first time", async () => {
+    fetchSummary.mockResolvedValue(counted());
+    mount();
+    await flush();
+    expect(fetchSummary).toHaveBeenCalledWith("p1", localStorage.getItem(VISIT));
+    expect(localStorage.getItem(VISIT)).not.toBeNull();
+    screen.getByRole("button", { name: "2 nuevas" });
+    screen.getByRole("button", { name: "3 por revisar" });
+    screen.getByRole("button", { name: "4 abiertas" });
+  });
+
+  it("lists only what a figure counts, and everything again when it is pressed twice", async () => {
+    fetchSummary.mockResolvedValue(counted());
+    mount();
+    await flush();
+    await click("3 por revisar");
+    expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: null, q: "", attention: "review" });
+    expect(screen.getByRole("button", { name: "3 por revisar" }).getAttribute("aria-pressed")).toBe("true");
+    await click("3 por revisar");
+    expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: null, q: "", attention: null });
+  });
+
+  it("counts what is new from the last visit, and the list is asked from the same moment", async () => {
+    localStorage.setItem(VISIT, "2026-11-01T08:00:00.000Z");
+    fetchSummary.mockResolvedValue(counted());
+    mount();
+    await flush();
+    await click("2 nuevas");
+    expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: null, q: "", attention: "new", since: "2026-11-01T08:00:00.000Z" });
+  });
+
+  it("marks what is new as seen: the counts are read again from now, and it can be undone", async () => {
+    localStorage.setItem(VISIT, "2026-11-01T08:00:00.000Z");
+    fetchSummary.mockResolvedValue(counted());
+    mount();
+    await flush();
+    fetchSummary.mockResolvedValue(counted({ new: 0 }));
+    await click("Marcar como visto");
+    expect(localStorage.getItem(VISIT)).not.toBe("2026-11-01T08:00:00.000Z");
+    expect(fetchSummary).toHaveBeenLastCalledWith("p1", localStorage.getItem(VISIT));
+    screen.getByRole("button", { name: "0 nuevas" });
+
+    fetchSummary.mockResolvedValue(counted());
+    await click("Deshacer");
+    expect(localStorage.getItem(VISIT)).toBe("2026-11-01T08:00:00.000Z");
+    expect(fetchSummary).toHaveBeenLastCalledWith("p1", "2026-11-01T08:00:00.000Z");
+  });
+
+  it("stops listing what is new once it has been marked as seen", async () => {
+    localStorage.setItem(VISIT, "2026-11-01T08:00:00.000Z");
+    fetchSummary.mockResolvedValue(counted());
+    mount();
+    await flush();
+    await click("2 nuevas");
+    await click("Marcar como visto");
+    expect(fetchTimeline).toHaveBeenLastCalledWith("p1", { kinds: null, person: null, q: "", attention: null });
+  });
+
+  it("is not there in the relations view", async () => {
+    fetchSummary.mockResolvedValue(counted());
+    mount();
+    await flush();
+    await click("Relaciones");
+    expect(screen.queryByRole("group", { name: "Lo que espera atención" })).toBeNull();
   });
 });
 
