@@ -60,3 +60,18 @@
   --hw-warn-line: rgba(97, 97, 40, 0.45);
   --hw-warn-wash: rgba(97, 97, 40, 0.07);
 }
+
+/* The dark themes with a bright accent: white text on it reads at 2:1 (neo, jarvis) or 3.4:1 (orb, fire),
+   so what sits on the accent (tabs, primary buttons, counters) takes a deeper shade of the same hue. */
+.theme-neo .hw-root, .theme-neo .rv-root, .theme-neo .cv-root {
+  --hw-on-accent-bg: #007e92;
+}
+.theme-jarvis .hw-root, .theme-jarvis .rv-root, .theme-jarvis .cv-root {
+  --hw-on-accent-bg: #007f93;
+}
+.theme-orb .hw-root, .theme-orb .rv-root, .theme-orb .cv-root {
+  --hw-on-accent-bg: #1c72d6;
+}
+.theme-fire .hw-root, .theme-fire .rv-root, .theme-fire .cv-root {
+  --hw-on-accent-bg: #ce4400;
+}

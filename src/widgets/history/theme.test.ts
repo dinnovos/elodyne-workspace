@@ -150,11 +150,17 @@ describe("the colors that carry meaning", () => {
     });
   });
 
-  it("makes white text readable where it sits on the accent (tabs, buttons, the new-items pill, counters)", () => {
+  it("makes white text readable where it sits on the accent (tabs, buttons, the new-items pill, counters), in every theme", () => {
     expect(dark["--hw-on-accent-bg"]).toBe("var(--accent)");
-    for (const name of themeNames.filter(n => n === "dark" || lightThemes.includes(n))) {
+    for (const name of themeNames) {
       const theme = THEMES.get(name)!;
-      const onAccent = isLight(theme) ? light["--hw-on-accent-bg"] : theme["--accent"];
+      // A theme's own rule wins over the set its brightness gives it.
+      const own = [...semantic.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter(m => m[1].includes(`.theme-${name} .hw-root`) && !m[1].includes(".theme-light"))
+        .map(m => propertiesOf(m[2])["--hw-on-accent-bg"])
+        .find(Boolean);
+      const set = own ?? (isLight(theme) ? light : dark)["--hw-on-accent-bg"];
+      const onAccent = set === "var(--accent)" ? theme["--accent"] : set;
       expect(contrast("#ffffff", onAccent), `${name}: white on ${onAccent}`).toBeGreaterThanOrEqual(MIN_TEXT);
     }
   });
