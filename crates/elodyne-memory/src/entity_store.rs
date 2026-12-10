@@ -36,6 +36,16 @@ pub const MAX_LIST_LIMIT: usize = 200;
 pub const MAX_BROWSE: usize = 2000;
 /// Largest page of `timeline` and `undated`.
 pub const MAX_TIMELINE_LIMIT: usize = 2000;
+/// Kinds that wait for someone until they are attended to.
+pub const OPEN_KINDS: [&str; 4] = ["task", "error", "question", "requirement"];
+/// States (the free `state` field) that say a thing is still open.
+pub const OPEN_STATES: [&str; 5] = ["abierta", "abierto", "open", "todo", "in_progress"];
+/// Saved with a doubt: it waits for someone to confirm it.
+const REVIEW_CLAUSE: &str = "confirmation = 'suggested'";
+/// Open: an `OPEN_KINDS` thing nobody has attended to, or anything whose own state says it is open.
+/// The History widget draws the same rule in `stateChip` (src/widgets/history/format.ts); one thing it
+/// knows and this does not: a decision another one replaced reads as replaced there even if its state says open.
+const OPEN_CLAUSE: &str = "(((fields.state IN [NONE, NULL, '']) AND status = 'active' AND kind IN $open_kinds) OR fields.state IN $open_states)";
 /// The subtype of the entities that stand for a Claude Code conversation (kind `source`).
 pub const CONVERSATION_SUBTYPE: &str = "conversation";
 /// Most conversations looked up at once.
@@ -197,6 +207,34 @@ pub struct EntityFilter {
     pub limit:        Option<usize>,
 }
 
+/// What waits for someone: the three things the History's attention band counts and filters by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attention {
+    /// Saved after this instant (RFC 3339 or `YYYY-MM-DD`).
+    New(String),
+    /// Saved with a doubt.
+    Review,
+    /// Waiting to be attended to (see `OPEN_KINDS`).
+    Open,
+}
+
+/// How many dated entities of a project wait for someone, as `timeline` would list them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct AttentionCounts {
+    /// Saved after the instant asked for; `None` when none was asked for.
+    pub new:    Option<usize>,
+    pub review: usize,
+    pub open:   usize,
+}
+
+/// The one row `attention_counts` reads: each figure counts the entities its condition holds for.
+#[derive(Debug, Deserialize)]
+struct CountsRow {
+    review: usize,
+    open:   usize,
+    new:    Option<usize>,
+}
+
 /// What `timeline` returns: a project's dated entities.
 #[derive(Debug, Clone, Default)]
 pub struct TimelineFilter {
@@ -214,6 +252,8 @@ pub struct TimelineFilter {
     pub ids:           Option<Vec<String>>,
     /// Full-text query over title, summary and content.
     pub text:          Option<String>,
+    /// Only what waits for someone.
+    pub attention:     Option<Attention>,
     pub limit:         Option<usize>,
 }
 
@@ -886,6 +926,16 @@ impl EntityStore {
         if text.is_some() {
             clauses.push("(title @1@ $q OR summary @2@ $q OR content @3@ $q)".into());
         }
+        let since = match &filter.attention {
+            Some(Attention::New(raw)) => Some(normalize_instant("since", raw)?),
+            _ => None,
+        };
+        match &filter.attention {
+            Some(Attention::New(_)) => clauses.push("created_at > <datetime> $since".into()),
+            Some(Attention::Review) => clauses.push(REVIEW_CLAUSE.into()),
+            Some(Attention::Open) => clauses.push(OPEN_CLAUSE.into()),
+            None => {}
+        }
         let limit = filter.limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_TIMELINE_LIMIT);
         let sql = format!("{SELECT_ENTITY} WHERE {} ORDER BY occurred_at DESC LIMIT {limit}", clauses.join(" AND "));
         let mut q = self.db.query(sql)
@@ -897,9 +947,43 @@ impl EntityStore {
         if let Some(v) = filter.kinds { q = q.bind(("kinds", v)); }
         if let Some(v) = filter.ids   { q = q.bind(("things", entity_things(&v))); }
         if let Some(v) = text         { q = q.bind(("q", v.to_string())); }
+        if let Some(v) = since        { q = q.bind(("since", v)); }
+        if filter.attention == Some(Attention::Open) {
+            q = q.bind(("open_kinds", OPEN_KINDS.map(String::from).to_vec())).bind(("open_states", OPEN_STATES.map(String::from).to_vec()));
+        }
         let mut res = q.await.map_err(|e| storage("timeline failed", e))?;
         let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("timeline deserialize", e))?;
         Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
+    /// How many of a project's dated entities wait for someone: the same ones `timeline` lists
+    /// with each `Attention` filter. `new` is counted only when `since` is given.
+    pub async fn attention_counts(
+        &self, user_id: &str, project_id: &str, exclude_kinds: &[String], since: Option<&str>,
+    ) -> Result<AttentionCounts, MemoryError> {
+        let since = since.map(|s| normalize_instant("since", s)).transpose()?;
+        let base = "user_id = $uid AND project_id = $pid AND occurred_at != NONE AND status != 'archived' AND kind NOT IN $exclude";
+        // One read of the project's entities for all the figures: `count(condition)` counts where it holds.
+        let new_figure = if since.is_some() { ", count(created_at > <datetime> $since) AS new" } else { "" };
+        let sql = format!(
+            "SELECT count({REVIEW_CLAUSE}) AS review, count({OPEN_CLAUSE}) AS open{new_figure} FROM entity WHERE {base} GROUP ALL"
+        );
+        let mut q = self.db.query(sql)
+            .bind(("uid", user_id.to_string()))
+            .bind(("pid", project_id.to_string()))
+            .bind(("exclude", exclude_kinds.to_vec()))
+            .bind(("open_kinds", OPEN_KINDS.map(String::from).to_vec()))
+            .bind(("open_states", OPEN_STATES.map(String::from).to_vec()));
+        if let Some(v) = &since { q = q.bind(("since", v.clone())); }
+        let mut res = q.await.map_err(|e| storage("attention counts failed", e))?;
+        let rows: Vec<CountsRow> = res.take(0).map_err(|e| storage("attention counts deserialize", e))?;
+        // No row: nothing matched the project at all.
+        let row = rows.first();
+        Ok(AttentionCounts {
+            review: row.map_or(0, |r| r.review),
+            open: row.map_or(0, |r| r.open),
+            new: since.is_some().then(|| row.and_then(|r| r.new).unwrap_or(0)),
+        })
     }
 
     /// A project's entities whose date is unknown, newest saved first.
@@ -1299,6 +1383,74 @@ mod tests {
             user_id: UID.into(), project_id: PID.into(),
             exclude_kinds: vec!["person".into(), "component".into()], ..Default::default()
         }
+    }
+
+    const DAY: &str = "2026-11-10";
+
+    async fn save_with(s: &EntityStore, kind: &str, title: &str, edit: impl FnOnce(&mut NewEntity)) -> Entity {
+        let mut n = new_entity(kind, title);
+        n.occurred_at = Some(DAY.into());
+        edit(&mut n);
+        match s.create(n, false).await.unwrap() {
+            CreateOutcome::Created(e) => e,
+            CreateOutcome::Similar(_) => panic!("unexpected duplicate of {title}"),
+        }
+    }
+
+    fn titles(found: &[Entity]) -> Vec<&str> {
+        let mut t: Vec<&str> = found.iter().map(|e| e.title.as_str()).collect();
+        t.sort_unstable();
+        t
+    }
+
+    #[tokio::test]
+    async fn attention_filters_list_what_waits_and_the_counts_agree() {
+        let (_d, s) = store().await;
+        save_with(&s, "task", "Open task", |_| {}).await;
+        let attended = save_with(&s, "task", "Attended task", |_| {}).await;
+        s.update(UID, &attended.id, EntityPatch { status: Some("done".into()), ..Default::default() }).await.unwrap();
+        save_with(&s, "error", "Open error", |_| {}).await;
+        save_with(&s, "decision", "A decision in force", |_| {}).await;
+        save_with(&s, "decision", "A decision whose state says todo", |n| n.fields = json!({ "state": "todo" })).await;
+        save_with(&s, "task", "A task whose state says done", |n| n.fields = json!({ "state": "done" })).await;
+        save_with(&s, "task", "A task with a null state", |n| n.fields = json!({ "state": null })).await;
+        save_with(&s, "idea", "A doubtful idea", |n| n.confirmation = Confirmation::Suggested).await;
+        save_with(&s, "task", "A doubtful task", |n| n.confirmation = Confirmation::Suggested).await;
+        let archived = save_with(&s, "task", "Archived task", |_| {}).await;
+        s.update(UID, &archived.id, EntityPatch { status: Some("archived".into()), ..Default::default() }).await.unwrap();
+        let mut undated = new_entity("task", "Task without a date");
+        undated.occurred_at = None;
+        s.create(undated, false).await.unwrap();
+
+        let open = s.timeline(TimelineFilter { attention: Some(Attention::Open), ..timeline_filter() }).await.unwrap();
+        assert_eq!(titles(&open), ["A decision whose state says todo", "A doubtful task", "A task with a null state", "Open error", "Open task"]);
+        let review = s.timeline(TimelineFilter { attention: Some(Attention::Review), ..timeline_filter() }).await.unwrap();
+        assert_eq!(titles(&review), ["A doubtful idea", "A doubtful task"]);
+
+        let exclude = timeline_filter().exclude_kinds;
+        let counts = s.attention_counts(UID, PID, &exclude, None).await.unwrap();
+        assert_eq!(counts, AttentionCounts { new: None, review: 2, open: 5 });
+    }
+
+    #[tokio::test]
+    async fn new_means_saved_after_the_instant_and_counts_only_when_asked() {
+        let (_d, s) = store().await;
+        save_with(&s, "decision", "Saved just now", |_| {}).await;
+        let exclude = timeline_filter().exclude_kinds;
+
+        let past = s.attention_counts(UID, PID, &exclude, Some("2020-01-01")).await.unwrap();
+        assert_eq!(past.new, Some(1));
+        let future = s.attention_counts(UID, PID, &exclude, Some("2999-01-01")).await.unwrap();
+        assert_eq!(future.new, Some(0));
+        let listed = s.timeline(TimelineFilter { attention: Some(Attention::New("2020-01-01".into())), ..timeline_filter() }).await.unwrap();
+        assert_eq!(titles(&listed), ["Saved just now"]);
+        let none = s.timeline(TimelineFilter { attention: Some(Attention::New("2999-01-01".into())), ..timeline_filter() }).await.unwrap();
+        assert!(none.is_empty());
+
+        let bad = s.attention_counts(UID, PID, &exclude, Some("yesterday")).await;
+        assert!(matches!(bad, Err(MemoryError::Invalid(_))));
+        let bad = s.timeline(TimelineFilter { attention: Some(Attention::New("yesterday".into())), ..timeline_filter() }).await;
+        assert!(matches!(bad, Err(MemoryError::Invalid(_))));
     }
 
     #[tokio::test]

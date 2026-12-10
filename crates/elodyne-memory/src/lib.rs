@@ -46,8 +46,8 @@ pub use globset::GlobSet;
 pub use component_store::{Anchor, Component, ComponentMatcher, ComponentPatch, ComponentStore, NewComponent};
 pub use catalog::{CatalogStore, EntityType, ANY_KIND, KIND_COMMIT};
 pub use entity_store::{
-    is_session_id, Confirmation, Connection, CreateOutcome, Direction, Entity, EntityFilter, EntityPatch,
-    EntityStore, NewConversation, NewEntity, NewRelation, Relation, TimelineFilter, CONVERSATION_SUBTYPE,
+    is_session_id, Attention, AttentionCounts, Confirmation, Connection, CreateOutcome, Direction, Entity, EntityFilter, EntityPatch,
+    EntityStore, NewConversation, NewEntity, NewRelation, Relation, TimelineFilter, CONVERSATION_SUBTYPE, OPEN_KINDS, OPEN_STATES,
 };
 pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore, MAX_OPEN_REVIEWS_PER_PROJECT};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};

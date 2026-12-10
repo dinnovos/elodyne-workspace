@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use elodyne_memory::activity_store::{MAX_ACTIVITY_LIMIT, MIN_SHA_PREFIX};
 use elodyne_memory::entity_store::MAX_TIMELINE_LIMIT;
-use elodyne_memory::{ActivityEvent, ActivityFilter, Entity, MemoryError, Relation, RootRole, TimelineFilter};
+use elodyne_memory::{ActivityEvent, ActivityFilter, Attention, Entity, MemoryError, Relation, RootRole, TimelineFilter};
 
 use crate::state::AppState;
 
@@ -138,6 +138,10 @@ pub struct TimelineQuery {
     pub q:      Option<String>,
     /// Minutes east of UTC.
     pub tz:     Option<i32>,
+    /// Only what waits for someone: `new` (needs `since`), `review` or `open`. Commits are not in it.
+    pub attention: Option<String>,
+    /// RFC 3339 instant: what `attention=new` is counted from.
+    pub since:  Option<String>,
 }
 
 /// A link from a timeline entity to something else.
@@ -320,6 +324,8 @@ struct Request {
     text:          Option<String>,
     /// Entities linked to the person asked for.
     person_ids:    Option<Vec<String>>,
+    /// Only what waits for someone.
+    attention:     Option<Attention>,
     /// The person's emails, for their commits.
     person_emails: Option<Vec<String>>,
 }
@@ -343,6 +349,7 @@ async fn fetch_streams(
             exclude_kinds: NOT_EVENTS.iter().map(|s| (*s).to_string()).collect(),
             ids: r.person_ids.clone(),
             text: r.text.clone(),
+            attention: r.attention.clone(),
             limit: Some(entity_limit),
         }).await.map_err(|e| e.to_string())?
     } else {
@@ -362,6 +369,20 @@ async fn fetch_streams(
     Ok((entities, commits))
 }
 
+/// The attention filter a request asks for: `new` needs a valid `since`; anything else is refused.
+fn parse_attention(attention: Option<&str>, since: Option<&str>) -> Result<Option<Attention>, String> {
+    let Some(kind) = attention.map(str::trim).filter(|a| !a.is_empty()) else { return Ok(None) };
+    match kind {
+        "review" => Ok(Some(Attention::Review)),
+        "open" => Ok(Some(Attention::Open)),
+        "new" => match since.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) if parse_instant(s).is_some() => Ok(Some(Attention::New(s.to_string()))),
+            _ => Err("attention=new needs since as an RFC 3339 instant".to_string()),
+        },
+        other => Err(format!("attention '{other}' is not one of: new, review, open")),
+    }
+}
+
 /// GET /api/v1/projects/{id}/timeline
 #[allow(clippy::too_many_lines)] // one linear assembly: filters, two streams, the cut, the links
 pub async fn timeline(State(state): State<AppState>, Path(id): Path<String>, Query(q): Query<TimelineQuery>) -> Response {
@@ -375,10 +396,15 @@ pub async fn timeline(State(state): State<AppState>, Path(id): Path<String>, Que
         return error(StatusCode::BAD_REQUEST, &"before must be an RFC 3339 instant");
     }
     let tz = offset(q.tz);
+    let attention = match parse_attention(q.attention.as_deref(), q.since.as_deref()) {
+        Ok(a) => a,
+        Err(message) => return error(StatusCode::BAD_REQUEST, &message),
+    };
     let kinds: Option<Vec<String>> = q.kinds.as_deref()
         .map(|k| k.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect::<Vec<_>>())
         .filter(|k| !k.is_empty());
-    let want_commits = kinds.as_ref().is_none_or(|k| k.iter().any(|s| s == COMMITS));
+    // Commits do not wait for anyone: asking for what needs attention leaves them out.
+    let want_commits = attention.is_none() && kinds.as_ref().is_none_or(|k| k.iter().any(|s| s == COMMITS));
     let entity_kinds: Option<Vec<String>> = kinds.map(|k| k.into_iter().filter(|s| s != COMMITS).collect());
     let want_entities = entity_kinds.as_ref().is_none_or(|k| !k.is_empty());
     let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
@@ -404,7 +430,7 @@ pub async fn timeline(State(state): State<AppState>, Path(id): Path<String>, Que
         }
     };
     let request = Request {
-        project_id: id.clone(), entity_kinds, want_entities, want_commits, text: text.clone(), person_ids, person_emails,
+        project_id: id.clone(), entity_kinds, want_entities, want_commits, text: text.clone(), person_ids, person_emails, attention,
     };
 
     let refresh = if want_commits { Some(crate::routes::activity::refresh_if_stale(&state, &id).await) } else { None };
@@ -483,6 +509,8 @@ pub async fn timeline(State(state): State<AppState>, Path(id): Path<String>, Que
 pub struct SummaryQuery {
     pub weeks: Option<i64>,
     pub tz:    Option<i32>,
+    /// RFC 3339 instant: the attention counts include what was saved after it.
+    pub since: Option<String>,
 }
 
 /// GET /api/v1/projects/{id}/timeline/summary
@@ -493,6 +521,11 @@ pub async fn summary(State(state): State<AppState>, Path(id): Path<String>, Quer
         Ok(None) => return error(StatusCode::NOT_FOUND, &format!("project '{id}' not found")),
         Err(e) => return memory_error(&e),
     }
+    let since_visit = match q.since.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => None,
+        Some(s) if parse_instant(s).is_some() => Some(s.to_string()),
+        Some(_) => return error(StatusCode::BAD_REQUEST, &"since must be an RFC 3339 instant"),
+    };
     let tz = offset(q.tz);
     let weeks = q.weeks.unwrap_or(DEFAULT_WEEKS).clamp(4, 104);
     let today = Utc::now().with_timezone(&tz).date_naive();
@@ -542,7 +575,11 @@ pub async fn summary(State(state): State<AppState>, Path(id): Path<String>, Quer
         Ok(v) => v.into_iter().map(light).collect::<Vec<_>>(),
         Err(e) => return memory_error(&e),
     };
-    Json(serde_json::json!({ "weeks": week_list, "milestones": milestones, "undated": undated })).into_response()
+    let attention = match state.entities.attention_counts(uid, &id, &exclude, since_visit.as_deref()).await {
+        Ok(c) => c,
+        Err(e) => return memory_error(&e),
+    };
+    Json(serde_json::json!({ "weeks": week_list, "milestones": milestones, "undated": undated, "attention": attention })).into_response()
 }
 
 fn week_start(day: NaiveDate) -> NaiveDate {
@@ -934,6 +971,21 @@ mod tests {
 
     fn full_entities(at: &str) -> Vec<Entity> {
         (0..ENTITY_PAGE).map(|_| entity(at)).collect()
+    }
+
+    #[test]
+    fn the_attention_filter_is_read_and_a_bad_one_is_refused() {
+        assert_eq!(parse_attention(None, None), Ok(None));
+        assert_eq!(parse_attention(Some(""), None), Ok(None));
+        assert_eq!(parse_attention(Some("review"), None), Ok(Some(Attention::Review)));
+        assert_eq!(parse_attention(Some(" open "), Some("ignored")), Ok(Some(Attention::Open)));
+        let since = "2026-11-10T16:15:00+00:00";
+        assert_eq!(parse_attention(Some("new"), Some(since)), Ok(Some(Attention::New(since.into()))));
+        // New without a moment to count from, or with one that is not an instant, has no meaning.
+        assert!(parse_attention(Some("new"), None).is_err());
+        assert!(parse_attention(Some("new"), Some("")).is_err());
+        assert!(parse_attention(Some("new"), Some("yesterday")).is_err());
+        assert!(parse_attention(Some("urgent"), None).is_err());
     }
 
     #[test]
