@@ -47,9 +47,8 @@ Elodyne is that place:
 │                                                                 │
 │  Desktop tabs · layout picker · settings                        │
 │                                                                 │
-│        ┌──────────┐   ┌────────┐   ┌──────────┐                 │
-│        │ Terminal │   │  Note  │   │ Settings │                 │
-│        └──────────┘   └────────┘   └──────────┘                 │
+│   Terminal · History · Review · Conversations · Projects        │
+│   Note · Settings                                               │
 │                  floating widget canvas                         │
 └────────────────────────────┬────────────────────────────────────┘
                              │ WebSocket (canvas sync, terminal)
@@ -78,6 +77,23 @@ Elodyne is that place:
 | `terminal` | Terminal | Interactive shell (xterm.js + pty via Rust). On a project desktop it opens in the project's folder |
 | `note` | Nota | Freeform markdown note with autosave indicator |
 | `settings` | Ajustes | App settings panel (embedding provider) |
+| `history` | Historia | The project's memory over time: timeline, relations graph (flat or 3D), activity map, what waits for someone |
+| `review` | Por revisar | The review inbox: what an agent saved with a doubt |
+| `conversations` | Conversaciones | The project's Claude Code conversations, read-only |
+| `projects` | Proyectos | Hub for the main desktop: every project and its conversations |
+
+### History widget
+
+- **Timeline** by when things happened (not when they were saved), commits grouped by person
+  and day, with filters by kind and person and text search. Selecting something lights its
+  thread: what is connected to it, up to three hops.
+- **Activity map** above the list: a column per week for the last six months, commits as a
+  bar and what was saved as dots by kind. Picking a week takes the list to it; it folds to a
+  line and a dashed line marks your last visit.
+- **Attention band**: three figures that filter the list — new since your last visit, saved
+  with a doubt, and open. The last visit is kept on this machine, one per project.
+- **Relations**: an entity's neighbourhood as a graph, flat (2D) or in 3D, with search, a
+  guided tour, a date range and filters by kind.
 
 Creating a project (**+** in the desktop tabs → *Nuevo proyecto…*) creates its desktop with a
 terminal in the project's folder. All widgets support **drag**, **resize**, **minimize**,
@@ -141,10 +157,14 @@ The **Dock** button adds a widget to the current desktop.
 |-------|----|-------|-------------|
 | Minimal | `dark` | #252526 | Default dark mode |
 | Minimal | `light` | #d6ccc2 | Light mode |
-| Animated | `neo` | #00c8e8 | Neon cyan with paired background |
-| Animated | `jarvis` | #00d4f5 | Bright cyan JARVIS aesthetic |
-| Animated | `orb` | #2288ff | Blue orb with radial background |
-| Animated | `fire` | #ff5500 | Fire orange with fire-orb background |
+| Minimal | `neo` | #00c8e8 | Neon cyan, dark |
+| Minimal | `blossom` | #f4b8c8 | Soft pink, light |
+| Minimal | `sage` | #a8d5b5 | Soft green, light |
+| Minimal | `lavender` | #c5bce8 | Soft purple, light |
+| Minimal | `sky` | #aecde8 | Soft blue, light |
+| Animated | `jarvis` | #00d4f5 | Bright cyan JARVIS aesthetic, with the `jarvis` background |
+| Animated | `orb` | #2288ff | Blue orb, with the `orb` background |
+| Animated | `fire` | #ff5500 | Fire orange, with the `fire-orb` background |
 
 Animated themes come paired with a background. Each theme exposes a full set of CSS
 design tokens (`--glass-*`, `--bg-*`, `--text-*`, `--border-*`, `--accent-*`).
@@ -209,7 +229,7 @@ port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://loc
 | **Memory** | `POST /api/v1/entities` — save an entity (the app's terminal uses it to keep an idea) |
 | **Health** | `GET /api/v1/health` · `GET /api/v1/system/info` |
 | **Projects** | `/api/v1/projects` (+ `/resolve`, `/{id}`, `/{id}/roots`, `/{id}/roots/{root_id}`) |
-| **History** | `GET /api/v1/projects/{id}/timeline` (by when things happened, commits grouped by person and day) · `/timeline/summary` (commits per week, milestones, undated) · `GET /api/v1/thread` · `GET /api/v1/entities/{id}/connections` (`?archived=true` also returns what was archived) · `GET /api/v1/entities/{id}/detail` (its own fields, a person's emails, a component's folders, the latest commits of either) · `GET /api/v1/projects/{id}/entities?q=&kind=&limit=` (search: by name, alias, email, summary or full text; latest changed when empty) · `GET /api/v1/entities/{id}/content` (its full text, only on request) · `PATCH /api/v1/entities/{id}` (date, status — `active`, `done`, `superseded`, `archived` —, title, summary or full text; the kind never changes) · `DELETE /api/v1/entities/{id}` (for good, with its relations; only from the app) |
+| **History** | `GET /api/v1/projects/{id}/timeline` (by when things happened, commits grouped by person and day; `?attention=new|review|open` lists what waits for someone) · `/timeline/summary` (commits and what was saved per week by kind, what waits for someone, undated) · `GET /api/v1/thread` · `GET /api/v1/entities/{id}/graph?depth=1..3` (the neighbourhood as nodes and edges, up to 150) · `GET /api/v1/entities/{id}/connections` (`?archived=true` also returns what was archived) · `GET /api/v1/entities/{id}/detail` (its own fields, a person's emails, a component's folders, the latest commits of either) · `GET /api/v1/projects/{id}/entities?q=&kind=&limit=` (search: by name, alias, email, summary or full text; latest changed when empty) · `GET /api/v1/entities/{id}/content` (its full text, only on request) · `PATCH /api/v1/entities/{id}` (date, status — `active`, `done`, `superseded`, `archived` —, title, summary or full text; the kind never changes) · `DELETE /api/v1/entities/{id}` (for good, with its relations; only from the app) |
 | **Activity (git)** | `/api/v1/projects/{id}/activity` · `/activity/refresh` · `/branches` |
 | **Review inbox** | `GET /api/v1/projects/{id}/reviews` (items with their entity, the suggested components and the project's components) · `/reviews/count` · `POST /api/v1/reviews/{id}/resolve` |
 | **People** | `/api/v1/people` · `/api/v1/people/{id}` |
@@ -287,7 +307,7 @@ npm run tauri dev
 claude mcp add --scope user --transport http elodyne http://localhost:3335/mcp
 ```
 
-The agent can now read and write the project memory and control the canvas. The app can also
+The agent can now read and write the project memory. It never moves widgets: the app owns the layout. The app can also
 do this for you: creating a project offers to connect Claude Code.
 
 ---
@@ -441,6 +461,7 @@ elodyne-core/
       activity.rs         — Git import and activity API
       reviews.rs          — Review inbox
       conversations.rs    — The project's Claude Code conversations (read-only)
+      graph.rs            — The relations graph: an entity's neighbourhood
       people.rs           — People
       terminal.rs         — Terminal WebSocket (PTY)
       canvas.rs           — Events to the app (data changed, agent activity)
