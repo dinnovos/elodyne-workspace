@@ -4,8 +4,8 @@
 
 .hw-root, .rv-root, .cv-root {
   /* Colors that carry meaning. Light ones for the dark theme; the light theme gets darker
-     ones further down (each reads at 4.5:1 or more on white, #edede9 and the idle widget's
-     #e2ddd7, which a test checks). The theme's own --warning, --success and --accent-bright
+     ones further down, shared by every theme with a light background (each reads at 4.5:1 or more
+     on the surfaces of all of them, focused and idle, which a test checks). The theme's own --warning, --success and --accent-bright
      are not enough on white, and white text on --accent is 2.3:1. */
   --hw-decision: #4db6f0;
   --hw-source: #c586c0;
@@ -31,7 +31,11 @@
   --hw-warn-wash: rgba(220, 220, 170, 0.05);
 }
 
-.theme-light .hw-root, .theme-light .rv-root, .theme-light .cv-root {
+.theme-light .hw-root, .theme-light .rv-root, .theme-light .cv-root,
+.theme-blossom .hw-root, .theme-blossom .rv-root, .theme-blossom .cv-root,
+.theme-sage .hw-root, .theme-sage .rv-root, .theme-sage .cv-root,
+.theme-lavender .hw-root, .theme-lavender .rv-root, .theme-lavender .cv-root,
+.theme-sky .hw-root, .theme-sky .rv-root, .theme-sky .cv-root {
 
   --hw-decision: #0d6495;
   --hw-source: #8d4487;

@@ -40,54 +40,122 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** The custom properties declared in the first rule that has this selector. */
-function declarations(source: string, selector: string): Record<string, string> {
-  const escaped = selector.replace(/[.\\]/g, "\\$&");
-  const rule = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(source);
-  if (!rule) throw new Error(`no rule for ${selector}`);
+/** The custom properties in the body of a rule. */
+function propertiesOf(body: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const m of rule[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim();
+  for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim();
   return out;
 }
 
-const dark = declarations(semantic, ".hw-root, .rv-root, .cv-root");
-const light = declarations(semantic, ".theme-light .hw-root, .theme-light .rv-root, .theme-light .cv-root");
-const accentDark = /--accent:\s*(#[0-9a-fA-F]{6})/.exec(tokens)![1];
+/** The selector and properties of the first rule of a sheet whose selector satisfies `test`. */
+function ruleWhere(source: string, test: (selector: string) => boolean): { selector: string; props: Record<string, string> } {
+  for (const m of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = m[1].replace(/\/\*[\s\S]*?\*\//g, "").trim();
+    if (test(selector)) return { selector, props: propertiesOf(m[2]) };
+  }
+  throw new Error("no such rule");
+}
 
-// Backgrounds a widget can have: focused and idle, in each theme.
-const DARK_BACKGROUNDS = ["#252526", "#1e1e1e"];
-const LIGHT_BACKGROUNDS = ["#ffffff", "#edede9", "#e2ddd7"];
+/** The themes of the app, each with the custom properties its rule in tokens.css declares. */
+function themeTokens(): Map<string, Record<string, string>> {
+  const out = new Map<string, Record<string, string>>();
+  out.set("dark", ruleWhere(tokens, s => s === ":root").props);
+  for (const m of tokens.matchAll(/(?:^|\n)\.theme-([\w-]+)\s*\{([^}]*)\}/g)) out.set(m[1], propertiesOf(m[2]));
+  return out;
+}
 
+/** `#rrggbb` or `rgba(r, g, b, a)` as [r, g, b, alpha], channels on 0-255 and alpha on 0-1. */
+function parseColor(value: string): [number, number, number, number] {
+  const hex = /^#([0-9a-fA-F]{6})$/.exec(value);
+  if (hex) {
+    const [r, g, b] = [0, 2, 4].map(i => parseInt(hex[1].slice(i, i + 2), 16));
+    return [r, g, b, 1];
+  }
+  const rgba = /^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)$/.exec(value);
+  if (!rgba) throw new Error(`not a color: ${value}`);
+  return [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), rgba[4] === undefined ? 1 : Number(rgba[4])];
+}
+
+/** A background as an opaque `#rrggbb`: a translucent one is laid over the theme's void. */
+function opaque(value: string, theme: string): string {
+  const [r, g, b, a] = parseColor(value);
+  const [vr, vg, vb] = parseColor(theme);
+  const mix = (top: number, under: number) => Math.round(top * a + under * (1 - a));
+  return "#" + [mix(r, vr), mix(g, vg), mix(b, vb)].map(c => c.toString(16).padStart(2, "0")).join("");
+}
+
+/** What a widget of a theme can be painted over: the void and the surfaces, focused and idle. */
+const SURFACES = ["--bg-void", "--bg-surface", "--bg-raised", "--bg-overlay", "--glass-active-bg", "--glass-idle-bg"];
+function backgroundsOf(theme: Record<string, string>): string[] {
+  const found = SURFACES.flatMap(name => (/^(#|rgba?\()/.test(theme[name] ?? "") ? [opaque(theme[name], theme["--bg-void"])] : []));
+  return [...new Set(found)];
+}
+
+/** A theme is light when its void is, the same rule the graph's scene uses to pick its stage. */
+const LIGHT_VOID = 0.18;
+const THEMES = themeTokens();
+const isLight = (theme: Record<string, string>) => luminance(theme["--bg-void"]) >= LIGHT_VOID;
+
+const darkRule = ruleWhere(semantic, selector => selector === ".hw-root, .rv-root, .cv-root");
+const lightRule = ruleWhere(semantic, selector => selector.includes(".theme-"));
+const dark = darkRule.props;
+const light = lightRule.props;
+
+const MIN_THEMES = 10;
 const NOT_TEXT = new Set(["--hw-on-accent-bg", "--hw-bar", "--hw-warn-line", "--hw-warn-wash"]);
 const textColors = Object.keys(dark).filter(name => name.startsWith("--hw-") && !NOT_TEXT.has(name));
+const themeNames = [...THEMES.keys()];
+const lightThemes = themeNames.filter(name => isLight(THEMES.get(name)!));
 
 describe("the colors that carry meaning", () => {
-  it("are defined for both themes, the same set", () => {
+  it("are defined for both sets, the same ones", () => {
     expect(Object.keys(light).sort()).toEqual(Object.keys(dark).sort());
     expect(textColors.length).toBeGreaterThan(12);
   });
 
-  it.each(textColors)("%s can be read in the dark theme", name => {
-    for (const bg of DARK_BACKGROUNDS) {
-      expect(contrast(dark[name], bg), `${name} ${dark[name]} on ${bg}`).toBeGreaterThanOrEqual(MIN_TEXT);
+  it("see every theme of the app (a theme missing from the scan would go unchecked)", () => {
+    expect(themeNames.length).toBeGreaterThanOrEqual(MIN_THEMES);
+    expect(lightThemes).toContain("light");
+    expect(lightThemes.length).toBeGreaterThan(1);
+  });
+
+  it("give the light set to exactly the light themes, and the dark set to the rest", () => {
+    const given = [...lightRule.selector.matchAll(/\.theme-([\w-]+) \.hw-root/g)].map(m => m[1]);
+    expect(given.sort()).toEqual([...lightThemes].sort());
+    for (const klass of [".rv-root", ".cv-root"]) {
+      for (const name of lightThemes) expect(lightRule.selector, `${name} ${klass}`).toContain(`.theme-${name} ${klass}`);
     }
   });
 
-  it.each(textColors)("%s can be read in the light theme, also on an idle widget", name => {
-    for (const bg of LIGHT_BACKGROUNDS) {
-      expect(contrast(light[name], bg), `${name} ${light[name]} on ${bg}`).toBeGreaterThanOrEqual(MIN_TEXT);
-    }
+  describe.each(themeNames)("in the %s theme", name => {
+    const theme = THEMES.get(name)!;
+    const colors = isLight(theme) ? light : dark;
+    const backgrounds = backgroundsOf(theme);
+
+    it("has surfaces to check against", () => {
+      expect(backgrounds.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it.each(textColors)("%s can be read, also on an idle widget", color => {
+      for (const bg of backgrounds) {
+        expect(contrast(colors[color], bg), `${color} ${colors[color]} on ${bg}`).toBeGreaterThanOrEqual(MIN_TEXT);
+      }
+    });
+
+    it("keeps the activity bars, which are data, visible against its surfaces", () => {
+      if (!isLight(theme)) return;
+      for (const bg of backgrounds) {
+        expect(contrast(colors["--hw-bar"], bg), `bars on ${bg}`).toBeGreaterThanOrEqual(MIN_GRAPHIC);
+      }
+    });
   });
 
-  it("make white text readable where it sits on the accent (tabs, buttons, the new-items pill, counters)", () => {
-    expect(contrast("#ffffff", accentDark)).toBeGreaterThanOrEqual(MIN_TEXT);
+  it("makes white text readable where it sits on the accent (tabs, buttons, the new-items pill, counters)", () => {
     expect(dark["--hw-on-accent-bg"]).toBe("var(--accent)");
-    expect(contrast("#ffffff", light["--hw-on-accent-bg"])).toBeGreaterThanOrEqual(MIN_TEXT);
-  });
-
-  it("keep the activity bars, which are data, visible against the light surfaces", () => {
-    for (const bg of LIGHT_BACKGROUNDS) {
-      expect(contrast(light["--hw-bar"], bg), `bars on ${bg}`).toBeGreaterThanOrEqual(MIN_GRAPHIC);
+    for (const name of themeNames.filter(n => n === "dark" || lightThemes.includes(n))) {
+      const theme = THEMES.get(name)!;
+      const onAccent = isLight(theme) ? light["--hw-on-accent-bg"] : theme["--accent"];
+      expect(contrast("#ffffff", onAccent), `${name}: white on ${onAccent}`).toBeGreaterThanOrEqual(MIN_TEXT);
     }
   });
 });
