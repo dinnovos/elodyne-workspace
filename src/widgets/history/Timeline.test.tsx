@@ -280,23 +280,37 @@ describe("the undated band", () => {
   });
 });
 
-describe("the activity strip", () => {
-  const withStrip = summary({
-    weeks: [{ start: "2026-11-09", commits: 2 }, { start: "2026-11-16", commits: 6 }, { start: "2026-11-23", commits: 0 }],
-    milestones: [{ id: "entity:1", kind: "decision", subtype: null, title: "Asignación por zona", occurred_at: "2026-11-18T12:00:00+00:00", occurred_day_only: false }],
+describe("the activity map", () => {
+  const withMap = summary({
+    weeks: [
+      { start: "2026-11-09", commits: 2, kinds: {} },
+      { start: "2026-11-16", commits: 6, kinds: { decision: 1 } },
+      { start: "2026-11-23", commits: 0, kinds: {} },
+    ],
+  });
+  const inWeek = entityItem("w", "Asignación por zona", "2026-11-18T12:00:00+00:00");
+  const scrolled: string[] = [];
+
+  beforeEach(() => {
+    scrolled.length = 0;
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this.getAttribute("data-item-id") ?? ""); };
   });
 
-  it("describes the bars to a screen reader and selects a milestone when it is clicked", () => {
-    const { onSelect } = show({ data: makeData({ summary: withStrip }) });
-    expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Commits por semana, las últimas 3 semanas: 2, 6, 0");
-    fireEvent.click(screen.getByRole("button", { name: "Decisión: Asignación por zona" }));
-    expect(onSelect).toHaveBeenCalledWith({ id: "entity:1", key: { ref: "entity:1" }, title: "Asignación por zona" });
+  it("tells each week to a screen reader", () => {
+    show({ data: makeData({ summary: withMap, items: [inWeek] }) });
+    screen.getByRole("button", { name: "Semana del 16 nov: 6 commits · Decisión ×1" });
   });
 
-  it("dims a milestone outside the thread", () => {
-    show({ data: makeData({ summary: withStrip }), thread: new Set(["entity:other"]) });
-    const marker = screen.getByRole("button", { name: "Decisión: Asignación por zona" });
-    expect(marker.style.opacity).toBe("0.2");
+  it("takes the list to the first thing of the picked week", () => {
+    show({ data: makeData({ summary: withMap, items: [inWeek] }) });
+    fireEvent.click(screen.getByRole("button", { name: /^Semana del 16 nov/ }));
+    expect(scrolled).toEqual(["entity:w"]);
+  });
+
+  it("does nothing for a week without activity", () => {
+    show({ data: makeData({ summary: withMap, items: [inWeek] }) });
+    fireEvent.click(screen.getByRole("button", { name: /^Semana del 23 nov/ }));
+    expect(scrolled).toEqual([]);
   });
 });
 

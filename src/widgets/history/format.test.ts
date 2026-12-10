@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  commitShaPart, dayLabel, entityDate, itemDay, kindColor, kindLabel, localDay, localTime, own,
+  addDays, commitShaPart, dayLabel, entityDate, itemDay, kindColor, kindLabel, localDay, localTime, own,
   fieldLabel, fieldValue, previousDay, refNamesCommit, relativeDayLabel, shortSha, statusLabel, stateChip, timeAgo,
 } from "./format";
 import { commitItem, entity, entityItem } from "./fixtures";
@@ -169,3 +169,10 @@ describe("how long ago (shared with the review widget)", () => {
   });
 });
 
+describe("addDays", () => {
+  it("moves a day across months and years", () => {
+    expect(addDays("2026-11-27", 7)).toBe("2026-12-04");
+    expect(addDays("2026-12-30", 3)).toBe("2027-01-02");
+    expect(addDays("2026-03-02", -3)).toBe("2026-02-27");
+  });
+});

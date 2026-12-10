@@ -278,7 +278,8 @@
   color-scheme: dark;
 }
 
-.hw-strip {
+/* The activity map: a column per week, commits as a bar and what was saved as dots */
+.hw-map {
   flex-shrink: 0;
   margin: 0 14px 6px;
   padding: 8px 12px 4px;
@@ -286,22 +287,42 @@
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
 }
-.hw-strip-head { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; color: var(--text-muted); }
-.hw-markers { position: relative; height: 16px; }
-.hw-marker {
-  position: absolute;
-  top: 3px;
-  width: 9px;
-  height: 9px;
-  margin-left: -4.5px;
-  padding: 0;
-  border: 1px solid rgba(0, 0, 0, 0.5);
-  border-radius: 2px;
-  transform: rotate(45deg);
+.hw-map-head { display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--text-muted); }
+.hw-map-legend { margin-left: auto; }
+.hw-map-fold {
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
   cursor: pointer;
 }
-.hw-marker.selected { outline: 2px solid var(--text-primary); }
-.hw-bars { display: flex; align-items: flex-end; gap: 3px; height: 48px; margin-top: 2px; }
+.hw-map-fold:hover { background: var(--bg-hover); }
+.hw-map-fold:focus-visible, .hw-week:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.hw-map-weeks { position: relative; display: flex; gap: 3px; margin-top: 4px; }
+.hw-week {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 0 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.hw-week:hover:not(.empty) { background: var(--bg-hover); }
+.hw-week.empty { cursor: default; }
+.hw-week-dots { display: flex; flex-wrap: wrap-reverse; justify-content: center; align-content: flex-start; gap: 2px; width: 12px; height: 36px; }
+.hw-week-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--k); }
+.hw-week-dots b { font-size: 9px; font-weight: 600; line-height: 1; color: var(--text-muted); }
+.hw-week-barbox { display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 36px; }
+.hw-week-bar { width: 70%; max-width: 14px; border-radius: 2px 2px 0 0; background: var(--hw-bar); }
+.hw-map-visit { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--text-muted); pointer-events: none; }
 .hw-bar { flex: 1; border-radius: 2px 2px 0 0; background: var(--hw-bar); }
 .hw-months { position: relative; height: 15px; margin-top: 3px; font-size: 11px; color: var(--text-muted); }
 .hw-months span { position: absolute; }

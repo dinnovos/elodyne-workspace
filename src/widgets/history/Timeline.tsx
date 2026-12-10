@@ -4,13 +4,14 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type UIEvent } from "react";
 import {
   itemId, itemInstant, setOccurredAt,
-  type Entity, type Summary, type TimelineFilters, type TimelineItem,
+  type Entity, type TimelineFilters, type TimelineItem,
 } from "./api";
 import type { HistoryData } from "./useHistory";
 import {
-  KIND_COLOR, itemDay, kindColor, kindLabel, localDay, localTime, own,
+  KIND_COLOR, addDays, itemDay, kindColor, kindLabel, localDay, localTime, own,
   relativeDayLabel, shortSha, stateChip,
 } from "./format";
+import { ActivityMap } from "./ActivityMap";
 import { Glyph, KindIcon } from "./icons";
 import { inThread, threadCommitPrefixes } from "./thread";
 import { useToday } from "./useToday";
@@ -66,6 +67,9 @@ export function Timeline({ data, filters, since = null, selection, openedId, thr
   const feedRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const revealPages = useRef(0);
+  /** A week picked in the activity map, until the list has taken it there (its first day). */
+  const [weekTarget, setWeekTarget] = useState<string | null>(null);
+  const weekPages = useRef(0);
   const today = useToday();
 
   const days = useMemo(() => {
@@ -132,10 +136,33 @@ export function Timeline({ data, filters, since = null, selection, openedId, thr
     }
   }, [reveal, data.items, data.hasMore, data.loading, data.loadingMore, data.moreError]);
 
+  // Take the list to a week picked in the map; older pages are loaded until the list reaches it.
+  useEffect(() => {
+    if (!weekTarget) { weekPages.current = 0; return; }
+    const until = addDays(weekTarget, 7);
+    const shown = days.flatMap(d => d.items);
+    const first = shown.find(item => { const day = itemDay(item); return day >= weekTarget && day < until; });
+    const node = first ? feedRef.current?.querySelector(`[data-item-id="${CSS.escape(itemId(first))}"]`) : null;
+    if (node) {
+      node.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+      setWeekTarget(null);
+      return;
+    }
+    const reached = shown.length > 0 && itemDay(shown[shown.length - 1]) < weekTarget;
+    if (!reached && data.hasMore && weekPages.current < MAX_REVEAL_PAGES) {
+      if (!data.loadingMore && !data.moreError) {
+        weekPages.current += 1;
+        data.loadMore();
+      }
+    } else if (!data.loading && !data.loadingMore) {
+      setWeekTarget(null);
+    }
+  }, [weekTarget, days, data.hasMore, data.loading, data.loadingMore, data.moreError]);
+
   return (
     <div className="hw-timeline">
       {data.summary && data.summary.undated.length > 0 && <UndatedBand undated={data.summary.undated} />}
-      {data.summary && <ActivityStrip summary={data.summary} thread={thread} selectionId={selectedId} onSelect={onSelect} />}
+      {data.summary && <ActivityMap summary={data.summary} since={since} onPickWeek={setWeekTarget} />}
 
       {selection && (
         <div className="hw-thread">
@@ -363,71 +390,6 @@ function UndatedRow({ entity }: { entity: Entity }) {
         <button type="button" className="hw-small" onClick={() => setEditing(true)}>Poner fecha</button>
       )}
       {error && <span className="hw-error">{error}</span>}
-    </div>
-  );
-}
-
-function ActivityStrip({ summary, thread, selectionId, onSelect }: {
-  summary: Summary; thread: Set<string> | null; selectionId: string | null; onSelect: (s: Selection) => void;
-}) {
-  const weeks = summary.weeks;
-  if (weeks.length === 0) return null;
-  const start = Date.parse(`${weeks[0].start}T00:00:00`);
-  const end = Date.parse(`${weeks[weeks.length - 1].start}T00:00:00`) + 7 * 86_400_000;
-  const max = Math.max(1, ...weeks.map(w => w.commits));
-  const pos = (iso: string, dayOnly: boolean) => {
-    const t = dayOnly ? Date.parse(`${iso.slice(0, 10)}T12:00:00`) : Date.parse(iso);
-    return ((t - start) / (end - start)) * 100;
-  };
-  const months: { label: string; left: number }[] = [];
-  weeks.forEach((w, i) => {
-    const d = new Date(`${w.start}T00:00:00`);
-    const label = d.toLocaleDateString("es", { month: "short" });
-    if (i === 0 || months[months.length - 1].label !== label) months.push({ label, left: (i / weeks.length) * 100 });
-  });
-
-  return (
-    <div className="hw-strip">
-      <div className="hw-strip-head">
-        <span>Actividad · últimos 6 meses</span>
-        <span>barras: commits por semana · rombos: hitos</span>
-      </div>
-      <div className="hw-markers">
-        {summary.milestones.map(m => {
-          const left = pos(m.occurred_at, m.occurred_day_only);
-          if (left < 0 || left > 100) return null;
-          const dim = thread !== null && !thread.has(m.id);
-          return (
-            <button
-              key={m.id}
-              type="button"
-              className={`hw-marker${selectionId === m.id ? " selected" : ""}`}
-              style={{ left: `${left}%`, background: kindColor(m.kind), opacity: dim ? 0.2 : 1 }}
-              title={`${kindLabel(m.kind, m.subtype)}: ${m.title}`}
-              aria-label={`${kindLabel(m.kind, m.subtype)}: ${m.title}`}
-              aria-pressed={selectionId === m.id}
-              onClick={() => onSelect({ id: m.id, key: { ref: m.id }, title: m.title })}
-            />
-          );
-        })}
-      </div>
-      <div
-        className="hw-bars"
-        role="img"
-        aria-label={`Commits por semana, las últimas ${weeks.length} semanas: ${weeks.map(w => w.commits).join(", ")}`}
-      >
-        {weeks.map(w => (
-          <div
-            key={w.start}
-            className="hw-bar"
-            title={`Semana del ${w.start}: ${w.commits} commits`}
-            style={{ height: `${4 + (w.commits / max) * 44}px` }}
-          />
-        ))}
-      </div>
-      <div className="hw-months" aria-hidden="true">
-        {months.map(m => <span key={`${m.label}-${m.left}`} style={{ left: `${m.left}%` }}>{m.label}</span>)}
-      </div>
     </div>
   );
 }

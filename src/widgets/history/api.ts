@@ -57,15 +57,6 @@ export interface TimelinePage {
   import_error: string | null;
 }
 
-export interface Milestone {
-  id: string;
-  kind: string;
-  subtype: string | null;
-  title: string;
-  occurred_at: string;
-  occurred_day_only: boolean;
-}
-
 /** What waits for someone, among the dated things of the project. */
 export type AttentionKind = "new" | "review" | "open";
 
@@ -77,8 +68,8 @@ export interface AttentionCounts {
 }
 
 export interface Summary {
-  weeks: { start: string; commits: number }[];
-  milestones: Milestone[];
+  /** Per week (its Monday, YYYY-MM-DD): the commits, and what was saved by kind. */
+  weeks: { start: string; commits: number; kinds: Record<string, number> }[];
   undated: Entity[];
   attention: AttentionCounts;
 }

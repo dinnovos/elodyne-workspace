@@ -236,7 +236,7 @@ folder), `canvas_open_project`,
      never by when it was saved**. A fact whose date is unknown waits in a folded
      "Sin fecha" band until someone dates it ("Poner fecha"; a day, optionally a time).
      Commits are grouped by person and day (the component is shown when the files say
-     it). Above the feed, an activity strip: commits per week and milestones. Filters by
+     it). Above the feed, an activity map: a column per week with commits as a bar and what was saved as dots by kind; a week takes the list to it. Filters by
      type and person, and text search. Selecting anything lights up its **thread** (what is
      connected to it, up to three hops, not walking through people or components).
    - **Relations**: one thing in the middle with its reason, where it came from on the

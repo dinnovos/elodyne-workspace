@@ -32,7 +32,7 @@ export function page(items: TimelineItem[], nextBefore: string | null = null, ov
 
 export function summary(over: Partial<Summary> = {}): Summary {
   return {
-    weeks: [{ start: "2026-11-23", commits: 3 }], milestones: [], undated: [],
+    weeks: [{ start: "2026-11-23", commits: 3, kinds: {} }], undated: [],
     attention: { new: null, review: 0, open: 0 }, ...over,
   };
 }

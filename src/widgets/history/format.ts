@@ -146,6 +146,13 @@ export function entityDate(entity: Entity): string {
   return entity.occurred_day_only ? day : `${day} · ${localTime(entity.occurred_at)}`;
 }
 
+/** The day `n` days after (or before, if negative) a YYYY-MM-DD day. */
+export function addDays(day: string, n: number): string {
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + n);
+  return date.toISOString().slice(0, 10);
+}
+
 export function itemDay(item: TimelineItem): string {
   return item.type === "entity"
     ? localDay(item.entity.occurred_at ?? "", item.entity.occurred_day_only)
