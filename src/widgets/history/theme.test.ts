@@ -12,9 +12,9 @@ import conversationsCss from "../conversations/ConversationsWidget.css?raw";
 import tokens from "../../design/tokens.css?raw";
 import formatSource from "./format.ts?raw";
 import timelineSource from "./Timeline.tsx?raw";
-import relationsSource from "./Relations.tsx?raw";
 import relationsGraphSource from "./RelationsGraph.tsx?raw";
 import relationsViewSource from "./RelationsView.tsx?raw";
+import graphScene2dSource from "./graph/scene2d.ts?raw";
 import graphSceneSource from "./graph/scene.ts?raw";
 import widgetSource from "./HistoryWidget.tsx?raw";
 import detailSource from "./Detail.tsx?raw";
@@ -196,7 +196,7 @@ describe.each(STYLESHEETS)("%s", (_name, css) => {
 
 describe("the code", () => {
   const SOURCES: [string, string][] = [
-    ["format.ts", formatSource], ["Timeline.tsx", timelineSource], ["Relations.tsx", relationsSource], ["RelationsGraph.tsx", relationsGraphSource], ["RelationsView.tsx", relationsViewSource], ["graph/scene.ts", graphSceneSource], ["HistoryWidget.tsx", widgetSource], ["Detail.tsx", detailSource], ["EntitySearch.tsx", searchSource], ["FilterMenu.tsx", filterMenuSource], ["icons.tsx", iconsSource],
+    ["format.ts", formatSource], ["Timeline.tsx", timelineSource], ["RelationsGraph.tsx", relationsGraphSource], ["RelationsView.tsx", relationsViewSource], ["graph/scene.ts", graphSceneSource], ["graph/scene2d.ts", graphScene2dSource], ["HistoryWidget.tsx", widgetSource], ["Detail.tsx", detailSource], ["EntitySearch.tsx", searchSource], ["FilterMenu.tsx", filterMenuSource], ["icons.tsx", iconsSource],
     ["ReviewCard.tsx", reviewCardSource], ["ReviewWidget.tsx", reviewWidgetSource], ["ReviewBadge.tsx", reviewBadgeSource],
     ["ConversationsWidget.tsx", conversationsSource],
   ];

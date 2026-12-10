@@ -206,7 +206,7 @@ export function HistoryWidget(_props: WidgetProps) {
         />
       ) : center && !searching ? (
         <RelationsView
-          centerId={center} trail={trail} onOpen={recenter} onBack={back} onShowInTimeline={showInTimeline}
+          centerId={center} onOpen={recenter} onBack={back} onShowInTimeline={showInTimeline}
           onShowPerson={showPerson} onSearch={() => setSearching(true)} onOpenEntity={setOpened}
         />
       ) : (

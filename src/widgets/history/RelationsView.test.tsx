@@ -1,44 +1,58 @@
 import { act, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const webgl = vi.hoisted(() => ({ available: true }));
 vi.mock("./graph/webgl", () => ({ webglAvailable: () => webgl.available }));
-const graphProps = vi.hoisted(() => ({ latest: null as null | { onUnavailable: () => void } }));
+interface GraphProps { mode: string; canUse3d: boolean; onModeChange: (mode: "2d" | "3d") => void; onUnavailable: () => void }
+const graphProps = vi.hoisted(() => ({ latest: null as null | GraphProps }));
 vi.mock("./RelationsGraph", () => ({
-  RelationsGraph: (props: { onUnavailable: () => void }) => {
+  RelationsGraph: (props: GraphProps) => {
     graphProps.latest = props;
-    return <div>el grafo</div>;
+    return <div>el grafo en {props.mode}</div>;
   },
 }));
-vi.mock("./Relations", () => ({ Relations: () => <div>la lista</div> }));
 
+import { GRAPH_MODE_KEY } from "./graph/mode";
 import { RelationsView } from "./RelationsView";
 
 const noop = () => {};
-const show = () => render(<RelationsView centerId="entity:c" trail={[]} onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} />);
+const show = () => render(<RelationsView centerId="entity:c" onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} />);
 
 beforeEach(() => { webgl.available = true; graphProps.latest = null; });
+afterEach(() => localStorage.clear());
 
 describe("RelationsView", () => {
-  it("shows the graph where the browser can draw it", async () => {
+  it("draws in 3D where the browser can, when nothing was chosen", async () => {
     show();
-    expect(await screen.findByText("el grafo")).toBeTruthy();
-    expect(screen.queryByText("la lista")).toBeNull();
+    expect(await screen.findByText("el grafo en 3d")).toBeTruthy();
+    expect(graphProps.latest?.canUse3d).toBe(true);
   });
 
-  it("shows the list, and says why, where it cannot", () => {
+  it("draws flat, and cannot go to 3D, where the browser cannot draw it", async () => {
     webgl.available = false;
     show();
-    expect(screen.getByText("la lista")).toBeTruthy();
-    expect(screen.getByText(/no puede dibujar el grafo en 3D/)).toBeTruthy();
-    expect(screen.queryByText("el grafo")).toBeNull();
+    expect(await screen.findByText("el grafo en 2d")).toBeTruthy();
+    expect(graphProps.latest?.canUse3d).toBe(false);
   });
 
-  it("changes to the list when the graph loses its graphics", async () => {
+  it("remembers what the person chose, and opens the next time as it was", async () => {
+    const first = show();
+    await screen.findByText("el grafo en 3d");
+    act(() => graphProps.latest?.onModeChange("2d"));
+    expect(screen.getByText("el grafo en 2d")).toBeTruthy();
+    expect(localStorage.getItem(GRAPH_MODE_KEY)).toBe("2d");
+    first.unmount();
     show();
-    await screen.findByText("el grafo");
+    expect(await screen.findByText("el grafo en 2d")).toBeTruthy();
+  });
+
+  it("goes flat when the graphics are taken away, without forgetting the choice", async () => {
+    localStorage.setItem(GRAPH_MODE_KEY, "3d");
+    show();
+    await screen.findByText("el grafo en 3d");
     act(() => graphProps.latest?.onUnavailable());
-    expect(screen.getByText("la lista")).toBeTruthy();
-    expect(screen.queryByText("el grafo")).toBeNull();
+    expect(screen.getByText("el grafo en 2d")).toBeTruthy();
+    expect(graphProps.latest?.canUse3d).toBe(false);
+    expect(localStorage.getItem(GRAPH_MODE_KEY)).toBe("3d");
   });
 });

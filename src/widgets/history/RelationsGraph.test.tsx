@@ -9,6 +9,7 @@ interface FakeScene {
   setVisible: ReturnType<typeof vi.fn>;
   setSelection: ReturnType<typeof vi.fn>;
   setPalette: ReturnType<typeof vi.fn>;
+  flat?: boolean;
   setOptions: ReturnType<typeof vi.fn>;
   fit: ReturnType<typeof vi.fn>;
   pulse: ReturnType<typeof vi.fn>;
@@ -18,6 +19,16 @@ const scenes = vi.hoisted(() => ({ list: [] as unknown[], failToStart: false }))
 vi.mock("./graph/scene", () => ({
   GraphScene: class {
     setGraph = vi.fn(); setVisible = vi.fn(); setSelection = vi.fn(); setPalette = vi.fn(); setOptions = vi.fn(); fit = vi.fn(); pulse = vi.fn(); dispose = vi.fn();
+    constructor(_host: HTMLElement, public callbacks: unknown, public options: unknown) {
+      if (scenes.failToStart) throw new Error("no graphics");
+      scenes.list.push(this);
+    }
+  },
+}));
+vi.mock("./graph/scene2d", () => ({
+  GraphScene2D: class {
+    flat = true;
+    setGraph = vi.fn(); setVisible = vi.fn(); setSelection = vi.fn(); setOptions = vi.fn(); fit = vi.fn(); pulse = vi.fn(); dispose = vi.fn();
     constructor(_host: HTMLElement, public callbacks: unknown, public options: unknown) {
       if (scenes.failToStart) throw new Error("no graphics");
       scenes.list.push(this);
@@ -56,10 +67,11 @@ function graph(over: Partial<Graph> = {}): Graph {
 }
 
 const noop = () => {};
+const drawing = { mode: "3d" as const, canUse3d: true, onModeChange: noop };
 function show(props: Partial<React.ComponentProps<typeof RelationsGraph>> = {}) {
   return render(
     <RelationsGraph
-      centerId={center.id} onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} onUnavailable={noop}
+      centerId={center.id} onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} onUnavailable={noop} {...drawing}
       {...props}
     />,
   );
@@ -91,7 +103,7 @@ afterEach(() => vi.useRealTimers());
 describe("the graph of an entity", () => {
   it("reads its neighbourhood, hands it to the scene and shows the entity as selected", async () => {
     show();
-    await screen.findByRole("complementary", { name: "Elemento seleccionado" });
+    await ready();
     expect(fetchGraph).toHaveBeenCalledWith(center.id, 2);
     expect(scene().setGraph).toHaveBeenCalledTimes(1);
     expect(scene().setGraph.mock.calls[0][0].graph.nodes).toHaveLength(5);
@@ -356,7 +368,7 @@ describe("staying current", () => {
     const next = deferred<Graph>();
     fetchGraph.mockReturnValue(next.promise);
     rerender(
-      <RelationsGraph centerId={task.id} onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} onUnavailable={noop} />,
+      <RelationsGraph centerId={task.id} onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} onUnavailable={noop} {...drawing} />,
     );
     // The old scene is still there, but a click on it does nothing.
     expect(screen.queryByRole("complementary")).toBeNull();
@@ -758,7 +770,7 @@ describe("the dates", () => {
     const other = dated();
     other.center = "entity:a";
     fetchGraph.mockResolvedValue(other);
-    rerender(<RelationsGraph centerId="entity:a" onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} onUnavailable={noop} />);
+    rerender(<RelationsGraph centerId="entity:a" onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} onUnavailable={noop} {...drawing} />);
     await ready();
     expect(lastVisible().size).toBe(4);
   });
@@ -874,5 +886,78 @@ describe("when the graphics fail", () => {
     const s = scene();
     unmount();
     expect(s.dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("flat or 3D", () => {
+  const modeGroup = () => screen.getByRole("group", { name: "Vista" });
+
+  it("draws in 3D when asked to, and says so", async () => {
+    show();
+    await ready();
+    expect(scene().flat).toBeUndefined();
+    expect(screen.getByRole("group", { name: "Escena 3D de relaciones" })).toBeTruthy();
+    expect(within(modeGroup()).getByRole("button", { name: "3D" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("draws flat when asked to, without the 3D palette", async () => {
+    show({ mode: "2d" });
+    await ready();
+    expect(scene().flat).toBe(true);
+    expect(screen.getByRole("group", { name: "Escena 2D de relaciones" })).toBeTruthy();
+    expect(within(modeGroup()).getByRole("button", { name: "2D" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("asks for the other view when its button is pressed, and not for the one it is in", async () => {
+    const onModeChange = vi.fn();
+    show({ onModeChange });
+    await ready();
+    fireEvent.click(within(modeGroup()).getByRole("button", { name: "2D" }));
+    expect(onModeChange).toHaveBeenCalledWith("2d");
+  });
+
+  it("cannot go to 3D where it cannot be drawn", async () => {
+    show({ mode: "2d", canUse3d: false });
+    await ready();
+    expect((within(modeGroup()).getByRole("button", { name: "3D" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("changes the scene for the other kind and tells it what the first one knew", async () => {
+    const { rerender } = show();
+    await ready();
+    act(() => scene().callbacks.onSelect(task.id));
+    const first = scene();
+    rerender(
+      <RelationsGraph centerId={center.id} onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} onUnavailable={noop} {...drawing} mode="2d" />,
+    );
+    await ready();
+    expect(first.dispose).toHaveBeenCalled();
+    const next = scene();
+    expect(next).not.toBe(first);
+    expect(next.flat).toBe(true);
+    expect(next.setGraph).toHaveBeenCalled();
+    expect(next.setVisible).toHaveBeenCalled();
+    // The selection is kept, and the new scene flies to it.
+    expect(next.setSelection).toHaveBeenLastCalledWith(task.id, true);
+    expect(screen.getByRole("complementary").textContent).toContain(task.title);
+  });
+
+  it("does not announce everything as new when the scene changes", async () => {
+    const { rerender } = show();
+    await ready();
+    rerender(
+      <RelationsGraph centerId={center.id} onOpen={noop} onBack={noop} onShowInTimeline={noop} onOpenEntity={noop} onUnavailable={noop} {...drawing} mode="2d" />,
+    );
+    await ready();
+    expect(scene().pulse).not.toHaveBeenCalled();
+  });
+
+  it("goes to the caller when the flat graphics cannot start either", async () => {
+    scenes.failToStart = true;
+    const onUnavailable = vi.fn();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    show({ mode: "2d", onUnavailable });
+    await screen.findByRole("region", { name: "Grafo de relaciones" });
+    expect(onUnavailable).toHaveBeenCalled();
   });
 });

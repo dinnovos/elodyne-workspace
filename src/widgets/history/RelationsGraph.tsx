@@ -11,7 +11,7 @@ import { GraphSearch } from "./GraphSearch";
 import { GraphTimeAxis } from "./GraphTimeAxis";
 import { useAnnouncement } from "./useAnnouncement";
 import { useGraphTour } from "./useGraphTour";
-import { conversationOf } from "./Relations";
+import { conversationOf } from "./graph/conversation";
 import { relationLabel } from "./relationLabels";
 import { useResume } from "../conversations/useResume";
 import { useTheme } from "../../hooks/useTheme";
@@ -23,6 +23,9 @@ import {
 } from "./graph/model";
 import { readPaletteOf } from "./graph/palette";
 import { GraphScene } from "./graph/scene";
+import { GraphScene2D } from "./graph/scene2d";
+import type { GraphMode } from "./graph/mode";
+import type { GraphView } from "./graph/view";
 import { timeSpan } from "./graph/time";
 
 /** Waits for a pause in the changes before reading again. */
@@ -94,7 +97,12 @@ interface Props {
   onSearch?: () => void;
   /** Opens the entity's modal. */
   onOpenEntity: (entity: Entity) => void;
-  /** The graphics could not be started or were taken away: the caller shows the list instead. */
+  /** How it is drawn: flat or in 3D. */
+  mode: GraphMode;
+  /** Whether this screen can draw in 3D at all. */
+  canUse3d: boolean;
+  onModeChange: (mode: GraphMode) => void;
+  /** The 3D graphics could not be started or were taken away: the caller draws it flat instead. */
   onUnavailable: () => void;
 }
 
@@ -102,7 +110,7 @@ function shorten(text: string): string {
   return text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}…` : text;
 }
 
-export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onShowPerson, onSearch, onOpenEntity, onUnavailable }: Props) {
+export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onShowPerson, onSearch, onOpenEntity, mode, canUse3d, onModeChange, onUnavailable }: Props) {
   const { graph, error } = useGraph(centerId);
   const { theme } = useTheme();
   const reducedMotion = useReducedMotion();
@@ -110,7 +118,7 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const sceneRef = useRef<GraphScene | null>(null);
+  const sceneRef = useRef<GraphView | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(centerId);
   const [trail, setTrail] = useState<string[]>([]);
   const [filters, setFilters] = useState<GraphFilters>(NO_FILTERS);
@@ -122,20 +130,22 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
   // What is drawn is the graph of the centre asked for: while a new one is read, the last scene stays as it was and nothing can be picked in it.
   const index = useMemo(() => (graph && graph.center === centerId ? indexGraph(graph) : null), [graph, centerId]);
   // The forces run once per graph, before anything is drawn; a graph read again starts from where its nodes were.
-  const lastPositions = useRef<{ center: string; positions: Map<string, Point3> } | null>(null);
+  // Flat and 3D keep their own places: one is not the other with a dimension dropped.
+  const lastPositions = useRef<{ center: string; mode: GraphMode; positions: Map<string, Point3> } | null>(null);
   const positions = useMemo(() => {
     if (!graph) return null;
-    const before = lastPositions.current?.center === graph.center ? lastPositions.current.positions : undefined;
-    const placed = layoutGraph(graph, before);
-    lastPositions.current = { center: graph.center, positions: placed };
+    const last = lastPositions.current;
+    const before = last?.center === graph.center && last.mode === mode ? last.positions : undefined;
+    const placed = layoutGraph(graph, before, mode === "2d" ? 2 : 3);
+    lastPositions.current = { center: graph.center, mode, positions: placed };
     return placed;
-  }, [graph]);
+  }, [graph, mode]);
   const visible = useMemo(() => (index ? visibleIds(index, filters, selectedId) : null), [index, filters, selectedId]);
   const selected = selectedId && index ? index.byId.get(selectedId) ?? null : null;
 
   // The latest of what the scene's callbacks need, without making a new scene for each change.
-  const latest = useRef({ selectedId, visible, index, onOpenEntity, onUnavailable });
-  useLayoutEffect(() => { latest.current = { selectedId, visible, index, onOpenEntity, onUnavailable }; });
+  const latest = useRef({ selectedId, visible, index, onOpenEntity, onUnavailable, reducedMotion });
+  useLayoutEffect(() => { latest.current = { selectedId, visible, index, onOpenEntity, onUnavailable, reducedMotion }; });
 
   const choose = useCallback((id: string | null) => {
     const { selectedId: current, visible: shown, index: idx } = latest.current;
@@ -206,31 +216,36 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    let scene: GraphScene;
+    let scene: GraphView;
+    const callbacks = {
+      onSelect: (id: string | null) => choose(id),
+      onOpen: (id: string) => { const e = latest.current.index?.byId.get(id); if (e) latest.current.onOpenEntity(e); },
+      onContextLost: () => latest.current.onUnavailable(),
+    };
+    const options = {
+      edgeText: (edge: { relation: string; from: string }, selectedNode: string) =>
+        relationLabel(edge.relation, edge.from === selectedNode ? "outgoing" : "incoming"),
+      reducedMotion: latest.current.reducedMotion,
+    };
     try {
-      scene = new GraphScene(host, {
-        onSelect: id => choose(id),
-        onOpen: id => { const e = latest.current.index?.byId.get(id); if (e) latest.current.onOpenEntity(e); },
-        onContextLost: () => latest.current.onUnavailable(),
-      }, {
-        edgeText: (edge, selectedNode) => relationLabel(edge.relation, edge.from === selectedNode ? "outgoing" : "incoming"),
-        reducedMotion: false,
-      });
+      scene = mode === "2d" ? new GraphScene2D(host, callbacks, options) : new GraphScene(host, callbacks, options);
     } catch (e) {
       console.error("The relations graph could not start its graphics", e);
       latest.current.onUnavailable();
       return;
     }
     sceneRef.current = scene;
+    // A scene that is new has not flown to anything yet.
+    flownTo.current = null;
     return () => { scene.dispose(); sceneRef.current = null; };
-  }, [choose]);
+  }, [choose, mode]);
 
-  useEffect(() => { sceneRef.current?.setOptions({ reducedMotion }); }, [reducedMotion]);
+  useEffect(() => { sceneRef.current?.setOptions({ reducedMotion }); }, [reducedMotion, mode]);
 
-  // The scene reads the colours of the theme it is in; a new theme is read again.
+  // The 3D scene reads the colours of the theme it is in; a new theme is read again. The flat one follows the theme through CSS.
   useEffect(() => {
-    if (hostRef.current) sceneRef.current?.setPalette(readPaletteOf(hostRef.current));
-  }, [theme]);
+    if (hostRef.current) sceneRef.current?.setPalette?.(readPaletteOf(hostRef.current));
+  }, [theme, mode]);
 
   // What arrives while the graph is open is shown with a ripple, and told.
   const lastIndex = useRef<typeof index>(null);
@@ -247,7 +262,7 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
 
   useEffect(() => {
     if (visible) sceneRef.current?.setVisible(visible);
-  }, [index, visible]);
+  }, [index, visible, mode]);
 
   useEffect(() => {
     if (!index) return;
@@ -255,7 +270,7 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
     const fly = flownTo.current !== selectedId;
     flownTo.current = selectedId;
     sceneRef.current?.setSelection(selectedId, fly);
-  }, [index, selectedId]);
+  }, [index, selectedId, mode]);
 
   // Picking from the panel can remove the very button that had the focus (the list of what is
   // connected changes with the selection): the focus stays in the graph, so the keys keep working.
@@ -352,7 +367,7 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
       {graph?.truncated && <div className="hw-note">Tiene muchas conexiones: se muestran las primeras {graph.nodes.length}.</div>}
 
       <div className="hw-graph-stage">
-        <div className="hw-graph-view" ref={viewRef} tabIndex={0} role="group" aria-label="Escena 3D de relaciones" aria-describedby={helpId}>
+        <div className="hw-graph-view" ref={viewRef} tabIndex={0} role="group" aria-label={`Escena ${mode === "3d" ? "3D" : "2D"} de relaciones`} aria-describedby={helpId}>
           <div className="hw-graph-canvas" ref={hostRef} aria-hidden="true" />
           <p id={helpId} className="hw-sr">
             Flechas izquierda y derecha pasan entre lo conectado, Enter abre el elemento, Escape vuelve, F muestra todo el grafo, barra inclinada busca en el grafo.
@@ -408,6 +423,19 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
                     {attentionCount > 0 && <> · por revisar <b className="attention">{attentionCount}</b></>}
                   </span>
                   <GraphSearch index={index} inputRef={searchRef} onPick={pickFromSearch} onLeave={focusView} />
+                  <div className="hw-g-mode" role="group" aria-label="Vista">
+                    <button type="button" aria-pressed={mode === "2d"} className={mode === "2d" ? "on" : ""} onClick={() => onModeChange("2d")}>2D</button>
+                    <button
+                      type="button"
+                      aria-pressed={mode === "3d"}
+                      className={mode === "3d" ? "on" : ""}
+                      disabled={!canUse3d}
+                      title={canUse3d ? undefined : "Este equipo no puede dibujar en 3D"}
+                      onClick={() => onModeChange("3d")}
+                    >
+                      3D
+                    </button>
+                  </div>
                   <button type="button" onClick={() => sceneRef.current?.fit()}>Ver todo (F)</button>
                   <button
                     type="button"

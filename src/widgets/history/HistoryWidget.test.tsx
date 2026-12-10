@@ -2,7 +2,7 @@
 // network as a mock and the clock under the test's control.
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const project = vi.hoisted(() => ({ id: "p1" as string | null }));
 vi.mock("../../canvas/layout/store", () => ({
@@ -14,12 +14,13 @@ vi.mock("./api", async importOriginal => {
   const real = await importOriginal<typeof import("./api")>();
   return {
     ...real,
-    fetchTimeline: vi.fn(), fetchSummary: vi.fn(), fetchThread: vi.fn(), fetchConnections: vi.fn(), fetchPeople: vi.fn(),
+    fetchTimeline: vi.fn(), fetchSummary: vi.fn(), fetchThread: vi.fn(), fetchGraph: vi.fn(), fetchPeople: vi.fn(),
     fetchDetail: vi.fn(), searchEntities: vi.fn(),
   };
 });
 
 import * as api from "./api";
+import type { Entity, Graph } from "./api";
 import { detail, entity, entityItem, page, summary } from "./fixtures";
 import { HistoryWidget } from "./HistoryWidget";
 import { advance, emitChange, flush } from "./testing";
@@ -27,7 +28,7 @@ import { advance, emitChange, flush } from "./testing";
 const fetchTimeline = vi.mocked(api.fetchTimeline);
 const fetchSummary = vi.mocked(api.fetchSummary);
 const fetchThread = vi.mocked(api.fetchThread);
-const fetchConnections = vi.mocked(api.fetchConnections);
+const fetchGraph = vi.mocked(api.fetchGraph);
 const fetchPeople = vi.mocked(api.fetchPeople);
 const fetchDetail = vi.mocked(api.fetchDetail);
 const searchEntities = vi.mocked(api.searchEntities);
@@ -35,6 +36,15 @@ const searchEntities = vi.mocked(api.searchEntities);
 const A = entityItem("a", "Asignación por zona", "2026-11-10T16:15:00+00:00");
 const B = entityItem("b", "Reunión con operaciones", "2026-11-10T15:00:00+00:00", { kind: "source", subtype: "meeting" });
 const C = entityItem("c", "Asignación manual", "2026-09-02T12:00:00+00:00", { occurred_day_only: true });
+
+/** What the server answers for an entity: itself in the middle and, if given, what it is connected with. */
+const graphAround = (center: Entity, others: Entity[] = []): Graph => ({
+  center: center.id, nodes: [center, ...others], truncated: false, depth: 2,
+  edges: others.map((o, i) => ({ id: `r${i}`, from: center.id, to: o.id, relation: "came_from", confirmation: "confirmed" })),
+});
+/** Any entity asked for answers as itself, with a title of its own. */
+const answerAs = (title: string, over: Partial<Entity> = {}) =>
+  async (id: string): Promise<Graph> => graphAround({ ...entity("x", title, "2026-11-10T16:15:00+00:00", over), id });
 
 const mount = () => render(<HistoryWidget id="w1" config={{}} />);
 const banner = () => document.querySelector(".hw-thread")?.textContent ?? "";
@@ -48,17 +58,20 @@ const pick = async (name: string | RegExp) => {
   await click("Resaltar hilo");
 };
 
+// The graph is loaded on demand; having it loaded already keeps the fake clock enough to show it.
+beforeAll(async () => { await import("./RelationsGraph"); }, 60_000);
+
 beforeEach(() => {
   vi.useFakeTimers();
   project.id = "p1";
-  for (const f of [fetchTimeline, fetchSummary, fetchThread, fetchConnections, fetchPeople, fetchDetail, searchEntities]) f.mockReset();
+  for (const f of [fetchTimeline, fetchSummary, fetchThread, fetchGraph, fetchPeople, fetchDetail, searchEntities]) f.mockReset();
   searchEntities.mockResolvedValue({ items: [entity("ana", "Ana Ruiz", null, { kind: "person" })], truncated: false });
   fetchDetail.mockResolvedValue(detail());
   fetchTimeline.mockResolvedValue(page([A, B, C]));
   fetchSummary.mockResolvedValue(summary());
   fetchPeople.mockResolvedValue([]);
   fetchThread.mockResolvedValue({ refs: ["entity:b"] });
-  fetchConnections.mockResolvedValue({ entity: entity("a", "Asignación por zona", "2026-11-10T16:15:00+00:00"), connections: [], truncated: false });
+  fetchGraph.mockImplementation(answerAs("Asignación por zona"));
 });
 
 afterEach(() => vi.useRealTimers());
@@ -88,7 +101,7 @@ describe("opening", () => {
     screen.getByPlaceholderText("Buscar una persona, un componente, una lección…");
     expect(searchEntities).toHaveBeenCalledWith("p1", "", null);
     screen.getByRole("button", { name: /Ana Ruiz/ });
-    expect(fetchConnections).not.toHaveBeenCalled();
+    expect(fetchGraph).not.toHaveBeenCalled();
     expect(screen.queryByPlaceholderText("Buscar decisiones, reuniones, commits…")).toBeNull(); // that box is the timeline's
   });
 });
@@ -155,8 +168,8 @@ describe("relations", () => {
     await flush();
     await pick(/Asignación por zona/);
     await click("Ver relaciones");
-    expect(fetchConnections).toHaveBeenCalledWith("entity:a");
-    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+    expect(fetchGraph).toHaveBeenCalledWith("entity:a", expect.any(Number));
+    expect(document.querySelector(".hw-crumb.current")?.textContent).toBe("Asignación por zona");
     expect(screen.getByRole("button", { name: "Relaciones" }).getAttribute("aria-pressed")).toBe("true");
 
     await click("← Atrás");
@@ -169,30 +182,25 @@ describe("relations", () => {
     await flush();
     await pick(/Asignación por zona/);
     await click("Relaciones");
-    expect(fetchConnections).toHaveBeenCalledWith("entity:a");
+    expect(fetchGraph).toHaveBeenCalledWith("entity:a", expect.any(Number));
   });
 
   it("do not restart the trail when the tab is clicked again (audit B11)", async () => {
     const other = entity("b", "Reunión con operaciones", "2026-11-10T15:00:00+00:00");
-    fetchConnections.mockImplementation(async id => ({
-      entity: id === "entity:b" ? other : entity("a", "Asignación por zona", "2026-11-10T16:15:00+00:00"),
-      connections: id === "entity:a"
-        ? [{ relation: "came_from", direction: "outgoing", confirmation: "confirmed", ref: other.id, other, commit: null }]
-        : [],
-      truncated: false,
-    }));
+    const first = entity("a", "Asignación por zona", "2026-11-10T16:15:00+00:00");
+    fetchGraph.mockImplementation(async id => (id === "entity:b" ? graphAround(other) : graphAround(first, [other])));
     mount();
     await flush();
     await pick(/Asignación por zona/);
     await click("Ver relaciones");
     fireEvent.click(screen.getByRole("button", { name: /Reunión con operaciones/ }));
-    await flush();
-    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Reunión con operaciones");
+    await click("Centrar aquí");
+    expect(document.querySelector(".hw-crumb.current")?.textContent).toBe("Reunión con operaciones");
 
     await click("Relaciones");
-    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Reunión con operaciones");
+    expect(document.querySelector(".hw-crumb.current")?.textContent).toBe("Reunión con operaciones");
     await click("← Atrás");
-    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+    expect(document.querySelector(".hw-crumb.current")?.textContent).toBe("Asignación por zona");
   });
 
   it("take the user to the item in the timeline, selected and in view (audit M10)", async () => {
@@ -253,14 +261,14 @@ describe("changing project", () => {
     await flush();
     await pick(/Asignación por zona/);
     await click("Ver relaciones");
-    expect(document.querySelector(".hw-center-title")).not.toBeNull();
+    expect(document.querySelector(".hw-crumb.current")).not.toBeNull();
 
     project.id = "p2";
     fetchTimeline.mockResolvedValue(page([entityItem("z", "Otra cosa", "2026-11-20T10:00:00+00:00")]));
     view.rerender(<HistoryWidget id="w1" config={{}} />);
     await flush();
     expect(document.querySelector(".hw-thread")).toBeNull();
-    expect(document.querySelector(".hw-center-title")).toBeNull();
+    expect(document.querySelector(".hw-crumb.current")).toBeNull();
     expect(screen.getByRole("button", { name: "Línea de tiempo" }).getAttribute("aria-pressed")).toBe("true");
     screen.getByText("Otra cosa");
     expect(screen.queryByText("Asignación por zona")).toBeNull();
@@ -285,7 +293,7 @@ describe("from a person's detail to the timeline", () => {
   it("shows everything of that person, with no selection left over", async () => {
     const ana = "entity:ana";
     // What is selected answers for itself; its detail says it is a person.
-    fetchConnections.mockImplementation(async id => ({ entity: { ...entity("p", "Algo de Ana", "2026-11-10T16:15:00+00:00"), id }, connections: [], truncated: false }));
+    fetchGraph.mockImplementation(answerAs("Algo de Ana"));
     fetchDetail.mockResolvedValue(detail({
       entity: { ...detail().entity, id: ana, kind: "person", title: "Ana Ruiz" },
       person: { emails: ["ana@x.co"], aliases: [], is_self: false },
@@ -311,12 +319,12 @@ describe("finding something to open", () => {
   const placeholder = "Buscar una persona, un componente, una lección…";
 
   it("opens what was found with its relations and its detail", async () => {
-    fetchConnections.mockImplementation(async id => ({ entity: { ...entity("x", "Ana Ruiz", null, { kind: "person" }), id }, connections: [], truncated: false }));
+    fetchGraph.mockImplementation(answerAs("Ana Ruiz", { kind: "person" }));
     mount();
     await flush();
     await click("Relaciones");
     await click(/Ana Ruiz/);
-    expect(fetchConnections).toHaveBeenCalledWith("entity:ana");
+    expect(fetchGraph).toHaveBeenCalledWith("entity:ana", expect.any(Number));
     expect(fetchDetail).toHaveBeenCalledWith("entity:ana");
     expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
   });
@@ -326,12 +334,12 @@ describe("finding something to open", () => {
     await flush();
     await pick(/Asignación por zona/);
     await click("Ver relaciones");
-    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+    expect(document.querySelector(".hw-crumb.current")?.textContent).toBe("Asignación por zona");
 
     await click("Buscar otra cosa");
     screen.getByPlaceholderText(placeholder);
     await click("Cancelar");
-    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+    expect(document.querySelector(".hw-crumb.current")?.textContent).toBe("Asignación por zona");
   });
 
   it("leaves the thing it came from one step back, so Atrás returns to it", async () => {
@@ -341,9 +349,9 @@ describe("finding something to open", () => {
     await click("Ver relaciones");
     await click("Buscar otra cosa");
     await click(/Ana Ruiz/);
-    expect(fetchConnections).toHaveBeenLastCalledWith("entity:ana");
+    expect(fetchGraph).toHaveBeenLastCalledWith("entity:ana", expect.any(Number));
     await click("← Atrás");
-    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+    expect(document.querySelector(".hw-crumb.current")?.textContent).toBe("Asignación por zona");
   });
 
   it("closes when the project changes, with nothing of the old search left", async () => {
@@ -370,7 +378,7 @@ describe("finding something to open", () => {
   });
 
   it("does not show a forgotten search when something is opened from the timeline afterwards", async () => {
-    fetchConnections.mockImplementation(async id => ({ entity: { ...entity("x", "Lo que se abre", "2026-11-10T16:15:00+00:00"), id }, connections: [], truncated: false }));
+    fetchGraph.mockImplementation(answerAs("Lo que se abre"));
     mount();
     await flush();
     await pick(/Asignación por zona/);
@@ -383,7 +391,7 @@ describe("finding something to open", () => {
     await pick(/Asignación manual/);
     await click("Ver relaciones");
     expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
-    expect(document.querySelector(".hw-center-title")).not.toBeNull();
+    expect(document.querySelector(".hw-crumb.current")).not.toBeNull();
   });
 
   it("shows what was open, not the search, when coming back to the tab", async () => {
@@ -397,6 +405,6 @@ describe("finding something to open", () => {
     await click("Quitar hilo");
     await click("Relaciones");
     expect(screen.queryByPlaceholderText(placeholder)).toBeNull();
-    expect(document.querySelector(".hw-center-title")?.textContent).toBe("Asignación por zona");
+    expect(document.querySelector(".hw-crumb.current")?.textContent).toBe("Asignación por zona");
   });
 });

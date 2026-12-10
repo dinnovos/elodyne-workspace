@@ -376,7 +376,6 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-.hw-status { font-size: 11px; border: 1px solid; border-radius: 999px; padding: 0 7px; }
 .hw-hint { font-size: 12px; color: var(--hw-hint); }
 .hw-expand {
   margin: 0 0 6px 33px;
@@ -396,18 +395,10 @@
 .hw-sha { font-family: var(--font-mono, monospace); color: var(--hw-sha); }
 .hw-empty { padding: 36px 16px; text-align: center; color: var(--text-muted); }
 
-/* Relations */
-.hw-relations { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 14px; }
+/* Breadcrumbs of the relations view, and the headings the detail and the filter menu use */
 .hw-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 2px 0 12px; font-size: 12.5px; }
 .hw-crumb { color: var(--text-muted); }
 .hw-crumb.current { color: var(--text-primary); }
-.hw-rel-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: center;
-  min-height: 340px;
-}
-.hw-col { display: flex; flex-direction: column; gap: 12px; }
 .hw-section-title {
   font-size: 11px;
   font-weight: 600;
@@ -415,60 +406,7 @@
   text-transform: uppercase;
   color: var(--text-muted);
 }
-.hw-col.right .hw-section-title, .hw-col.right .hw-group-label, .hw-col.right > .hw-muted { padding-left: 34px; }
-.hw-group { display: flex; flex-direction: column; gap: 6px; }
 .hw-group-label { font-size: 11.5px; color: var(--text-muted); }
-.hw-node-row { display: flex; align-items: center; }
-.hw-wire { width: 34px; height: 1px; flex-shrink: 0; background: var(--accent-border); }
-.hw-node {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  text-align: left;
-  padding: 7px 10px;
-  background: var(--bg-raised);
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-button.hw-node:hover { border-color: var(--accent-border); background: var(--bg-hover); }
-.hw-node.static { cursor: default; }
-.hw-node.inline { flex: 0 1 auto; }
-.hw-node.suggested { border-style: dashed; }
-.hw-node-title { font-size: 13px; color: var(--text-primary); }
-.hw-center {
-  padding: 16px;
-  border: 1px solid var(--accent-border);
-  border-radius: 12px;
-  background: var(--bg-raised);
-  box-shadow: 0 0 0 4px var(--accent-dim);
-}
-.hw-center-head { display: flex; align-items: center; gap: 8px; }
-.hw-center-head .hw-status { margin-left: auto; }
-.hw-center-title { margin: 8px 0 4px; font-size: 17px; font-weight: 600; line-height: 1.3; }
-.hw-center-why {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-subtle);
-  line-height: 1.5;
-}
-.hw-center-flag { margin-top: 10px; font-size: 12px; color: var(--hw-warn); }
-.hw-chain {
-  margin-top: 18px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--bg-raised);
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.hw-chain-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
 /* Detail of the entity in the middle */
 .hw-detail {
@@ -530,12 +468,6 @@ button.hw-node:hover { border-color: var(--accent-border); background: var(--bg-
 .hw-result-title { font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .hw-result-sub { margin-left: auto; font-size: 12px; text-align: right; flex-shrink: 1; min-width: 0; }
 
-/* Narrow widget: columns stack. */
-@container (max-width: 640px) {
-  .hw-rel-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .hw-wire { display: none; }
-  .hw-col.right .hw-section-title, .hw-col.right .hw-group-label, .hw-col.right > .hw-muted { padding-left: 0; }
-}
 .hw-root { container-type: inline-size; }
 .hw-root:focus { outline: none; }
 @container (max-width: 480px) {
@@ -551,7 +483,7 @@ button.hw-node:hover { border-color: var(--accent-border); background: var(--bg-
 @media (prefers-reduced-motion: reduce) {
   .hw-item.fresh { animation: none; background: rgba(78, 201, 176, 0.12); box-shadow: inset 2px 0 0 var(--success); }
   .hw-item { transition: none; }
-  .hw-feed, .hw-relations { scroll-behavior: auto; }
+  .hw-feed { scroll-behavior: auto; }
 }
 
 /* The modal of one item: what it is connected to, and the choice of terminal. */
@@ -620,6 +552,7 @@ button.hw-conn-item:focus-visible { outline: 2px solid var(--border-focus); outl
 /* What floats at the bottom of the scene: the dates (when open) over the bar of actions. */
 .hw-g-dock { position: absolute; z-index: 1; bottom: 10px; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100% - 20px); display: flex; flex-direction: column; gap: 6px; }
 .hw-g-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 5px; border-radius: 10px; }
+.hw-g-mode { display: flex; gap: 2px; }
 .hw-g-tour { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
 .hw-g-bar button, .hw-g-actions button {
   padding: 4px 11px; border: 1px solid var(--border-strong); border-radius: 6px;
@@ -667,6 +600,45 @@ button.hw-conn-item:focus-visible { outline: 2px solid var(--border-focus); outl
 .hw-g-time-sliders button:hover { background: var(--bg-hover); }
 .hw-g-time-sliders button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .hw-g-actions button.primary { border-color: transparent; background: var(--hw-on-accent-bg); color: var(--color-white); font-weight: 500; }
+
+/* The flat graph (SVG): colours come straight from the theme, shapes tell the kinds apart, the camera is dragged and zoomed. */
+.hw-g2d { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.hw-g2d.over-node { cursor: pointer; }
+.hw-g2d.dragging { cursor: grabbing; }
+.hw-g2d-labels { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.hw-g2d-labels .hw-g-label { position: absolute; left: 0; top: 0; }
+
+.hw-g2d .edge { stroke: var(--text-muted); stroke-width: 1; opacity: 0.55; vector-effect: non-scaling-stroke; transition: opacity 0.25s; }
+.hw-g2d .edge.doubtful { stroke-dasharray: 4 4; }
+.hw-g2d .edge.touch { stroke: var(--text-primary); stroke-width: 1.6; opacity: 1; stroke-dasharray: 5 7; animation: hw-g2d-flow 1s linear infinite; }
+.hw-g2d .edge.away { opacity: 0.2; }
+.hw-g2d .arrow { fill: var(--text-muted); opacity: 0.7; transition: opacity 0.25s; }
+.hw-g2d .arrow.touch { fill: var(--text-primary); opacity: 1; }
+.hw-g2d .arrow.away { opacity: 0.2; }
+.hw-g2d .edge.hidden, .hw-g2d .arrow.hidden { opacity: 0; }
+@keyframes hw-g2d-flow { to { stroke-dashoffset: -12; } }
+
+.hw-g2d .n { transition: opacity 0.25s; }
+.hw-g2d .n .hit { fill: transparent; }
+.hw-g2d .n .shape {
+  fill: var(--k, var(--hw-other)); stroke: var(--bg-void); stroke-width: 1.2; vector-effect: non-scaling-stroke;
+  transform-box: fill-box; transform-origin: center; transition: transform 0.2s;
+}
+.hw-g2d .n.hov .shape { transform: scale(1.15); }
+.hw-g2d .n.sel .shape { transform: scale(1.35); stroke: var(--text-primary); stroke-width: 2; }
+.hw-g2d .n.dim { opacity: 0.14; }
+.hw-g2d .n.hidden { opacity: 0; pointer-events: none; }
+.hw-g2d .ring, .hw-g2d .ripple { fill: none; vector-effect: non-scaling-stroke; transform-box: fill-box; transform-origin: center; pointer-events: none; }
+.hw-g2d .ring { stroke: var(--hw-review); stroke-width: 1.6; animation: hw-g2d-pulse 2.6s ease-in-out infinite; }
+.hw-g2d .ripple { stroke: var(--text-primary); stroke-width: 2; animation: hw-g2d-ripple 3.2s ease-out both; }
+@keyframes hw-g2d-pulse { 0%, 100% { opacity: 0.45; transform: scale(0.92); } 50% { opacity: 0.95; transform: scale(1.06); } }
+@keyframes hw-g2d-ripple { from { opacity: 0.95; transform: scale(1); } to { opacity: 0; transform: scale(5); } }
+@keyframes hw-g2d-ripple-still { from { opacity: 0.95; } to { opacity: 0; } }
+/* Reduced motion: the ring and the ripple stay put, and what flows along a relation does not. */
+.hw-g2d.reduced .ring { animation: none; opacity: 0.7; }
+.hw-g2d.reduced .ripple { transform: scale(2.5); animation-name: hw-g2d-ripple-still; }
+.hw-g2d.reduced .edge.touch { animation: none; stroke-dasharray: none; }
+.hw-g2d.reduced .n, .hw-g2d.reduced .n .shape, .hw-g2d.reduced .edge, .hw-g2d.reduced .arrow { transition: none; }
 
 /* The selected entity: under the scene when the widget is narrow, beside it when it is wide. */
 .hw-g-panel {
