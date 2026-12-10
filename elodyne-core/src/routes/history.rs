@@ -2,7 +2,8 @@
 //
 //   GET /api/v1/projects/{id}/timeline           dated entities and commits (grouped by person
 //                                                and day), newest first, one page at a time
-//   GET /api/v1/projects/{id}/timeline/summary   commits per week, milestones, undated entities
+//   GET /api/v1/projects/{id}/timeline/summary   per week: commits and saved things by kind; undated entities;
+//                                                what waits for someone
 //   GET /api/v1/thread?ref=entity:<id>           everything connected to one thing (or to
 //   GET /api/v1/thread?shas=<sha>,<sha>          a group of commits), up to three hops
 //   GET /api/v1/entities/{id}/connections        one entity and what it connects to
@@ -35,7 +36,7 @@ use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use elodyne_memory::activity_store::{MAX_ACTIVITY_LIMIT, MIN_SHA_PREFIX};
-use elodyne_memory::entity_store::MAX_TIMELINE_LIMIT;
+use elodyne_memory::entity_store::{MAX_KIND_TIMES, MAX_TIMELINE_LIMIT};
 use elodyne_memory::{ActivityEvent, ActivityFilter, Attention, Entity, MemoryError, Relation, RootRole, TimelineFilter};
 
 use crate::state::AppState;
@@ -44,8 +45,6 @@ use crate::state::AppState;
 pub(crate) const NOT_EVENTS: [&str; 3] = ["person", "component", "lesson"];
 /// Kinds that end a thread walk: everything touches them. (The graph's node shapes mirror this in `graph/shapes.ts`.)
 pub(crate) const HUB_KINDS: [&str; 2] = ["person", "component"];
-/// Kinds marked on the activity strip.
-const MILESTONE_KINDS: [&str; 4] = ["decision", "source", "error", "idea"];
 /// The pseudo-kind that asks for commits.
 const COMMITS: &str = "commits";
 const ENTITY_PAGE: usize = 100;
@@ -58,7 +57,6 @@ const MAX_THREAD_SHAS: usize = 50;
 const MAX_CONNECTIONS: usize = 200;
 const DEFAULT_WEEKS: i64 = 26;
 const UNDATED_LIMIT: usize = 100;
-const MILESTONE_LIMIT: usize = 500;
 
 pub(crate) fn error(status: StatusCode, msg: &dyn std::fmt::Display) -> Response {
     (status, Json(serde_json::json!({ "error": msg.to_string() }))).into_response()
@@ -537,40 +535,33 @@ pub async fn summary(State(state): State<AppState>, Path(id): Path<String>, Quer
         Ok(t) => t,
         Err(e) => return memory_error(&e),
     };
-    let mut counts = vec![0usize; usize::try_from(weeks).unwrap_or(0)];
+    let week_count = usize::try_from(weeks).unwrap_or(0);
+    let mut counts = vec![0usize; week_count];
     for t in &times {
-        if let Some(d) = parse_instant(t) {
-            let day = d.with_timezone(&tz).date_naive();
-            if let Ok(i) = usize::try_from((day - first_monday).num_days() / 7) {
-                if let Some(c) = counts.get_mut(i) { *c += 1; }
-            }
-        }
+        if let Some(c) = week_of(t, tz, first_monday, week_count).and_then(|i| counts.get_mut(i)) { *c += 1; }
     }
-    let week_list: Vec<serde_json::Value> = counts.iter().enumerate().map(|(i, n)| serde_json::json!({
-        "start": (first_monday + Duration::weeks(i64::try_from(i).unwrap_or(0))).to_string(),
-        "commits": n,
-    })).collect();
 
-    // Only the milestones the strip shows: the weeks it covers, newest first.
-    let milestones = match state.entities.timeline(TimelineFilter {
-        user_id: uid.clone(),
-        project_id: id.clone(),
-        from: Some(since),
-        kinds: Some(MILESTONE_KINDS.iter().map(|s| (*s).to_string()).collect()),
-        limit: Some(MILESTONE_LIMIT),
-        ..Default::default()
-    }).await {
-        Ok(v) => v,
+    // What was saved, by week and kind: the dots of the activity map.
+    let exclude: Vec<String> = NOT_EVENTS.iter().map(|s| (*s).to_string()).collect();
+    let saved = match state.entities.kind_times_since(uid, &id, &exclude, &since).await {
+        Ok(rows) => rows,
         Err(e) => return memory_error(&e),
     };
-    let milestones: Vec<serde_json::Value> = milestones.into_iter()
-        .map(|e| serde_json::json!({
-            "id": e.id, "kind": e.kind, "subtype": e.subtype, "title": e.title,
-            "occurred_at": e.occurred_at, "occurred_day_only": e.occurred_day_only,
-        }))
-        .collect();
+    if saved.len() >= MAX_KIND_TIMES {
+        tracing::warn!(project = %id, "more dated entities than the activity map counts: the oldest weeks may fall short");
+    }
+    let mut kinds_by_week: Vec<BTreeMap<String, usize>> = vec![BTreeMap::new(); week_count];
+    for (kind, at) in saved {
+        if let Some(week) = week_of(&at, tz, first_monday, week_count).and_then(|i| kinds_by_week.get_mut(i)) {
+            *week.entry(kind).or_insert(0) += 1;
+        }
+    }
+    let week_list: Vec<serde_json::Value> = counts.iter().zip(&kinds_by_week).enumerate().map(|(i, (n, kinds))| serde_json::json!({
+        "start": (first_monday + Duration::weeks(i64::try_from(i).unwrap_or(0))).to_string(),
+        "commits": n,
+        "kinds": kinds,
+    })).collect();
 
-    let exclude: Vec<String> = NOT_EVENTS.iter().map(|s| (*s).to_string()).collect();
     let undated = match state.entities.undated(uid, &id, &exclude, UNDATED_LIMIT).await {
         Ok(v) => v.into_iter().map(light).collect::<Vec<_>>(),
         Err(e) => return memory_error(&e),
@@ -579,7 +570,17 @@ pub async fn summary(State(state): State<AppState>, Path(id): Path<String>, Quer
         Ok(c) => c,
         Err(e) => return memory_error(&e),
     };
-    Json(serde_json::json!({ "weeks": week_list, "milestones": milestones, "undated": undated, "attention": attention })).into_response()
+    Json(serde_json::json!({ "weeks": week_list, "undated": undated, "attention": attention })).into_response()
+}
+
+/// Which of the `weeks` weeks, counted from `first_monday`, the viewer's calendar day of an instant falls in.
+fn week_of(instant: &str, tz: FixedOffset, first_monday: NaiveDate, weeks: usize) -> Option<usize> {
+    let day = parse_instant(instant)?.with_timezone(&tz).date_naive();
+    let days = (day - first_monday).num_days();
+    if days < 0 {
+        return None;
+    }
+    usize::try_from(days / 7).ok().filter(|i| *i < weeks)
 }
 
 fn week_start(day: NaiveDate) -> NaiveDate {
@@ -971,6 +972,19 @@ mod tests {
 
     fn full_entities(at: &str) -> Vec<Entity> {
         (0..ENTITY_PAGE).map(|_| entity(at)).collect()
+    }
+
+    #[test]
+    fn an_instant_falls_in_the_week_of_the_viewers_day() {
+        let monday = NaiveDate::from_ymd_opt(2026, 11, 2).unwrap();
+        let bogota = FixedOffset::west_opt(5 * 3600).unwrap();
+        assert_eq!(week_of("2026-11-02T12:00:00+00:00", bogota, monday, 4), Some(0));
+        assert_eq!(week_of("2026-11-09T04:59:00+00:00", bogota, monday, 4), Some(0), "still Sunday night in Bogota");
+        assert_eq!(week_of("2026-11-09T05:00:00+00:00", bogota, monday, 4), Some(1));
+        assert_eq!(week_of("2026-11-29T12:00:00+00:00", bogota, monday, 4), Some(3));
+        assert_eq!(week_of("2026-11-30T12:00:00+00:00", bogota, monday, 4), None, "after the last week");
+        assert_eq!(week_of("2026-10-31T12:00:00+00:00", bogota, monday, 4), None, "before the first week, even by less than a week");
+        assert_eq!(week_of("not an instant", bogota, monday, 4), None);
     }
 
     #[test]

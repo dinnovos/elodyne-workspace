@@ -36,6 +36,8 @@ pub const MAX_LIST_LIMIT: usize = 200;
 pub const MAX_BROWSE: usize = 2000;
 /// Largest page of `timeline` and `undated`.
 pub const MAX_TIMELINE_LIMIT: usize = 2000;
+/// Most rows `kind_times_since` reads: enough for years of a busy project, and a bound on the answer.
+pub const MAX_KIND_TIMES: usize = 20_000;
 /// Kinds that wait for someone until they are attended to.
 pub const OPEN_KINDS: [&str; 4] = ["task", "error", "question", "requirement"];
 /// States (the free `state` field) that say a thing is still open.
@@ -986,6 +988,31 @@ impl EntityStore {
         })
     }
 
+    /// The kind and the date of each dated entity of a project at or after `from`, with no page
+    /// limit (up to `MAX_KIND_TIMES`): only those two are read, for activity charts. The caller
+    /// can tell the answer was cut when it has exactly `MAX_KIND_TIMES` rows.
+    pub async fn kind_times_since(
+        &self, user_id: &str, project_id: &str, exclude_kinds: &[String], from: &str,
+    ) -> Result<Vec<(String, String)>, MemoryError> {
+        #[derive(Deserialize)]
+        struct Row { kind: String, occurred_at: SurrealDatetime }
+        let from = normalize_instant("from", from)?;
+        let mut res = self.db
+            .query(format!(
+                "SELECT kind, occurred_at FROM entity WHERE user_id = $uid AND project_id = $pid
+                   AND occurred_at != NONE AND occurred_at >= <datetime> $from
+                   AND status != 'archived' AND kind NOT IN $exclude LIMIT {MAX_KIND_TIMES}"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("pid", project_id.to_string()))
+            .bind(("from", from))
+            .bind(("exclude", exclude_kinds.to_vec()))
+            .await
+            .map_err(|e| storage("kind times failed", e))?;
+        let rows: Vec<Row> = res.take(0).map_err(|e| storage("kind times deserialize", e))?;
+        Ok(rows.into_iter().map(|r| (r.kind, r.occurred_at.0.to_rfc3339())).collect())
+    }
+
     /// A project's entities whose date is unknown, newest saved first.
     pub async fn undated(&self, user_id: &str, project_id: &str, exclude_kinds: &[String], limit: usize) -> Result<Vec<Entity>, MemoryError> {
         let limit = limit.clamp(1, MAX_TIMELINE_LIMIT);
@@ -1401,6 +1428,28 @@ mod tests {
         let mut t: Vec<&str> = found.iter().map(|e| e.title.as_str()).collect();
         t.sort_unstable();
         t
+    }
+
+    #[tokio::test]
+    async fn kind_times_are_the_dated_unarchived_things_from_a_date_on() {
+        let (_d, s) = store().await;
+        save_at(&s, "decision", "Old decision", Some("2026-01-05")).await;
+        save_at(&s, "decision", "Recent decision", Some("2026-11-10")).await;
+        save_at(&s, "error", "Recent error", Some("2026-11-11T09:30:00+00:00")).await;
+        save_at(&s, "person", "A person", Some("2026-11-12")).await;
+        save_at(&s, "idea", "Undated idea", None).await;
+        let archived = save_at(&s, "task", "Archived task", Some("2026-11-13")).await;
+        s.update(UID, &archived.id, EntityPatch { status: Some("archived".into()), ..Default::default() }).await.unwrap();
+
+        let exclude = timeline_filter().exclude_kinds;
+        let mut found = s.kind_times_since(UID, PID, &exclude, "2026-11-01").await.unwrap();
+        found.sort();
+        let kinds: Vec<&str> = found.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(kinds, ["decision", "error"]);
+        assert!(found[0].1.starts_with("2026-11-10"), "an RFC 3339 instant: {}", found[0].1);
+
+        let bad = s.kind_times_since(UID, PID, &exclude, "last month").await;
+        assert!(matches!(bad, Err(MemoryError::Invalid(_))));
     }
 
     #[tokio::test]
