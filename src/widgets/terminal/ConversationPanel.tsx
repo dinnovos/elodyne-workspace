@@ -6,17 +6,19 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { SavedCards } from "./SavedCards";
 import { ConversationReader } from "./ConversationReader";
+import { DocumentsTab } from "./DocumentsTab";
 import type { TerminalConversation } from "./useTerminalConversation";
 import type { Retake } from "./retake";
 import type { JumpTarget } from "./originJump";
 import "../semantic-colors.css";
 import "../conversations/ConversationsWidget.css";
 
-type Tab = "saved" | "conversation";
+type Tab = "saved" | "conversation" | "documents";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "saved", label: "Lo guardado" },
   { id: "conversation", label: "Conversación" },
+  { id: "documents", label: "Documentos" },
 ];
 
 export function ConversationPanel({ conversation, projectId, width, retake }: {
@@ -29,7 +31,7 @@ export function ConversationPanel({ conversation, projectId, width, retake }: {
   const [jump, setJump] = useState<JumpTarget | null>(null);
   const base = useId();
   const strip = useRef<HTMLDivElement>(null);
-  // The conversation is only read from a project's copy of it.
+  // The conversation is only read from a project's copy of it, and documents are the project's.
   const tabs = projectId ? TABS : TABS.slice(0, 1);
   const shown = tabs.some(t => t.id === tab) ? tab : tabs[0].id;
   // A jump the reader never took (it was still loading) must not fire when the tab is opened later.
@@ -75,12 +77,12 @@ export function ConversationPanel({ conversation, projectId, width, retake }: {
         ))}
       </div>
       <div className="tb-pane" role="tabpanel" id={paneId} aria-labelledby={tabId(shown)}>
-        {shown === "saved"
-          ? <SavedCards entityId={conversation.entity_id} retake={retake} onSeeOrigin={projectId ? seeOrigin : undefined} />
-          : projectId && (
-            <ConversationReader projectId={projectId} conversation={conversation} focusSearch={searchAsked}
-              jumpTo={jump} onJumpHandled={() => setJump(null)} />
-          )}
+        {shown === "saved" && <SavedCards entityId={conversation.entity_id} retake={retake} onSeeOrigin={projectId ? seeOrigin : undefined} />}
+        {shown === "conversation" && projectId && (
+          <ConversationReader projectId={projectId} conversation={conversation} focusSearch={searchAsked}
+            jumpTo={jump} onJumpHandled={() => setJump(null)} />
+        )}
+        {shown === "documents" && projectId && <DocumentsTab projectId={projectId} conversationId={conversation.entity_id} />}
       </div>
     </aside>
   );

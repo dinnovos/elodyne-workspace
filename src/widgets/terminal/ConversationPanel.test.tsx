@@ -83,7 +83,11 @@ describe("the tabs of the side panel", () => {
     expect(document.activeElement).toBe(chat);
     screen.getByLabelText("Buscar en la conversación");
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(chat.id);
+    const documents = screen.getByRole("tab", { name: "Documentos" });
     fireEvent.keyDown(chat, { key: "ArrowRight" });
+    expect(documents.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(documents.id);
+    fireEvent.keyDown(documents, { key: "ArrowRight" });
     expect(saved.getAttribute("aria-selected")).toBe("true");
     fireEvent.click(chat);
     expect(chat.getAttribute("aria-selected")).toBe("true");
@@ -104,6 +108,7 @@ describe("the tabs of the side panel", () => {
     render(<ConversationPanel width={360} projectId={null} conversation={conversation} />);
     await flush();
     expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(screen.queryByRole("tab", { name: "Documentos" })).toBeNull();
     vi.useRealTimers();
   });
 });

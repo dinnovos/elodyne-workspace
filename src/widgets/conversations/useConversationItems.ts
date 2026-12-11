@@ -1,20 +1,22 @@
-// What came out of one conversation (what points to it with `came_from`), read when the
-// conversation changes and again, shortly after, whenever the memory does.
+// What points to one conversation with a relation (`came_from`: what came out of it; `used_in`: the
+// documents used in it), read when the conversation changes and again, shortly after, whenever the memory does.
 
 import { useEffect, useState } from "react";
 import { fetchConnections, type Entity } from "../history/api";
 
 const REFRESH_MS = 800;
 
-/** The things that point to the conversation with `came_from`, in the order the server gives them. */
-function cameFrom(entities: { relation: string; direction: string; other: Entity | null }[]): Entity[] {
+export const CAME_FROM = "came_from";
+
+/** The things that point to the conversation with `relation`, in the order the server gives them. */
+function pointingWith(relation: string, entities: { relation: string; direction: string; other: Entity | null }[]): Entity[] {
   return entities
-    .filter(c => c.relation === "came_from" && c.direction === "incoming" && c.other)
+    .filter(c => c.relation === relation && c.direction === "incoming" && c.other)
     .map(c => c.other as Entity);
 }
 
 /** `withArchived`: also what was archived, for a view that lets the person bring it back. */
-export function useConversationItems(entityId: string, withArchived = false): { items: Entity[] | null; truncated: boolean; error: string | null } {
+export function useConversationItems(entityId: string, withArchived = false, relation = CAME_FROM): { items: Entity[] | null; truncated: boolean; error: string | null } {
   const [items, setItems] = useState<Entity[] | null>(null);
   /** The server only sends the most recent connections; older ones are left out. */
   const [truncated, setTruncated] = useState(false);
@@ -30,7 +32,7 @@ export function useConversationItems(entityId: string, withArchived = false): { 
     const load = () => {
       const mine = ++sequence;
       fetchConnections(entityId, withArchived)
-        .then(d => { if (alive && mine === sequence) { setItems(cameFrom(d.connections)); setTruncated(d.truncated); setError(null); } })
+        .then(d => { if (alive && mine === sequence) { setItems(pointingWith(relation, d.connections)); setTruncated(d.truncated); setError(null); } })
         .catch(e => { if (alive && mine === sequence) setError(e instanceof Error ? e.message : String(e)); });
     };
     load();
@@ -46,7 +48,7 @@ export function useConversationItems(entityId: string, withArchived = false): { 
       window.clearTimeout(timer);
       window.removeEventListener("elodyne:data-changed", onChange);
     };
-  }, [entityId, withArchived]);
+  }, [entityId, withArchived, relation]);
 
   return { items, truncated, error };
 }

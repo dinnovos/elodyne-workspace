@@ -138,6 +138,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/entities/{id}",            axum::routing::patch(entities::update).delete(entities::delete))
         .route("/api/v1/entities/{id}/connections", get(history::connections))
         .route("/api/v1/entities/{id}/graph",       get(graph::neighbourhood))
+        .route("/api/v1/entities/{id}/used-in/{conversation}", axum::routing::put(routes::sources::link_to_conversation).delete(routes::sources::unlink_from_conversation))
         .route("/api/v1/projects/{id}/entities",   get(history::search))
         .route("/api/v1/projects/{id}/sources",    get(routes::sources::list).post(routes::sources::upload).layer(DefaultBodyLimit::max(source_limit)))
         .route("/api/v1/entities/{id}/detail",     get(history::detail))

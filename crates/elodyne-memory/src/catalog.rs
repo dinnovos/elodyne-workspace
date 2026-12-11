@@ -57,6 +57,7 @@ const BUILTIN_ENTITY_TYPES: &[(&str, Option<&str>, &str)] = &[
 const BUILTIN_RELATION_TYPES: &[(&str, &str, &str, &[&str])] = &[
     ("came_from", "origin_of", "The thing came out of this source (a meeting, a document).",
         &["decision>source", "requirement>source", "task>source", "error>source", "idea>source", "question>source", "lesson>source"]),
+    ("used_in", "used", "The document was used in this conversation with an agent.", &["source>source"]),
     ("took_part_in", "had_participant", "The person took part in this source.", &["person>source"]),
     ("requested_by", "requested", "The requirement was asked for by this person.", &["requirement>person"]),
     ("decided_by", "decided", "The decision was taken by this person.", &["decision>person"]),

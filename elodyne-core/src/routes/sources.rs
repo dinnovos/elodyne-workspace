@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 
-use elodyne_memory::{find_code_marker, Confirmation, CreateOutcome, NewEntity, RootRole, MAX_TITLE_LEN};
+use elodyne_memory::{find_code_marker, Confirmation, CreateOutcome, Entity, NewEntity, NewRelation, RootRole, MAX_TITLE_LEN};
 
 use crate::routes::canvas::broadcast_data_changed;
 use crate::routes::history::{error, internal, light, memory_error};
@@ -197,6 +197,85 @@ pub async fn list(State(state): State<AppState>, Path(project_id): Path<String>)
     Json(serde_json::json!({ "sources": items, "max_bytes": state.sources.max_bytes() })).into_response()
 }
 
+/// The relation that says a document was used in a conversation.
+const USED_IN: &str = "used_in";
+
+/// The document and the conversation a link names, checked: a document is a source that is not
+/// a conversation, and both belong to the same project.
+async fn document_and_conversation(state: &AppState, document: &str, conversation: &str) -> Result<(Entity, Entity), Response> {
+    let uid = &state.user_id;
+    let read = |what: &'static str, found: Result<Option<Entity>, elodyne_memory::MemoryError>| match found {
+        Ok(Some(entity)) => Ok(entity),
+        Ok(None) => Err(error(StatusCode::NOT_FOUND, &format!("{what} no existe"))),
+        Err(e) => Err(memory_error(&e)),
+    };
+    let document = read("el documento", state.entities.get(uid, document).await)?;
+    let conversation = read("la conversación", state.entities.get(uid, conversation).await)?;
+    if document.kind != "source" || document.subtype.as_deref() == Some("conversation") {
+        return Err(error(StatusCode::BAD_REQUEST, &"eso no es un documento: solo se enlazan fuentes que no son conversaciones"));
+    }
+    if conversation.kind != "source" || conversation.subtype.as_deref() != Some("conversation") {
+        return Err(error(StatusCode::BAD_REQUEST, &"eso no es una conversación"));
+    }
+    if document.project_id != conversation.project_id {
+        return Err(error(StatusCode::BAD_REQUEST, &"el documento y la conversación son de proyectos distintos"));
+    }
+    Ok((document, conversation))
+}
+
+/// PUT /api/v1/entities/{id}/used-in/{conversation} — says a document was used in a conversation.
+/// Saying it twice changes nothing.
+pub async fn link_to_conversation(State(state): State<AppState>, Path((id, conversation)): Path<(String, String)>) -> Response {
+    let (document, conversation) = match document_and_conversation(&state, &id, &conversation).await {
+        Ok(pair) => pair,
+        Err(response) => return response,
+    };
+    let relation = NewRelation {
+        user_id: state.user_id.clone(),
+        from: document.id.clone(),
+        to: conversation.id.clone(),
+        relation: USED_IN.to_string(),
+        asserted_by: "user".to_string(),
+        asserted_by_name: None,
+        confirmation: Confirmation::Confirmed,
+        note: None,
+    };
+    match state.entities.add_relation(relation).await {
+        Ok((_, created)) => {
+            if created {
+                broadcast_data_changed(&state.canvas_channel, "memory");
+            }
+            Json(serde_json::json!({ "created": created })).into_response()
+        }
+        Err(e) => memory_error(&e),
+    }
+}
+
+/// DELETE /api/v1/entities/{id}/used-in/{conversation} — takes the link away; the document stays.
+pub async fn unlink_from_conversation(State(state): State<AppState>, Path((id, conversation)): Path<(String, String)>) -> Response {
+    let (document, conversation) = match document_and_conversation(&state, &id, &conversation).await {
+        Ok(pair) => pair,
+        Err(response) => return response,
+    };
+    let uid = &state.user_id;
+    let relations = match state.entities.relations_of(uid, &document.id).await {
+        Ok(relations) => relations,
+        Err(e) => return memory_error(&e),
+    };
+    let target = conversation.id.as_str();
+    let mut removed = false;
+    for relation in relations.iter().filter(|r| r.relation == USED_IN && r.to_ref == target) {
+        match state.entities.remove_relation(uid, &relation.id).await {
+            Ok(done) => removed |= done,
+            Err(e) => return memory_error(&e),
+        }
+    }
+    if removed {
+        broadcast_data_changed(&state.canvas_channel, "memory");
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
 async fn remove_copy(path: &std::path::Path) {
     if let Err(e) = tokio::fs::remove_file(path).await {
         tracing::warn!(error = %e, "could not remove the copy of a source that was not saved");
@@ -247,6 +326,80 @@ mod tests {
 
     fn files_in(folder: &std::path::Path) -> usize {
         std::fs::read_dir(folder).unwrap().count()
+    }
+
+    async fn make_source(w: &World, project: Option<&str>, subtype: &str, title: &str) -> String {
+        let new = NewEntity {
+            user_id: w.state.user_id.clone(), project_id: project.map(str::to_string), kind: "source".into(),
+            subtype: Some(subtype.into()), title: title.into(), summary: String::new(), content: None, status: None,
+            confirmation: Confirmation::Confirmed, occurred_at: None, origin: serde_json::json!({ "kind": "app" }),
+            fields: serde_json::json!({}), created_by: "user".into(), created_by_name: None, agent_context: None,
+        };
+        match w.state.entities.create(new, false).await.unwrap() {
+            CreateOutcome::Created(e) => e.id,
+            other => panic!("expected a new entity, got {other:?}"),
+        }
+    }
+
+    async fn status_of_response(response: Response) -> StatusCode {
+        response.status()
+    }
+
+    async fn used_in_of(w: &World, document: &str) -> usize {
+        let relations = w.state.entities.relations_of(&w.state.user_id, document).await.unwrap();
+        relations.iter().filter(|r| r.relation == USED_IN).count()
+    }
+
+    #[tokio::test]
+    async fn a_document_is_linked_to_a_conversation_once_and_can_be_unlinked() {
+        let w = world().await;
+        let doc = make_source(&w, Some(&w.project), "meeting", "Acta").await;
+        let chat = make_source(&w, Some(&w.project), "conversation", "Sesión").await;
+        let path = || Path((doc.clone(), chat.clone()));
+
+        let first = link_to_conversation(State(w.state.clone()), path()).await;
+        assert_eq!(status_of_response(first).await, StatusCode::OK);
+        let again = link_to_conversation(State(w.state.clone()), path()).await;
+        assert_eq!(status_of_response(again).await, StatusCode::OK);
+        assert_eq!(used_in_of(&w, &doc).await, 1, "saying it twice is one link");
+
+        let gone = unlink_from_conversation(State(w.state.clone()), path()).await;
+        assert_eq!(status_of_response(gone).await, StatusCode::NO_CONTENT);
+        assert_eq!(used_in_of(&w, &doc).await, 0);
+        let stays = w.state.entities.get(&w.state.user_id, &doc).await.unwrap();
+        assert!(stays.is_some(), "the document is not deleted");
+        let twice = unlink_from_conversation(State(w.state.clone()), path()).await;
+        assert_eq!(status_of_response(twice).await, StatusCode::NO_CONTENT, "unlinking what is not linked is fine");
+    }
+
+    #[tokio::test]
+    async fn only_a_document_can_be_linked_to_a_conversation_of_its_own_project() {
+        let w = world().await;
+        let other = w.state.projects.create(NewProject {
+            user_id: w.state.user_id.clone(), name: "Otro".into(), color: None, path: None,
+            description: None, stack: None, conventions: None,
+        }).await.unwrap().id;
+        let doc = make_source(&w, Some(&w.project), "meeting", "Acta").await;
+        let chat = make_source(&w, Some(&w.project), "conversation", "Sesión").await;
+        let other_chat = make_source(&w, Some(&other), "conversation", "Sesión ajena").await;
+        let second_chat = make_source(&w, Some(&w.project), "conversation", "Otra sesión").await;
+        let task = {
+            let new = NewEntity {
+                user_id: w.state.user_id.clone(), project_id: Some(w.project.clone()), kind: "task".into(), subtype: None,
+                title: "Hacer algo".into(), summary: String::new(), content: None, status: None,
+                confirmation: Confirmation::Confirmed, occurred_at: None, origin: serde_json::json!({ "kind": "app" }),
+                fields: serde_json::json!({}), created_by: "user".into(), created_by_name: None, agent_context: None,
+            };
+            match w.state.entities.create(new, false).await.unwrap() { CreateOutcome::Created(e) => e.id, other => panic!("expected a new entity, got {other:?}") }
+        };
+        let link = |d: &str, c: &str| link_to_conversation(State(w.state.clone()), Path((d.to_string(), c.to_string())));
+
+        assert_eq!(status_of_response(link(&doc, &other_chat).await).await, StatusCode::BAD_REQUEST, "another project");
+        assert_eq!(status_of_response(link(&second_chat, &chat).await).await, StatusCode::BAD_REQUEST, "a conversation is not a document");
+        assert_eq!(status_of_response(link(&task, &chat).await).await, StatusCode::BAD_REQUEST, "a task is not a document");
+        assert_eq!(status_of_response(link(&doc, &doc).await).await, StatusCode::BAD_REQUEST, "a document is not a conversation");
+        assert_eq!(status_of_response(link(&doc, "entity:00000000-0000-0000-0000-000000000000").await).await, StatusCode::NOT_FOUND);
+        assert_eq!(used_in_of(&w, &doc).await, 0, "nothing was linked by the refused calls");
     }
 
     #[test]
