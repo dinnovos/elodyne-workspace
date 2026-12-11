@@ -55,6 +55,8 @@ export function useSourceIntake(options: {
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<UploadResult[]>([]);
   const alive = useRef(true);
+  // `busy` is state, so two drops in the same moment would both read it as false: this one flips at once.
+  const running = useRef(false);
   const latest = useRef({ afterSaved, onDone });
   latest.current = { afterSaved, onDone };
 
@@ -66,8 +68,13 @@ export function useSourceIntake(options: {
   // Another project is another list: nothing stays from the last one.
   useEffect(() => { setResults([]); }, [projectId]);
 
-  const saveOne = async (project: string, root: string, file: File): Promise<UploadResult> => {
-    const after = latest.current.afterSaved;
+  /** `after` is the one the batch started with: a conversation changed halfway must not take the rest of the files. */
+  const saveOne = async (
+    project: string,
+    root: string,
+    file: File,
+    after: ((source: Entity) => Promise<unknown>) | undefined,
+  ): Promise<UploadResult> => {
     try {
       const saved = await uploadSource(project, root, file, subtype);
       await after?.(saved.entity);
@@ -86,13 +93,19 @@ export function useSourceIntake(options: {
 
   /** `earlier`: files that could not even be read (desktop drops), told together with the rest. */
   const upload = async (picked: File[], earlier: UploadResult[] = []) => {
-    if (!projectId || !rootId || busy || (picked.length === 0 && earlier.length === 0)) return;
+    if (!projectId || !rootId || running.current || (picked.length === 0 && earlier.length === 0)) return;
+    running.current = true;
     setBusy(true);
     setResults([]);
+    const after = latest.current.afterSaved;
     const done: UploadResult[] = [...earlier];
-    for (const file of picked.slice(0, MAX_FILES_AT_ONCE)) {
-      const problem = checkFile(file, maxBytes);
-      done.push(problem ? { name: file.name, error: problem } : await saveOne(projectId, rootId, file));
+    try {
+      for (const file of picked.slice(0, MAX_FILES_AT_ONCE)) {
+        const problem = checkFile(file, maxBytes);
+        done.push(problem ? { name: file.name, error: problem } : await saveOne(projectId, rootId, file, after));
+      }
+    } finally {
+      running.current = false;
     }
     if (picked.length > MAX_FILES_AT_ONCE) done.push(tooMany(picked.length - MAX_FILES_AT_ONCE));
     if (!alive.current) return;

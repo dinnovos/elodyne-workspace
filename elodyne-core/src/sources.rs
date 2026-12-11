@@ -13,6 +13,7 @@
 // - Size comes from `ELODYNE_MAX_SOURCE_BYTES`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
@@ -94,6 +95,9 @@ pub struct SavedSource {
 #[derive(Debug, Clone)]
 pub struct Sources {
     max_bytes: usize,
+    /// Held from "is this text already a source?" until the new one is saved, so two uploads of the same text
+    /// that arrive together cannot both pass the check.
+    intake_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Sources {
@@ -103,11 +107,16 @@ impl Sources {
 
     /// `max_bytes` is held to what an entity of this kind can store, so a text that was accepted always fits.
     pub fn new(max_bytes: usize) -> Self {
-        Self { max_bytes: max_bytes.min(elodyne_memory::MAX_SOURCE_CONTENT_LEN) }
+        Self { max_bytes: max_bytes.min(elodyne_memory::MAX_SOURCE_CONTENT_LEN), intake_lock: Arc::new(tokio::sync::Mutex::new(())) }
     }
 
     pub fn max_bytes(&self) -> usize {
         self.max_bytes
+    }
+
+    /// One text at a time goes through "check for a duplicate, copy, save". The guard is released on drop.
+    pub async fn lock_intake(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        Arc::clone(&self.intake_lock).lock_owned().await
     }
 
     /// Checks `bytes` and the name the client gave it. Touches no disk.

@@ -108,6 +108,7 @@ pub async fn upload(
         Ok(prepared) => prepared,
         Err(e) => return source_error(&e),
     };
+    let _one_at_a_time = state.sources.lock_intake().await;
     match state.entities.find_source_by_hash(&state.user_id, &project_id, &prepared.hash).await {
         Ok(Some(existing)) => {
             return (
@@ -449,6 +450,20 @@ mod tests {
         let (status, _) = drop_file(&w, query("reuniones", "acta.md"), "# Acta\ncambió algo".as_bytes()).await;
         assert_eq!(status, StatusCode::CREATED, "other text under the same name is a new file");
         assert_eq!(files_in(&w.folder), 2);
+    }
+
+    #[tokio::test]
+    async fn the_same_text_arriving_twice_at_once_makes_one_source() {
+        let w = world().await;
+        let text: &'static [u8] = b"# Acta\nllega dos veces";
+        let (a, b) = tokio::join!(
+            drop_file(&w, query("reuniones", "uno.md"), text),
+            drop_file(&w, query("reuniones", "dos.md"), text),
+        );
+        let mut statuses = [a.0, b.0];
+        statuses.sort();
+        assert_eq!(statuses, [StatusCode::CREATED, StatusCode::CONFLICT], "{a:?} {b:?}");
+        assert_eq!(files_in(&w.folder), 1);
     }
 
     #[tokio::test]
