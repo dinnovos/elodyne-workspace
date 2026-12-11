@@ -581,6 +581,7 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .dc-add:hover:not(:disabled), .dc-action:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
 .dc-add:focus-visible, .dc-action:focus-visible, .dc-search:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .dc-action:disabled { opacity: 0.5; cursor: default; }
+.dc-intake { display: flex; flex-direction: column; gap: 8px; }
 .dc-picker { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-surface); }
 .dc-label { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--text-secondary); }
 .dc-search { padding: 5px 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-void); color: var(--text-primary); font: inherit; font-size: 12px; }
@@ -591,4 +592,6 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .dc-text { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .dc-title { font-size: 12.5px; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dc-meta { font-size: 10.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.dc-note { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.dc-row--drag { cursor: grab; }
 .dc-empty { margin: 0; font-size: 12px; color: var(--text-muted); line-height: 1.45; }

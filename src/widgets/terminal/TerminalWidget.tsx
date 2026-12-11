@@ -7,7 +7,7 @@ import { SelectionToolbar } from "./SelectionToolbar";
 import { DragGhost } from "./DragGhost";
 import { EntityDragGhost } from "./EntityDragGhost";
 import { useEntityDrag } from "./useEntityDrag";
-import { retakePrompt, type Retake } from "./retake";
+import { readPrompt, retakePrompt, type Retake } from "./retake";
 import { ConversationPanel } from "./ConversationPanel";
 import { useTerminalConversation } from "./useTerminalConversation";
 import { useAttachments } from "./useAttachments";
@@ -49,7 +49,11 @@ export function TerminalWidget({ id, config }: WidgetProps) {
   // A saved item dragged from the side panel onto the terminal, or typed there by a button.
   const entityDrag = useEntityDrag(containerRef);
   const retake = useMemo<Retake>(
-    () => ({ send: entity => typeText(retakePrompt(entity)), beginDrag: entityDrag.begin }),
+    () => ({
+      send: entity => typeText(retakePrompt(entity)),
+      sendDocument: entity => typeText(readPrompt(entity)),
+      beginDrag: entityDrag.begin,
+    }),
     [typeText, entityDrag.begin],
   );
   // Other widgets (History) can type at this prompt while it is on screen.

@@ -82,7 +82,7 @@ export function ConversationPanel({ conversation, projectId, width, retake }: {
           <ConversationReader projectId={projectId} conversation={conversation} focusSearch={searchAsked}
             jumpTo={jump} onJumpHandled={() => setJump(null)} />
         )}
-        {shown === "documents" && projectId && <DocumentsTab projectId={projectId} conversationId={conversation.entity_id} />}
+        {shown === "documents" && projectId && <DocumentsTab projectId={projectId} conversationId={conversation.entity_id} retake={retake} />}
       </div>
     </aside>
   );

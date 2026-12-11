@@ -4,7 +4,8 @@ export { SERVER_URL };
 
 /** A failed answer, with the status so a caller can word it for the person. */
 export class HttpError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** `body`: what the server sent with the error, when it was JSON (e.g. the existing item of a 409). */
+  constructor(message: string, readonly status: number, readonly body?: unknown) {
     super(message);
     this.name = "HttpError";
   }
@@ -13,11 +14,13 @@ export class HttpError extends Error {
 async function throwIfError(res: Response): Promise<void> {
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
+    let body: unknown;
     try {
-      const body = await res.json() as { error?: string };
-      if (body.error) msg = body.error;
+      body = await res.json();
+      const error = (body as { error?: unknown } | null)?.error;
+      if (typeof error === "string" && error) msg = error;
     } catch { /* ignore parse errors */ }
-    throw new HttpError(msg, res.status);
+    throw new HttpError(msg, res.status, body);
   }
 }
 

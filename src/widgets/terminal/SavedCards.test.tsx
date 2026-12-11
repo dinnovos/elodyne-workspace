@@ -272,7 +272,7 @@ describe("closing what was saved", () => {
 
 describe("taking an item up in Claude", () => {
   function retakeOf(typed = true) {
-    return { send: vi.fn().mockReturnValue(typed), beginDrag: vi.fn() };
+    return { send: vi.fn().mockReturnValue(typed), sendDocument: vi.fn().mockReturnValue(typed), beginDrag: vi.fn() };
   }
   async function show(retake: ReturnType<typeof retakeOf> | undefined) {
     render(<SavedCards entityId="entity:a" retake={retake} />);

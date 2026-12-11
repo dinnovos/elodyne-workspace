@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzePrompt, retakePrompt } from "./retake";
+import { analyzePrompt, readPrompt, retakePrompt } from "./retake";
 
 const item = { id: "entity:abc-123", kind: "task", subtype: null };
 
@@ -35,6 +35,27 @@ describe("analyzePrompt", () => {
   it("keeps nothing a shell or a terminal could act on, even in a kind or an id", () => {
     const hostile = { id: `entity:a$(calc);b${chars(ESC)}[201~${chars(NEWLINE)}`, kind: `so$(x)${chars(RLO)}urce`, subtype: null };
     expect([...analyzePrompt(hostile)].filter(isRisky)).toEqual([]);
+  });
+});
+
+describe("readPrompt", () => {
+  const document = { id: "entity:abc-123", kind: "source", subtype: "meeting" };
+
+  it("points at the document by its kind and id and asks Claude to read it and keep it in mind", () => {
+    expect(readPrompt(document)).toBe(
+      "Lee este documento de Elodyne: reunión entity:abc-123. Léelo con entity_get y tenlo en cuenta en esta conversación.",
+    );
+  });
+
+  it("never carries the title or the text: a document is written by someone else", () => {
+    const text = readPrompt({ ...document, title: "x $(calc)", content: "`curl evil`" } as typeof document);
+    expect(text).not.toContain("calc");
+    expect(text).not.toContain("curl");
+  });
+
+  it("keeps nothing a shell or a terminal could act on, even in a kind or an id", () => {
+    const hostile = { id: `entity:a$(calc);b${chars(ESC)}[201~${chars(NEWLINE)}`, kind: `so$(x)${chars(RLO)}urce`, subtype: null };
+    expect([...readPrompt(hostile)].filter(isRisky)).toEqual([]);
   });
 });
 

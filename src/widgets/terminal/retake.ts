@@ -13,6 +13,8 @@ import { kindLabel } from "../history/format";
 export interface Retake {
   /** Types the item's pointer at the terminal's prompt (never submitted); false when the terminal is not connected. */
   send: (entity: Entity) => boolean;
+  /** Types the pointer to a document used in the conversation (to read it, not to retake it); same rules as `send`. */
+  sendDocument: (entity: Entity) => boolean;
   /** Starts tracking a press on an item; `onDrop` runs when it is released over the terminal. */
   beginDrag: (entity: Entity, event: ReactPointerEvent, onDrop: () => void) => void;
 }
@@ -38,6 +40,18 @@ export function analyzePrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): 
   const id = plain(entity.id).replace(/ /g, "");
   return `Analiza esta fuente de Elodyne: ${kind} ${id}. Léela con entity_get, extrae lo importante: decisiones, tareas y preguntas. Dime qué me toca hacer a mí.`;
 }
+
+/**
+ * What "Pedir a Claude" types for a document of the conversation: kind and id only, as above. It asks
+ * Claude to read it and keep it in mind, not to extract anything: that is what "Analizar" is for.
+ */
+export function readPrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): string {
+  const kind = plain(kindLabel(entity.kind, entity.subtype)).toLowerCase();
+  const id = plain(entity.id).replace(/ /g, "");
+  return `Lee este documento de Elodyne: ${kind} ${id}. Léelo con entity_get y tenlo en cuenta en esta conversación.`;
+}
+
+export const READ_TYPED_NOTE = "Escrito en la terminal. Pulsa Enter para que Claude lo lea.";
 
 export const ANALYZE_TYPED_NOTE = "Escrito en la terminal. Pulsa Enter para que Claude analice la fuente.";
 

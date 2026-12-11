@@ -33,6 +33,7 @@ vi.mock("./api", async importOriginal => {
   return { ...real, fetchSources: vi.fn(), fetchProject: vi.fn(), uploadSource: vi.fn(), addDocumentsFolder: vi.fn() };
 });
 
+import { HttpError } from "../../lib/api/client";
 import * as api from "./api";
 import * as historyApi from "../history/api";
 import type { ProjectRoot } from "../../lib/types/project";
@@ -276,6 +277,16 @@ describe("adding files", () => {
     expect(screen.getByRole("alert").textContent).toContain("dos.md: ese texto ya es una fuente de este proyecto");
     fireEvent.click(screen.getByRole("button", { name: "Cerrar" }));
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps a text that is already a source as a refusal here: it is only the documents tab that links it", async () => {
+    const existing = source("e", "Ya estaba");
+    uploadSource.mockRejectedValueOnce(new HttpError("ese texto ya es una fuente de este proyecto", 409, { existing }));
+    mount();
+    await flush();
+    await pick(file("repetido.md"));
+    expect(screen.getByRole("alert").textContent).toContain("repetido.md: ese texto ya es una fuente de este proyecto");
+    expect(screen.queryByText(/Guardada/)).toBeNull();
   });
 
   it("takes only a few files at once and says so", async () => {
