@@ -597,3 +597,18 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .dc-note { margin: 0; font-size: 12px; color: var(--text-secondary); }
 .dc-row--drag { cursor: grab; }
 .dc-empty { margin: 0; font-size: 12px; color: var(--text-muted); line-height: 1.45; }
+
+/* Pictures a message of the person names (MessageImages.tsx) */
+.mi-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.mi-thumb { display: inline-flex; padding: 0; border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-surface); cursor: zoom-in; overflow: hidden; }
+.mi-thumb:hover { border-color: var(--border-strong); }
+.mi-thumb:focus-visible, .mi-close:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.mi-thumb img { display: block; max-width: 160px; max-height: 110px; object-fit: cover; }
+.mi-loading { width: 96px; height: 64px; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border-default); }
+.mi-missing { display: inline-flex; align-items: center; gap: 5px; padding: 6px 9px; border: 1px dashed var(--border-default); border-radius: 8px; color: var(--text-muted); font-size: 12px; }
+.mi-backdrop { position: fixed; inset: 0; z-index: 10001; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0, 0, 0, 0.72); }
+.mi-dialog { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 100%; max-height: 100%; outline: none; }
+.mi-large { display: block; max-width: min(92vw, 1400px); max-height: calc(100vh - 110px); object-fit: contain; border-radius: 8px; background: var(--bg-surface); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); }
+.mi-name { margin: 0; max-width: 92vw; color: var(--text-primary); font-size: 12px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); overflow-wrap: anywhere; }
+.mi-close { position: absolute; top: 8px; right: 8px; display: inline-flex; padding: 6px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--bg-raised); color: var(--text-primary); cursor: pointer; }
+.mi-close:hover { background: var(--bg-hover); }

@@ -495,4 +495,21 @@ describe("going to where a saved item was said", () => {
     expect(screen.getByRole("alert").textContent).toContain("ya no está en la copia");
     vi.useRealTimers();
   });
+
+  it("shows the pictures a message of the person names instead of their link, and none in Claude's", async () => {
+    const matched = '"C:\\tmp\\shot.png"';
+    const images = [{ n: 0, name: "shot.png", matched }];
+    fetchMessages.mockResolvedValue(page([
+      message({ role: "user", text: `mira ${matched} ya`, images }),
+      message({ role: "assistant", text: `vi ${matched}`, images }),
+    ]));
+    vi.spyOn(api, "fetchMessageImage").mockResolvedValue(new Blob(["x"]));
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: () => "blob:fake" });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: () => undefined });
+    await open();
+    expect(screen.getAllByRole("button", { name: /Ver shot.png/ })).toHaveLength(1);
+    expect(screen.queryByText(/C:\\tmp/, { selector: "article.rd-user *" })).toBeNull();
+    expect(screen.getByText(/vi/, { selector: "article.rd-claude *" }).textContent).toContain(matched);
+  });
+
 });

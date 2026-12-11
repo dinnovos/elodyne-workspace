@@ -12,6 +12,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { ArrowDown } from "lucide-react";
 import { dayLabel, localDay, localTime } from "../history/format";
+import { MessageImages, textWithoutImages } from "./MessageImages";
 import { RichText } from "./RichText";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { MIN_QUERY_CHARS, SearchBox, SearchResultsPanel, useMessageSearch } from "./ReaderSearch";
@@ -117,7 +118,7 @@ function sameEntry(a: Entry, b: Entry): boolean {
 }
 
 /** One entry. Memoized: a long conversation must not draw its markdown again on every poll. */
-const EntryView = memo(function EntryView({ entry }: { entry: Entry }) {
+const EntryView = memo(function EntryView({ entry, projectId, session }: { entry: Entry; projectId: string; session: string }) {
   if (entry.type === "day") return <div className="rd-day"><span>{entry.label}</span></div>;
   const { message } = entry;
   const time = message.at ? localTime(message.at) : "";
@@ -139,14 +140,16 @@ const EntryView = memo(function EntryView({ entry }: { entry: Entry }) {
     );
   }
   const mine = message.role === "user";
+  const shownText = mine ? textWithoutImages(message.text, message.images) : message.text;
   return (
     <article className={`rd-message ${mine ? "rd-user" : "rd-claude"}${entry.header ? " rd-first" : ""}`} data-seq={message.seq}>
       {entry.header && <header className="rd-who">{mine ? "Tú" : "Claude"}{time ? <span className="rd-time">{time}</span> : null}</header>}
-      <RichText text={message.text} />
+      {shownText && <RichText text={shownText} />}
+      {mine && message.images?.length ? <MessageImages projectId={projectId} session={session} seq={message.seq} images={message.images} /> : null}
       {message.cut && <p className="cv-muted rd-cut">Mensaje muy largo: se muestra solo el principio.</p>}
     </article>
   );
-}, (before, after) => sameEntry(before.entry, after.entry));
+}, (before, after) => sameEntry(before.entry, after.entry) && before.projectId === after.projectId && before.session === after.session);
 
 /** The message a selection starts in: the nearest one marked with its place, or null when it is none. */
 function seqOfSelection(picked: Selection): number | null {
@@ -511,7 +514,7 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0, j
             </div>
           ) : items.length > 0 && <p className="rd-start">Inicio de la conversación</p>}
           {entries.length === 0 && !copying && <p className="cv-muted">Esta conversación todavía no tiene mensajes.</p>}
-          {entries.map(entry => <EntryView key={entry.key} entry={entry} />)}
+          {entries.map(entry => <EntryView key={entry.key} entry={entry} projectId={projectId} session={session} />)}
           {detached && (
             <div className="rd-older rd-newer">
               <button type="button" disabled={loadingNewer} onClick={() => void loadNewer()}>

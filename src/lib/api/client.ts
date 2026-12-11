@@ -49,6 +49,13 @@ export async function apiPost<T>(path: string, body: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/** A file the server sends (an image), as a blob. A fetch, not an `<img src>`: it carries the app's origin like every other call. */
+export async function apiGetBlob(path: string): Promise<Blob> {
+  const res = await fetch(`${SERVER_URL}${path}`);
+  await throwIfError(res);
+  return res.blob();
+}
+
 /** Sends a file as it is (not JSON); `type` is what the file is, e.g. "image/png". */
 export async function apiPostBinary<T>(path: string, body: Blob, type: string): Promise<T> {
   const res = await fetch(`${SERVER_URL}${path}`, {

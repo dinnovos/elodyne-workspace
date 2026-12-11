@@ -321,7 +321,7 @@ puts the cursor in it; `ReaderSearch.tsx`) calls `…/messages/search` (30 resul
 the messages with the matched words marked; picking one loads its page and the neighbours, scrolls to it and marks it. From
 there the reader is "detached": the poll only updates the count, "Ver mensajes siguientes" loads what follows, and "Ir al
 final" starts over from the end. Selecting text offers the selection toolbar, which saves it
-through `POST /api/v1/entities` with `session`, tied to the conversation. Text is never HTML. The first tab shows what was
+through `POST /api/v1/entities` with `session`, tied to the conversation. Text is never HTML. In the person's own messages a picture they named (a path in quotes, or a drive path, to a PNG, JPEG, GIF or WebP) is shown as a thumbnail instead of its link (`MessageImages.tsx`; the server lists them as `images` of each user message, `message_images.rs`) and a click opens it larger (Esc, a click outside or the button close it). `GET …/messages/{seq}/images/{n}` finds the path in Elodyne's own copy of the message, never in the request, and sends only a regular file that starts like a picture, up to `ELODYNE_MAX_ATTACHMENT_BYTES`, as a blob fetched with the app's origin; a file that moved reads "La imagen ya no está" (pasted ones are kept, dragged ones are the original file). Claude's messages never show pictures. The first tab shows what was
 saved as compact rows: what is open grouped by kind (decisions first, groups fold), what was attended to (status `done`)
 struck through in its own folded group, what was archived only on request (`connections?archived=true`). A row, or the
 modal it opens, closes the item in one click or key (D attended to, A archive, Supr delete) with "Deshacer"
