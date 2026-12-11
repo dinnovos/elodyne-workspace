@@ -26,6 +26,7 @@ mod agent_config;
 mod attachments;
 mod git_reader;
 mod local_only;
+mod message_images;
 mod routes;
 mod skills;
 mod sources;
@@ -164,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/terminal/sessions/{key}/attachments", post(routes::attachments::upload).layer(DefaultBodyLimit::max(attachment_limit)))
         .route("/api/v1/projects/{id}/conversations/{session}/messages", get(conversations::messages))
         .route("/api/v1/projects/{id}/conversations/{session}/messages/search", get(conversations::search_messages))
+        .route("/api/v1/projects/{id}/conversations/{session}/messages/{seq}/images/{n}", get(conversations::message_image))
         // MCP endpoint for agents (Streamable HTTP)
         .route("/mcp", post(mcp_http::post).get(mcp_http::not_allowed).delete(mcp_http::not_allowed)
             .layer(DefaultBodyLimit::max(256 * 1024)))

@@ -25,7 +25,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
 use axum::extract::{Path as AxumPath, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,7 @@ use serde_json::Value;
 
 use elodyne_memory::{Confirmation, Entity, EntityPatch, MemoryError, NewConversation, NewRelation, TranscriptMessage};
 
+use crate::message_images::{find_images, read_image, ImageProblem};
 use crate::routes::canvas::broadcast_data_changed;
 use crate::routes::claude_integration::home_dir;
 use crate::routes::terminal::primary_folder;
@@ -573,11 +574,30 @@ struct MessageOut {
     at:   Option<String>,
     /// The text was longer than what is kept and was cut.
     cut:  bool,
+    /// The images the person's message points at, numbered: `GET …/messages/{seq}/images/{n}` serves each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<ImageOut>,
+}
+
+/// An image a message names. `matched` is the text it was written as, so the reader can take it out of the text.
+#[derive(Debug, Serialize)]
+struct ImageOut {
+    n:       usize,
+    name:    String,
+    matched: String,
 }
 
 impl From<TranscriptMessage> for MessageOut {
     fn from(m: TranscriptMessage) -> Self {
-        Self { seq: m.seq, id: m.uid, role: m.role, kind: m.kind, text: m.text, at: m.at, cut: m.cut }
+        // Only what the person wrote: what Claude says about a path is not a picture to show.
+        let images = if m.role == "user" && m.kind == "message" {
+            find_images(&m.text).into_iter().enumerate()
+                .map(|(n, found)| ImageOut { n, name: found.name(), matched: found.matched })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self { seq: m.seq, id: m.uid, role: m.role, kind: m.kind, text: m.text, at: m.at, cut: m.cut, images }
     }
 }
 
@@ -681,6 +701,43 @@ pub async fn messages(
         None => serde_json::json!({ "state": "ready" }),
     };
     Json(serde_json::json!({ "items": items, "total": total, "page": page, "pages": pages, "page_size": PAGE_SIZE, "copy": copy })).into_response()
+}
+
+/// GET /api/v1/projects/{project_id}/conversations/{session_id}/messages/{seq}/images/{n}
+///
+/// An image the person's message names. The path is found here, in the message Elodyne kept, never taken
+/// from the request, and only a regular file that starts like a picture is sent.
+pub async fn message_image(
+    State(state): State<AppState>,
+    AxumPath((project_id, session_id, seq, n)): AxumPath<(String, String, u64, usize)>,
+) -> Response {
+    if let Err(response) = conversation_file(&state, &project_id, &session_id).await {
+        return response;
+    }
+    let message = match state.transcripts.page(&state.user_id, &project_id, &session_id, seq, 1).await {
+        Ok(page) => page.into_iter().find(|m| m.seq == seq),
+        Err(e) => return internal("could not read a message for its image", &e),
+    };
+    let found = message
+        .filter(|m| m.role == "user" && m.kind == "message")
+        .and_then(|m| find_images(&m.text).into_iter().nth(n));
+    let Some(found) = found else {
+        return json_error(StatusCode::NOT_FOUND, "that message has no such image");
+    };
+    match read_image(&found.path, state.attachments.max_bytes()).await {
+        Ok((kind, bytes)) => (
+            [
+                (header::CONTENT_TYPE, kind.mime()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                (header::CACHE_CONTROL, "private, max-age=300"),
+                // A page of another site cannot show it even though the request needs no origin to be sent.
+                (header::HeaderName::from_static("cross-origin-resource-policy"), "same-site"),
+            ],
+            bytes,
+        ).into_response(),
+        Err(ImageProblem::TooLarge) => json_error(StatusCode::PAYLOAD_TOO_LARGE, "the image is too large to show"),
+        Err(_) => json_error(StatusCode::NOT_FOUND, "the image is not there any more"),
+    }
 }
 
 /// A few words of `text` around where the search text first shows up (or its start).
@@ -1053,6 +1110,87 @@ revisa esto") } })).as_deref(),
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let response = messages(State(state), AxumPath((project, ID_A.to_string())), Query(PageQuery { page: None })).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "a project without a folder has no conversations");
+    }
+
+    const PNG_BYTES: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+
+    /// A project with a folder, and a conversation copy holding a user message that names `image`
+    /// (seq 0), an assistant message that names it too (seq 1).
+    async fn world_with_image(image: &Path) -> (tempfile::TempDir, AppState, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::for_tests(dir.path()).await;
+        let folder = dir.path().join("code");
+        std::fs::create_dir_all(&folder).unwrap();
+        let project = state.projects.create(elodyne_memory::NewProject {
+            user_id: state.user_id.clone(), name: "Albi".into(), color: None, path: Some(folder.to_string_lossy().into_owned()),
+            description: None, stack: None, conventions: None,
+        }).await.unwrap().id;
+        let text = format!("look at \"{}\" please", image.display());
+        let message = |uid: &str, role: &str| elodyne_memory::NewTranscriptMessage {
+            uid: uid.into(), role: role.into(), kind: "message".into(), text: text.clone(), at: None, cut: false,
+        };
+        state.transcripts
+            .append(&state.user_id, &project, ID_A, &[message("u1", "user"), message("a1", "assistant")], 10, 10)
+            .await
+            .unwrap();
+        (dir, state, project)
+    }
+
+    async fn image_at(state: &AppState, project: &str, seq: u64, n: usize) -> Response {
+        message_image(State(state.clone()), AxumPath((project.to_string(), ID_A.to_string(), seq, n))).await
+    }
+
+    #[tokio::test]
+    async fn an_image_the_person_named_is_sent_with_safe_headers() {
+        let scratch = tempfile::tempdir().unwrap();
+        let image = scratch.path().join("shot.png");
+        std::fs::write(&image, PNG_BYTES).unwrap();
+        let (_dir, state, project) = world_with_image(&image).await;
+
+        let response = image_at(&state, &project, 0, 0).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(response.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(response.headers()["cross-origin-resource-policy"], "same-site");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(body.as_ref(), PNG_BYTES);
+    }
+
+    #[tokio::test]
+    async fn an_image_is_only_sent_for_a_message_of_the_person() {
+        let scratch = tempfile::tempdir().unwrap();
+        let image = scratch.path().join("shot.png");
+        std::fs::write(&image, PNG_BYTES).unwrap();
+        let (_dir, state, project) = world_with_image(&image).await;
+
+        assert_eq!(image_at(&state, &project, 1, 0).await.status(), StatusCode::NOT_FOUND, "Claude's message");
+        assert_eq!(image_at(&state, &project, 0, 1).await.status(), StatusCode::NOT_FOUND, "no second image");
+        assert_eq!(image_at(&state, &project, 7, 0).await.status(), StatusCode::NOT_FOUND, "no such message");
+    }
+
+    #[tokio::test]
+    async fn an_image_that_is_gone_or_is_not_a_picture_is_not_sent() {
+        let scratch = tempfile::tempdir().unwrap();
+        let missing = scratch.path().join("gone.png");
+        let (_dir, state, project) = world_with_image(&missing).await;
+        assert_eq!(image_at(&state, &project, 0, 0).await.status(), StatusCode::NOT_FOUND);
+
+        let secret = scratch.path().join("notes.png");
+        std::fs::write(&secret, b"just text, not a picture").unwrap();
+        let (_dir2, state2, project2) = world_with_image(&secret).await;
+        assert_eq!(image_at(&state2, &project2, 0, 0).await.status(), StatusCode::NOT_FOUND, "a text file named .png");
+    }
+
+    #[tokio::test]
+    async fn the_messages_list_tells_which_ones_have_images_for_the_person_only() {
+        let scratch = tempfile::tempdir().unwrap();
+        let image = scratch.path().join("shot.png");
+        std::fs::write(&image, PNG_BYTES).unwrap();
+        let (_dir, state, project) = world_with_image(&image).await;
+        let out: Vec<MessageOut> = state.transcripts.page(&state.user_id, &project, ID_A, 0, 10).await.unwrap().into_iter().map(MessageOut::from).collect();
+        assert_eq!(out[0].images.len(), 1);
+        assert_eq!(out[0].images[0].name, "shot.png");
+        assert!(out[1].images.is_empty(), "Claude's message");
     }
 
     #[test]
