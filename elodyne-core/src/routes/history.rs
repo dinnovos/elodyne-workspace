@@ -897,10 +897,21 @@ pub async fn search(State(state): State<AppState>, Path(project_id): Path<String
     }
     let limit = q.limit.unwrap_or(SEARCH_DEFAULT).clamp(1, SEARCH_MAX);
 
-    let candidates = match state.entities.browse(uid, &project_id, kind, elodyne_memory::entity_store::MAX_BROWSE).await {
+    let mut candidates = match state.entities.browse(uid, &project_id, kind, elodyne_memory::entity_store::MAX_BROWSE).await {
         Ok(list) => list,
         Err(e) => return memory_error(&e),
     };
+    // A person belongs to no project, so the read above brings every person there is. This project shows
+    // only those it has to do with (they wrote one of its commits, or something of it is related to them).
+    let involved: HashSet<String> = if kind.is_none_or(|k| k == "person") {
+        match state.people.list_for_project(uid, &project_id).await {
+            Ok(people) => people.into_iter().map(|p| p.id).collect(),
+            Err(e) => return memory_error(&e),
+        }
+    } else {
+        HashSet::new()
+    };
+    candidates.retain(|e| e.kind != "person" || involved.contains(&e.id));
     let typed = fold(text);
     let words: Vec<String> = typed.split_whitespace().take(SEARCH_MAX_WORDS).map(str::to_string).collect();
 
@@ -937,7 +948,7 @@ pub async fn search(State(state): State<AppState>, Path(project_id): Path<String
             ..Default::default()
         }).await;
         match more {
-            Ok(list) => found.extend(list.into_iter().filter(|e| !seen.contains(&e.id))),
+            Ok(list) => found.extend(list.into_iter().filter(|e| !seen.contains(&e.id) && (e.kind != "person" || involved.contains(&e.id)))),
             Err(e) => return memory_error(&e),
         }
     }
@@ -1313,7 +1324,18 @@ mod tests {
         let other = state.projects.create(NewProject {
             user_id: UID.into(), name: "Other".into(), color: None, path: None, description: None, stack: None, conventions: None,
         }).await.unwrap().id;
-        saved(&state, &other, "decision", "Asignación de otro proyecto", serde_json::json!({}), None).await;
+        let other_decision = saved(&state, &other, "decision", "Asignación de otro proyecto", serde_json::json!({}), None).await;
+        // Ana has to do with this project (she decided something in it); Ben only with the other one; Zoe with none.
+        let ana = state.people.list(UID).await.unwrap().into_iter().find(|p| p.name == "Ana Ruiz").unwrap().id;
+        let decision = state.entities.browse(UID, &project, Some("decision"), 5).await.unwrap().remove(0).id;
+        let ben = state.people.upsert(UID, PersonUpsert { id: None, name: Some("Ben Otro".into()), aliases: None, emails: None }).await.unwrap().id;
+        state.people.upsert(UID, PersonUpsert { id: None, name: Some("Zoe Sola".into()), aliases: None, emails: None }).await.unwrap();
+        for (from, to) in [(decision, ana), (other_decision, ben)] {
+            state.entities.add_relation(elodyne_memory::NewRelation {
+                user_id: UID.into(), from, to, relation: "decided_by".into(), asserted_by: "agent".into(),
+                asserted_by_name: None, confirmation: Confirmation::Confirmed, note: None,
+            }).await.unwrap();
+        }
         (dir, state, project)
     }
 
@@ -1359,6 +1381,27 @@ mod tests {
         assert!(titles(&json).contains(&"Ana Ruiz".to_string()), "also without a kind");
         let (_, json) = search_for(&state, &project, "anita", Some("component"), None).await;
         assert!(titles(&json).is_empty(), "the kind filter applies");
+    }
+
+    #[tokio::test]
+    async fn a_project_shows_only_the_people_it_has_to_do_with() {
+        let (_dir, state, project) = searchable().await;
+        let (_, json) = search_for(&state, &project, "", Some("person"), None).await;
+        assert_eq!(titles(&json), ["Ana Ruiz"], "not the other project's Ben, not Zoe who is in none");
+        for typed in ["ben", "otro", "zoe", "sola"] {
+            let (_, json) = search_for(&state, &project, typed, None, None).await;
+            assert!(!titles(&json).iter().any(|t| t == "Ben Otro" || t == "Zoe Sola"), "typed {typed:?}: {:?}", titles(&json));
+        }
+        let (_, everything) = search_for(&state, &project, "", None, None).await;
+        assert!(!titles(&everything).iter().any(|t| t == "Ben Otro" || t == "Zoe Sola"), "{:?}", titles(&everything));
+    }
+
+    #[tokio::test]
+    async fn the_other_project_sees_its_own_person() {
+        let (_dir, state, _project) = searchable().await;
+        let other = state.projects.list(UID).await.unwrap().into_iter().find(|p| p.name == "Other").unwrap().id;
+        let (_, json) = search_for(&state, &other, "", Some("person"), None).await;
+        assert_eq!(titles(&json), ["Ben Otro"]);
     }
 
     #[tokio::test]

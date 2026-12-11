@@ -224,8 +224,9 @@ export function fetchGraph(id: string, depth: number, withArchived = false): Pro
   return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/graph`, query);
 }
 
-export function fetchPeople(): Promise<Person[]> {
-  return apiGet<Person[]>("/api/v1/people");
+/** The people a project has to do with (they wrote one of its commits, or something of it is related to them). */
+export function fetchPeople(projectId: string): Promise<Person[]> {
+  return apiGet<Person[]>("/api/v1/people", { project_id: projectId });
 }
 
 /** Dates a fact: a day, or a day and a local time. */

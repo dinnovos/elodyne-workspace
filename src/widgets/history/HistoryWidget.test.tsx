@@ -318,11 +318,25 @@ describe("search and filters", () => {
     mount();
     await flush();
     expect(fetchPeople).toHaveBeenCalledTimes(1);
+    expect(fetchPeople).toHaveBeenCalledWith("p1");
     fetchPeople.mockResolvedValue([{ id: "entity:luis", name: "Luis", is_self: false }]);
     emitChange("people");
     await flush();
     await click(/Filtrar/);
     screen.getByRole("button", { name: "Luis" });
+  });
+
+  it("asks for the people of the project it is in, and again when the project changes", async () => {
+    fetchPeople.mockImplementation(async id => [{ id: `entity:${id}`, name: id === "p1" ? "Ana" : "Beto", is_self: false }]);
+    const view = mount();
+    await flush();
+    await click(/Filtrar/);
+    screen.getByRole("button", { name: "Ana" });
+    project.id = "p2";
+    view.rerender(<HistoryWidget id="w1" config={{}} />);
+    await flush();
+    expect(fetchPeople).toHaveBeenLastCalledWith("p2");
+    expect(screen.queryByRole("button", { name: "Ana" })).toBeNull();
   });
 });
 

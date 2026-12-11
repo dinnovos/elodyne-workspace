@@ -56,8 +56,10 @@ export function HistoryWidget(_props: WidgetProps) {
   }, [search]);
 
   useEffect(() => {
+    setPeople([]);
+    if (!projectId) return;
     let alive = true;
-    const load = () => fetchPeople().then(p => { if (alive) setPeople(p); }).catch(() => {});
+    const load = () => fetchPeople(projectId).then(p => { if (alive) setPeople(p); }).catch(() => {});
     void load();
     const onChange = (e: Event) => {
       const r = (e as CustomEvent<{ resource?: string }>).detail?.resource;
@@ -65,7 +67,7 @@ export function HistoryWidget(_props: WidgetProps) {
     };
     window.addEventListener("elodyne:data-changed", onChange);
     return () => { alive = false; window.removeEventListener("elodyne:data-changed", onChange); };
-  }, []);
+  }, [projectId]);
 
   // A new project starts clean.
   useEffect(() => {

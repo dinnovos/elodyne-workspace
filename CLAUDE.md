@@ -271,6 +271,10 @@ Adding or changing a tool:
   that comes from nowhere and never waits.
 - **People** are entities with identities (emails, aliases) in `person_identity`
   (`person_store.rs`); identities move between people instead of merging records.
+  A person belongs to no project (the same human can be in several), so a project's views show only the
+  people it has to do with — `list_for_project`: they wrote one of its commits, or something of it is
+  related to them. The History search and its person filter use it; an agent's `entity_find` still finds
+  any person (and global lessons) so it can link them.
 - **Components** are entities anchored to files by globs (`component_store.rs`); which
   components a commit touched is computed from its files when commits are read.
 - **Commits** live in `activity_event`; their author is computed from the email. Links from an
