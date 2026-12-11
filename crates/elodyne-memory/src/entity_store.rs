@@ -29,6 +29,9 @@ use crate::error::MemoryError;
 pub const MAX_TITLE_LEN: usize = 200;
 pub const MAX_SUMMARY_LEN: usize = 2_000;
 pub const MAX_CONTENT_LEN: usize = 100_000;
+/// A source (minutes, an email, a document) keeps the whole text it was made from: a long meeting is
+/// far past `MAX_CONTENT_LEN`. Lists and graphs never carry the content, it is read only on request.
+pub const MAX_SOURCE_CONTENT_LEN: usize = 4 * 1024 * 1024;
 pub const MAX_NOTE_LEN: usize = 500;
 pub const DEFAULT_LIST_LIMIT: usize = 50;
 pub const MAX_LIST_LIMIT: usize = 200;
@@ -392,6 +395,11 @@ fn check_len(what: &str, s: &str, max: usize) -> Result<(), MemoryError> {
     }
 }
 
+/// The most characters of content an entity of this kind may hold.
+fn content_limit(kind: &str) -> usize {
+    if kind == "source" { MAX_SOURCE_CONTENT_LEN } else { MAX_CONTENT_LEN }
+}
+
 fn check_title(title: &str) -> Result<String, MemoryError> {
     let t = title.trim();
     if t.is_empty() {
@@ -591,7 +599,7 @@ impl EntityStore {
         let title = check_title(&new.title)?;
         check_len("summary", &new.summary, MAX_SUMMARY_LEN)?;
         if let Some(c) = &new.content {
-            check_len("content", c, MAX_CONTENT_LEN)?;
+            check_len("content", c, content_limit(&new.kind))?;
         }
         let status = new.status.clone().unwrap_or_else(|| "active".to_string());
         check_status(&status)?;
@@ -744,6 +752,23 @@ impl EntityStore {
         Ok(rows.into_iter().map(Entity::from).collect())
     }
 
+    /// The source of a project whose text has this hash (`fields.hash`), unless it was archived: the same
+    /// file dropped twice is one source.
+    pub async fn find_source_by_hash(&self, user_id: &str, project_id: &str, hash: &str) -> Result<Option<Entity>, MemoryError> {
+        let mut res = self.db
+            .query(format!(
+                "{SELECT_ENTITY} WHERE user_id = $uid AND project_id = $pid AND kind = 'source'
+                   AND status != 'archived' AND fields.hash = $hash LIMIT 1"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("pid", project_id.to_string()))
+            .bind(("hash", hash.to_string()))
+            .await
+            .map_err(|e| storage("source lookup by hash failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("source lookup deserialize", e))?;
+        Ok(rows.into_iter().next().map(Entity::from))
+    }
+
     pub async fn get(&self, user_id: &str, id: &str) -> Result<Option<Entity>, MemoryError> {
         let Ref::Entity(uuid) = Ref::parse(id)? else {
             return Err(invalid("that reference is not an entity"));
@@ -774,7 +799,7 @@ impl EntityStore {
             None => current.content.clone(),
         };
         if let Some(c) = &content {
-            check_len("content", c, MAX_CONTENT_LEN)?;
+            check_len("content", c, content_limit(&current.kind))?;
         }
         let status = patch.status.clone().unwrap_or_else(|| current.status.clone());
         check_status(&status)?;
@@ -1956,5 +1981,45 @@ mod tests {
         }
         assert_eq!(created, 1);
         assert_eq!(s.find_conversations(UID, &[SESSION.to_string()]).await.unwrap().len(), 1);
+    }
+
+    fn source_with(content: String, hash: &str, title: &str) -> NewEntity {
+        let mut n = new_entity("source", title);
+        n.subtype = Some("meeting".into());
+        n.content = Some(content);
+        n.fields = json!({ "hash": hash });
+        n
+    }
+
+    #[tokio::test]
+    async fn a_source_keeps_a_whole_long_text_and_other_kinds_keep_their_limit() {
+        let (_d, s) = store().await;
+        let long = "palabra ".repeat(MAX_CONTENT_LEN / 4);
+        assert!(long.chars().count() > MAX_CONTENT_LEN);
+        let CreateOutcome::Created(source) = s.create(source_with(long.clone(), "h1", "Reunión larga"), false).await.unwrap() else { panic!("not created") };
+        assert_eq!(s.get(UID, &source.id).await.unwrap().unwrap().content.as_deref(), Some(long.as_str()));
+
+        let mut decision = new_entity("decision", "Muy larga");
+        decision.content = Some(long.clone());
+        assert!(s.create(decision, false).await.is_err(), "the usual limit still holds for the rest");
+
+        let edited = EntityPatch { content: Some(Some(format!("{long}más"))), ..Default::default() };
+        assert!(s.update(UID, &source.id, edited).await.is_ok(), "a source can be edited at its length");
+
+        let too_long = "x".repeat(MAX_SOURCE_CONTENT_LEN + 1);
+        assert!(s.create(source_with(too_long, "h2", "Demasiado"), false).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_source_is_found_by_the_hash_of_its_text_in_its_project_unless_archived() {
+        let (_d, s) = store().await;
+        let CreateOutcome::Created(source) = s.create(source_with("texto".into(), "abc", "Acta"), false).await.unwrap() else { panic!("not created") };
+        assert_eq!(s.find_source_by_hash(UID, PID, "abc").await.unwrap().map(|e| e.id), Some(source.id.clone()));
+        assert!(s.find_source_by_hash(UID, PID, "other").await.unwrap().is_none());
+        assert!(s.find_source_by_hash(UID, "another-project", "abc").await.unwrap().is_none());
+        assert!(s.find_source_by_hash("someone-else", PID, "abc").await.unwrap().is_none());
+        let archive = EntityPatch { status: Some("archived".into()), ..Default::default() };
+        s.update(UID, &source.id, archive).await.unwrap();
+        assert!(s.find_source_by_hash(UID, PID, "abc").await.unwrap().is_none(), "an archived one can be dropped again");
     }
 }

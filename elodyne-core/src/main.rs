@@ -89,6 +89,7 @@ async fn main() -> anyhow::Result<()> {
         git_import_lock: Arc::new(tokio::sync::Mutex::new(())),
         users: users_store,
         attachments: attachments::Attachments::from_env(std::path::Path::new(&db_path)),
+        sources: sources::Sources::from_env(),
         user_id,
         canvas_channel: canvas::new_canvas_channel(),
         tool_semaphore: Arc::new(Semaphore::new(8)),
@@ -117,6 +118,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Old attachments are swept off the startup path; the upload route takes bodies up to the size limit.
     let attachment_limit = state.attachments.max_bytes();
+    let source_limit = state.sources.max_bytes();
     tokio::spawn({
         let attachments = state.attachments.clone();
         async move { attachments.sweep().await }
@@ -137,6 +139,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/entities/{id}/connections", get(history::connections))
         .route("/api/v1/entities/{id}/graph",       get(graph::neighbourhood))
         .route("/api/v1/projects/{id}/entities",   get(history::search))
+        .route("/api/v1/projects/{id}/sources",    post(routes::sources::upload).layer(DefaultBodyLimit::max(source_limit)))
         .route("/api/v1/entities/{id}/detail",     get(history::detail))
         .route("/api/v1/entities/{id}/content",    get(history::content))
         .route("/api/v1/projects/{id}/timeline",   get(history::timeline))

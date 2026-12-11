@@ -12,9 +12,6 @@
 // - What is written is the decoded UTF-8 text, with the byte order mark gone, so that is what the hash covers.
 // - Size comes from `ELODYNE_MAX_SOURCE_BYTES`.
 
-// The routes that use this arrive in the next change; the tests exercise everything meanwhile.
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -104,8 +101,9 @@ impl Sources {
         Self::new(positive_from_env(MAX_BYTES_VAR, DEFAULT_MAX_BYTES))
     }
 
+    /// `max_bytes` is held to what an entity of this kind can store, so a text that was accepted always fits.
     pub fn new(max_bytes: usize) -> Self {
-        Self { max_bytes }
+        Self { max_bytes: max_bytes.min(elodyne_memory::MAX_SOURCE_CONTENT_LEN) }
     }
 
     pub fn max_bytes(&self) -> usize {

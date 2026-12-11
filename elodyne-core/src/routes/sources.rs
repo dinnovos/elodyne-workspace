@@ -1,0 +1,340 @@
+// POST /api/v1/projects/{id}/sources?root=<root id>&name=<file name>[&subtype=meeting][&occurred_at=<RFC 3339>]
+//
+// A text file dropped into a project's `documents` folder (see `sources.rs`). The body is the file itself.
+// It is copied into that folder and a `source` entity is made from it, with the whole text, so the memory
+// can be searched and Claude can read it, and the entity points back to the file. Answers `201` with the
+// entity (without its text) and what was written; `409` with the existing one when the same text is
+// already a source of the project; nothing is written when anything is refused.
+//
+// The primary folder (the code) is never written to, nor a folder that looks like a code repository.
+
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::Deserialize;
+
+use elodyne_memory::{find_code_marker, Confirmation, CreateOutcome, NewEntity, RootRole, MAX_TITLE_LEN};
+
+use crate::routes::canvas::broadcast_data_changed;
+use crate::routes::history::{error, internal, light, memory_error};
+use crate::sources::SourceError;
+use crate::state::AppState;
+
+/// What a dropped file is unless the person says otherwise.
+const DEFAULT_SUBTYPE: &str = "meeting";
+/// Longest original name kept in the entity, in characters.
+const MAX_ORIGINAL_NAME_CHARS: usize = 255;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UploadQuery {
+    /// The id of one of the project's `documents` folders.
+    pub root:        String,
+    /// The file's name as the person had it.
+    pub name:        String,
+    /// `meeting` (default), `email`, `document`...: a subtype of `source` in the catalog.
+    pub subtype:     Option<String>,
+    /// When it happened (the meeting's day), if known.
+    pub occurred_at: Option<String>,
+}
+
+fn status_of(e: &SourceError) -> StatusCode {
+    match e {
+        SourceError::Empty => StatusCode::BAD_REQUEST,
+        SourceError::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
+        SourceError::UnsupportedKind | SourceError::NotText => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        SourceError::FolderMissing | SourceError::NoFreeName => StatusCode::CONFLICT,
+        SourceError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+fn source_error(e: &SourceError) -> Response {
+    if let SourceError::Io(io) = e {
+        tracing::error!(error = %io, "saving a source failed");
+    }
+    error(status_of(e), e)
+}
+
+/// The title of a source: its first Markdown heading, or else its file name without the extension.
+pub(crate) fn title_of(text: &str, saved_name: &str) -> String {
+    let heading = text
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with('#'))
+        .map(|line| line.trim_start_matches('#').trim())
+        .filter(|title| !title.is_empty());
+    let title = heading.map_or_else(
+        || {
+            let stem = saved_name.rsplit_once('.').map_or(saved_name, |(stem, _)| stem);
+            stem.replace(['-', '_'], " ")
+        },
+        str::to_string,
+    );
+    title.chars().take(MAX_TITLE_LEN).collect::<String>().trim().to_string()
+}
+
+fn original_name(sent: &str) -> String {
+    sent.chars().filter(|c| !c.is_control()).take(MAX_ORIGINAL_NAME_CHARS).collect()
+}
+
+pub async fn upload(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Query(query): Query<UploadQuery>,
+    body: Bytes,
+) -> Response {
+    let project = match state.projects.get(&project_id).await {
+        Ok(Some(project)) => project,
+        Ok(None) => return error(StatusCode::NOT_FOUND, &"there is no such project"),
+        Err(e) => return memory_error(&e),
+    };
+    let Some(root) = project.roots.iter().find(|r| r.id == query.root) else {
+        return error(StatusCode::NOT_FOUND, &"that folder is not one of the project's");
+    };
+    if root.role != RootRole::Documents {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, &"files are only copied into a documents folder, never into the code folder");
+    }
+    let folder = std::path::Path::new(&root.path);
+    if let Some(marker) = find_code_marker(folder) {
+        tracing::warn!(root = %root.id, marker, "refused to copy a source into a folder that looks like a code repository");
+        return error(StatusCode::UNPROCESSABLE_ENTITY, &"that folder looks like a code repository: files are not copied into it");
+    }
+
+    let prepared = match state.sources.prepare(&query.name, &body) {
+        Ok(prepared) => prepared,
+        Err(e) => return source_error(&e),
+    };
+    match state.entities.find_source_by_hash(&state.user_id, &project_id, &prepared.hash).await {
+        Ok(Some(existing)) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({ "error": "that text is already a source of this project", "existing": light(existing) })),
+            ).into_response();
+        }
+        Ok(None) => {}
+        Err(e) => return memory_error(&e),
+    }
+
+    let saved = match state.sources.save(folder, &query.name, &body).await {
+        Ok(saved) => saved,
+        Err(e) => return source_error(&e),
+    };
+    let new = NewEntity {
+        user_id: state.user_id.clone(),
+        project_id: Some(project_id),
+        kind: "source".to_string(),
+        subtype: Some(query.subtype.unwrap_or_else(|| DEFAULT_SUBTYPE.to_string())),
+        title: title_of(&saved.text, &saved.name),
+        summary: format!("{}/{}", root.label, saved.name),
+        content: Some(saved.text.clone()),
+        status: None,
+        confirmation: Confirmation::Confirmed,
+        occurred_at: query.occurred_at,
+        origin: serde_json::json!({ "kind": "app" }),
+        fields: serde_json::json!({
+            "root": root.id,
+            "path": saved.name,
+            "hash": saved.hash,
+            "bytes": saved.bytes,
+            "original_name": original_name(&query.name),
+        }),
+        created_by: "user".to_string(),
+        created_by_name: None,
+        agent_context: None,
+    };
+    match state.entities.create(new, true).await {
+        Ok(CreateOutcome::Created(entity)) => {
+            broadcast_data_changed(&state.canvas_channel, "memory");
+            tracing::info!(source = %entity.id, file = %saved.name, "source copied into a documents folder");
+            (
+                StatusCode::CREATED,
+                Json(serde_json::json!({
+                    "entity": light(entity),
+                    "file": { "root": root.id, "name": saved.name, "bytes": saved.bytes, "hash": saved.hash },
+                })),
+            ).into_response()
+        }
+        // Not saved: the copy this very request made goes too, so a refused request leaves nothing behind.
+        Ok(CreateOutcome::Similar(_)) => {
+            remove_copy(&saved.path).await;
+            internal(&"a source was reported as a duplicate")
+        }
+        Err(e) => {
+            remove_copy(&saved.path).await;
+            memory_error(&e)
+        }
+    }
+}
+
+async fn remove_copy(path: &std::path::Path) {
+    if let Err(e) = tokio::fs::remove_file(path).await {
+        tracing::warn!(error = %e, "could not remove the copy of a source that was not saved");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elodyne_memory::{NewProject, NewProjectRoot};
+
+    struct World {
+        _dir:    tempfile::TempDir,
+        state:   AppState,
+        project: String,
+        folder:  std::path::PathBuf,
+        code:    std::path::PathBuf,
+    }
+
+    async fn world() -> World {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (folder, code) = (dir.path().join("reuniones"), dir.path().join("code"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&code).unwrap();
+        let state = AppState::for_tests(&dir.path().join("db")).await;
+        let project = state.projects.create(NewProject {
+            user_id: state.user_id.clone(), name: "Albi".into(), color: None, path: Some(code.to_string_lossy().into_owned()),
+            description: None, stack: None, conventions: None,
+        }).await.unwrap().id;
+        let root = NewProjectRoot {
+            id: Some("reuniones".into()), path: folder.to_string_lossy().into_owned(), label: Some("Reuniones".into()),
+            role: RootRole::Documents, index_documents: false, exclude: vec![],
+        };
+        state.projects.add_root(&project, root).await.unwrap().unwrap();
+        World { _dir: dir, state, project, folder, code }
+    }
+
+    fn query(root: &str, name: &str) -> UploadQuery {
+        UploadQuery { root: root.into(), name: name.into(), subtype: None, occurred_at: None }
+    }
+
+    async fn drop_file(w: &World, q: UploadQuery, bytes: &[u8]) -> (StatusCode, serde_json::Value) {
+        let response = upload(State(w.state.clone()), Path(w.project.clone()), Query(q), Bytes::copy_from_slice(bytes)).await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    fn files_in(folder: &std::path::Path) -> usize {
+        std::fs::read_dir(folder).unwrap().count()
+    }
+
+    #[test]
+    fn the_title_is_the_first_heading_or_the_file_name() {
+        assert_eq!(title_of("intro\n\n## Reunión de ventas \nmás", "x.md"), "Reunión de ventas");
+        assert_eq!(title_of("sin título\notra línea", "Acta-10-dic.md"), "Acta 10 dic");
+        assert_eq!(title_of("#\n# \nnada", "notas_cliente.txt"), "notas cliente");
+        assert_eq!(title_of("# Esto\n# Aquello", "x.md"), "Esto");
+        assert_eq!(title_of(&format!("# {}", "t".repeat(MAX_TITLE_LEN + 50)), "x.md").chars().count(), MAX_TITLE_LEN);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_file_is_copied_and_becomes_a_source_with_its_whole_text() {
+        let w = world().await;
+        let text = format!("# Reunión con Albi\n\n{}", "Acordamos algo importante. ".repeat(10_000));
+        assert!(text.chars().count() > 100_000, "longer than any other kind of entity may hold");
+        let mut q = query("reuniones", "Reunión 10 dic.md");
+        q.occurred_at = Some("2026-12-10T15:00:00-05:00".into());
+        let (status, answer) = drop_file(&w, q, text.as_bytes()).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        assert_eq!(answer["file"]["name"], "Reunión-10-dic.md");
+        assert_eq!(std::fs::read_to_string(w.folder.join("Reunión-10-dic.md")).unwrap(), text);
+
+        let entity = &answer["entity"];
+        assert_eq!((entity["kind"].as_str(), entity["subtype"].as_str()), (Some("source"), Some("meeting")));
+        assert_eq!(entity["title"], "Reunión con Albi");
+        assert_eq!(entity["fields"]["path"], "Reunión-10-dic.md");
+        assert_eq!(entity["fields"]["root"], "reuniones");
+        assert_eq!(entity["fields"]["original_name"], "Reunión 10 dic.md");
+        assert!(entity["occurred_at"].as_str().unwrap().starts_with("2026-12-10T20:00"));
+        assert!(entity.get("content").is_none_or(serde_json::Value::is_null), "the answer does not carry the text");
+
+        let id = entity["id"].as_str().unwrap();
+        let stored = w.state.entities.get(&w.state.user_id, id).await.unwrap().unwrap();
+        assert_eq!(stored.content.as_deref(), Some(text.as_str()), "the memory keeps all of it");
+    }
+
+    #[tokio::test]
+    async fn the_same_text_dropped_again_is_the_same_source_and_writes_nothing() {
+        let w = world().await;
+        let (status, first) = drop_file(&w, query("reuniones", "acta.md"), b"# Acta\nlo mismo").await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (status, again) = drop_file(&w, query("reuniones", "otro-nombre.txt"), b"# Acta\nlo mismo").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{again}");
+        assert_eq!(again["existing"]["id"], first["entity"]["id"]);
+        assert_eq!(files_in(&w.folder), 1);
+        let (status, _) = drop_file(&w, query("reuniones", "acta.md"), "# Acta\ncambió algo".as_bytes()).await;
+        assert_eq!(status, StatusCode::CREATED, "other text under the same name is a new file");
+        assert_eq!(files_in(&w.folder), 2);
+    }
+
+    #[tokio::test]
+    async fn only_a_documents_folder_of_that_project_takes_a_file() {
+        let w = world().await;
+        let primary = w.state.projects.get(&w.project).await.unwrap().unwrap().roots.iter().find(|r| r.role == RootRole::Primary).unwrap().id.clone();
+        let (status, _) = drop_file(&w, query(&primary, "acta.md"), b"texto").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(files_in(&w.code), 0, "nothing in the code folder");
+        let (status, _) = drop_file(&w, query("no-existe", "acta.md"), b"texto").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let response = upload(State(w.state.clone()), Path("project-that-is-not".into()), Query(query("reuniones", "acta.md")), Bytes::from_static(b"texto")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(files_in(&w.folder), 0);
+    }
+
+    #[tokio::test]
+    async fn a_documents_folder_that_looks_like_code_is_refused() {
+        let w = world().await;
+        std::fs::write(w.folder.join("Cargo.toml"), "[package]").unwrap();
+        let (status, answer) = drop_file(&w, query("reuniones", "acta.md"), b"texto").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert_eq!(files_in(&w.folder), 1, "only what was there");
+    }
+
+    #[tokio::test]
+    async fn what_is_refused_leaves_neither_a_file_nor_an_entity() {
+        let w = world().await;
+        let cases: [(&str, &[u8], StatusCode); 4] = [
+            ("acta.txt", b"MZ\x90\x00\x03\x00", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            ("acta.docx", b"texto", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            ("acta.md", b"", StatusCode::BAD_REQUEST),
+            ("acta.md", b"   \n ", StatusCode::BAD_REQUEST),
+        ];
+        for (name, bytes, expected) in cases {
+            let (status, _) = drop_file(&w, query("reuniones", name), bytes).await;
+            assert_eq!(status, expected, "{name}");
+        }
+        assert_eq!(files_in(&w.folder), 0);
+        let none = w.state.entities.find_source_by_hash(&w.state.user_id, &w.project, "anything").await.unwrap();
+        assert!(none.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_source_that_cannot_be_saved_takes_its_copy_back() {
+        let w = world().await;
+        let mut q = query("reuniones", "acta.md");
+        q.subtype = Some("not-a-subtype".into());
+        let (status, _) = drop_file(&w, q, b"texto de prueba").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(files_in(&w.folder), 0, "the copy made for the request is removed");
+        let mut dated = query("reuniones", "acta.md");
+        dated.occurred_at = Some("not a date".into());
+        let (status, _) = drop_file(&w, dated, b"texto de prueba").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(files_in(&w.folder), 0);
+    }
+
+    #[tokio::test]
+    async fn a_hostile_name_is_kept_inside_the_folder_and_the_original_is_bounded() {
+        let w = world().await;
+        let sent = format!("..\\..\\{}\n.md", "n".repeat(400));
+        let (status, answer) = drop_file(&w, query("reuniones", &sent), b"texto").await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        assert_eq!(files_in(&w.folder), 1);
+        assert!(answer["entity"]["fields"]["original_name"].as_str().unwrap().chars().count() <= MAX_ORIGINAL_NAME_CHARS);
+        assert!(!answer["entity"]["fields"]["original_name"].as_str().unwrap().contains('\n'));
+        let around = std::fs::read_dir(w.folder.parent().unwrap()).unwrap().count();
+        assert_eq!(around, 3, "next to the folder there are only the code folder and the database");
+    }
+}

@@ -250,7 +250,8 @@ pub fn root_warnings(root: &ProjectRoot) -> Vec<String> {
     warnings
 }
 
-fn find_code_marker(dir: &Path) -> Option<String> {
+/// A file or folder in `dir` that says it is a code repository (`.git`, `Cargo.toml`, `package.json`...).
+pub fn find_code_marker(dir: &Path) -> Option<String> {
     let entries: Vec<String> = std::fs::read_dir(dir).ok()?
         .filter_map(Result::ok)
         .map(|e| e.file_name().to_string_lossy().into_owned())

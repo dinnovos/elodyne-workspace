@@ -14,5 +14,6 @@ pub mod mcp_http;
 pub mod people;
 pub mod projects;
 pub mod settings;
+pub mod sources;
 pub mod terminal;
 pub mod users;

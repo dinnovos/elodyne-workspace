@@ -33,7 +33,7 @@ pub use project_store::{
     NewProject, PatchProject, Project, ProjectCandidate, ProjectRef,
     ProjectStore, ResolveError,
 };
-pub use project_roots::{NewProjectRoot, ProjectRoot, ProjectRootPatch, RootRole};
+pub use project_roots::{find_code_marker, NewProjectRoot, ProjectRoot, ProjectRootPatch, RootRole};
 pub use activity_store::{
     ActivityEvent, ActivityFilter, ActivityStore, GitBranch, ImportState, NewActivityEvent,
     ACTIVITY_KIND_COMMIT, ACTIVITY_KIND_MERGE,
@@ -47,7 +47,7 @@ pub use component_store::{Anchor, Component, ComponentMatcher, ComponentPatch, C
 pub use catalog::{CatalogStore, EntityType, ANY_KIND, KIND_COMMIT};
 pub use entity_store::{
     is_session_id, Attention, AttentionCounts, Confirmation, Connection, CreateOutcome, Direction, Entity, EntityFilter, EntityPatch,
-    EntityStore, NewConversation, NewEntity, NewRelation, Relation, TimelineFilter, CONVERSATION_SUBTYPE, OPEN_KINDS, OPEN_STATES,
+    EntityStore, NewConversation, NewEntity, NewRelation, Relation, TimelineFilter, CONVERSATION_SUBTYPE, MAX_SOURCE_CONTENT_LEN, MAX_TITLE_LEN, OPEN_KINDS, OPEN_STATES,
 };
 pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore, MAX_OPEN_REVIEWS_PER_PROJECT};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};
