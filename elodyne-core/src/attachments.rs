@@ -109,7 +109,7 @@ pub struct Attachments {
 }
 
 /// A positive number from the environment, or the default (a bad value is said, not ignored).
-fn positive_from_env<T: std::str::FromStr + PartialOrd + Default>(name: &str, default: T) -> T {
+pub(crate) fn positive_from_env<T: std::str::FromStr + PartialOrd + Default>(name: &str, default: T) -> T {
     match std::env::var(name) {
         Ok(raw) => match raw.trim().parse::<T>() {
             Ok(value) if value > T::default() => value,

@@ -28,6 +28,7 @@ mod git_reader;
 mod local_only;
 mod routes;
 mod skills;
+mod sources;
 mod state;
 mod transcripts;
 

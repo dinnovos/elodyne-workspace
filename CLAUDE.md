@@ -257,7 +257,13 @@ Adding or changing a tool:
 - **Commits** live in `activity_event`; their author is computed from the email. Links from an
   entity to a commit are optional (`commit:<sha>` refs).
 - **Folders (roots)** live on the project; code only in the primary root. Elodyne never writes
-  into a root. Validation rules: `project_roots.rs`.
+  into the primary root. It writes into a `documents` root in one case only: the person drops a
+  text file (`.md`, `.markdown`, `.txt`) on the Sources widget and it is copied there
+  (`sources.rs`). That write is never in the background, never overwrites or deletes anything
+  (a taken name gets `-2`, `-3`…, created exclusively), keeps the file to one name made by the
+  server inside the folder itself, takes only readable text (UTF-8 or UTF-16 with its mark, saved
+  as UTF-8; size from `ELODYNE_MAX_SOURCE_BYTES`, 2 MiB) and refuses a folder that looks like a
+  code repository. Validation rules: `project_roots.rs`.
 
 ### WebSocket protocols
 

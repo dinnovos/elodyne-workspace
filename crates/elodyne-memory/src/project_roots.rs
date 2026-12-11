@@ -7,7 +7,8 @@
 // backward compatibility.
 //
 // This module holds the pure validation rules (no database access) so they can be tested
-// in isolation. Elodyne never writes into a root.
+// in isolation. Elodyne never writes into the primary root; it writes into a `documents` root only when
+// the person drops a text file there from the Sources widget (see `elodyne-core/src/sources.rs`).
 
 use std::path::Path;
 
