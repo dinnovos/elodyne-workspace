@@ -233,7 +233,7 @@ port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://loc
 | **History** | `GET /api/v1/projects/{id}/timeline` (by when things happened, commits grouped by person and day; `?attention=new|review|open` lists what waits for someone) · `/timeline/summary` (commits and what was saved per week by kind, what waits for someone, undated) · `GET /api/v1/thread` · `GET /api/v1/entities/{id}/graph?depth=1..3` (the neighbourhood as nodes and edges, up to 150) · `GET /api/v1/entities/{id}/connections` (`?archived=true` also returns what was archived) · `GET /api/v1/entities/{id}/detail` (its own fields, a person's emails, a component's folders, the latest commits of either) · `GET /api/v1/projects/{id}/entities?q=&kind=&limit=` (search: by name, alias, email, summary or full text; latest changed when empty) · `GET /api/v1/entities/{id}/content` (its full text, only on request) · `PATCH /api/v1/entities/{id}` (date, status — `active`, `done`, `superseded`, `archived` —, title, summary or full text; the kind never changes) · `DELETE /api/v1/entities/{id}` (for good, with its relations; only from the app) |
 | **Activity (git)** | `/api/v1/projects/{id}/activity` · `/activity/refresh` · `/branches` |
 | **Review inbox** | `GET /api/v1/projects/{id}/reviews` (items with their entity, the suggested components and the project's components) · `/reviews/count` · `POST /api/v1/reviews/{id}/resolve` |
-| **Sources** | `POST /api/v1/projects/{id}/sources?root=&name=&subtype=` (the body is a `.md`/`.markdown`/`.txt` file: it is copied into the project's documents folder and saved as a source with its whole text; the same text twice is a 409) · `GET /api/v1/projects/{id}/sources` (the sources, with how many things came out of each) |
+| **Sources** | `POST /api/v1/projects/{id}/sources?root=&name=&subtype=` (the body is a `.md`/`.markdown`/`.txt` file: it is copied into the project's documents folder and saved as a source with its whole text; the same text twice is a 409) · `GET /api/v1/projects/{id}/sources` (the sources, with how many things came out of each) · `PUT`/`DELETE /api/v1/entities/{id}/used-in/{conversation}` (say a document was used in a conversation, or take that back; the document is never deleted) |
 | **People** | `/api/v1/people` · `/api/v1/people/{id}` |
 | **User / settings** | `/api/v1/user` · `/api/v1/settings` |
 | **Claude Code** | `GET /api/v1/claude/status` · `POST /api/v1/claude/connect` |
@@ -442,6 +442,10 @@ the next time the app checks (on startup or via the updater plugin).
 |----------|---------|-------------|
 | `ELODYNE_PORT` | `3335` | Backend HTTP port |
 | `ELODYNE_DB_PATH` | `~/.elodyne/core-db` | SurrealDB data directory |
+| `ELODYNE_MAX_SOURCE_BYTES` | `2097152` (2 MiB) | Largest text file taken as a source (never more than 4 MiB; the desktop app reads the same variable) |
+| `ELODYNE_ATTACHMENTS_DIR` | `~/.elodyne/attachments` | Where images pasted into a terminal are kept |
+| `ELODYNE_MAX_ATTACHMENT_BYTES` | `10485760` (10 MiB) | Largest pasted image |
+| `ELODYNE_ATTACHMENT_TTL_DAYS` | `7` | Days a pasted image is kept before it is swept at start |
 | `VITE_SERVER_URL` | `http://localhost:3335` | Frontend → backend URL |
 
 ---
