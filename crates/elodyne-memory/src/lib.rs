@@ -44,10 +44,10 @@ pub use transcript_store::{
 };
 pub use globset::GlobSet;
 pub use component_store::{Anchor, Component, ComponentMatcher, ComponentPatch, ComponentStore, NewComponent};
-pub use catalog::{CatalogStore, EntityType, ANY_KIND, KIND_COMMIT};
+pub use catalog::{builtin_kinds, comes_from_conversation, is_event_kind, kinds_not_events, kinds_open, CatalogStore, EntityType, ANY_KIND, KIND_COMMIT};
 pub use entity_store::{
     is_session_id, Attention, AttentionCounts, Confirmation, Connection, CreateOutcome, Direction, Entity, EntityFilter, EntityPatch,
-    EntityStore, NewConversation, NewEntity, NewRelation, Relation, TimelineFilter, CONVERSATION_SUBTYPE, MAX_SOURCE_CONTENT_LEN, MAX_TITLE_LEN, OPEN_KINDS, OPEN_STATES,
+    EntityStore, NewConversation, NewEntity, NewRelation, Relation, TimelineFilter, CONVERSATION_SUBTYPE, MAX_SOURCE_CONTENT_LEN, MAX_TITLE_LEN, OPEN_STATES,
 };
 pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore, MAX_OPEN_REVIEWS_PER_PROJECT};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};

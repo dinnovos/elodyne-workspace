@@ -986,7 +986,7 @@ async fn entity_save(state: &AppState, a: EntitySaveArgs) -> Result<String, Stri
     )];
 
     // The History orders by when things happened; an undated fact waits apart.
-    if entity.occurred_at.is_none() && !crate::routes::history::NOT_EVENTS.contains(&entity.kind.as_str()) {
+    if entity.occurred_at.is_none() && elodyne_memory::is_event_kind(&entity.kind) {
         out.push("No date: it waits under «Sin fecha» in the History. If the source says when it happened, update it with occurred_at.".to_string());
     }
 
@@ -1753,6 +1753,19 @@ mod tests {
         assert_eq!(read_only, 6);
     }
 
+    /// The text that tells Claude which kinds it may save is written by hand: a kind added to the
+    /// catalog and left out of it would never be offered.
+    #[test]
+    fn the_save_tool_names_every_built_in_kind() {
+        let list = tools_list_value();
+        let save = list["tools"].as_array().unwrap().iter().find(|t| t["name"] == "entity_save").unwrap();
+        let described = save["inputSchema"]["properties"]["kind"]["description"].as_str().unwrap();
+        let named: Vec<&str> = described.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
+        for kind in elodyne_memory::builtin_kinds() {
+            assert!(named.contains(&kind), "entity_save does not name the kind '{kind}': {described}");
+        }
+    }
+
     #[test]
     fn unknown_arguments_are_reported_with_the_valid_ones() {
         let e = parse::<EntityGetArgs>("entity_get", json!({ "id": "x", "deep": 2 })).err().unwrap();
@@ -1814,6 +1827,19 @@ mod tests {
         let titles: HashSet<String> = from.iter().filter_map(|c| c.other.as_ref().map(|e| e.title.clone())).collect();
         assert_eq!(titles, HashSet::from(["Use weighted score".to_string(), "Write the migration".to_string()]));
         assert!(from.iter().all(|c| c.relation.relation == "came_from"));
+    }
+
+    #[tokio::test]
+    async fn only_a_dated_fact_is_told_it_waits_without_a_date() {
+        let w = world().await;
+        let decision = entity_save(&w.state, save_args(json!({ "kind": "decision", "title": "Use weighted score", "project": w.project }))).await.unwrap();
+        assert!(decision.contains("No date"), "a decision is a fact for the timeline: {decision}");
+        let lesson = entity_save(&w.state, save_args(json!({ "kind": "lesson", "title": "Secrets go in Key Vault", "project": w.project }))).await.unwrap();
+        assert!(!lesson.contains("No date"), "a lesson is not an event: {lesson}");
+        let dated = entity_save(&w.state, save_args(json!({
+            "kind": "decision", "title": "Use SQL Server", "project": w.project, "occurred_at": "2026-11-20",
+        }))).await.unwrap();
+        assert!(!dated.contains("No date"), "{dated}");
     }
 
     /// The id inside "Saved decision «…» (entity:<id>) in …".

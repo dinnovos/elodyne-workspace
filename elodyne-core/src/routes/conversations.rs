@@ -120,9 +120,6 @@ pub(crate) async fn register(
     Ok(result)
 }
 
-/// Kinds that come out of a conversation (people, components and sources do not).
-pub(crate) const FROM_A_CONVERSATION: &[&str] = &["decision", "requirement", "task", "error", "idea", "question", "lesson"];
-
 /// The entity of the conversation `session`, created if Elodyne has not heard of it yet and the
 /// project is known.
 pub(crate) async fn conversation_entity(state: &AppState, project_id: Option<&str>, session: &str) -> Result<Option<Entity>, MemoryError> {
@@ -146,7 +143,7 @@ pub(crate) async fn tie_to_conversation(
     asserted_by:      &str,
     asserted_by_name: Option<&str>,
 ) -> Option<String> {
-    if !FROM_A_CONVERSATION.contains(&entity.kind.as_str()) {
+    if !elodyne_memory::comes_from_conversation(&entity.kind) {
         return None;
     }
     let conversation = match conversation_entity(state, entity.project_id.as_deref(), session).await {

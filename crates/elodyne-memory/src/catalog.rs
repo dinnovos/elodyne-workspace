@@ -53,6 +53,71 @@ const BUILTIN_ENTITY_TYPES: &[(&str, Option<&str>, &str)] = &[
     ("gotcha", Some("lesson"), "A trap that is easy to fall into."),
 ];
 
+/// What the rest of the memory does differently for a built-in top-level kind. The code asks the
+/// functions below instead of keeping a list of kinds of its own, so a new kind is declared here
+/// once; a test checks that every built-in top-level type has its entry.
+#[derive(Debug, Clone, Copy)]
+struct KindTraits {
+    name: &'static str,
+    /// What the person or an agent saves out of a conversation: it is tied to that conversation.
+    from_conversation: bool,
+    /// A dated fact that belongs in the timeline (a person, a component or a lesson is not one).
+    is_event: bool,
+    /// Waits for someone until it is attended to.
+    is_open: bool,
+}
+
+const fn kind(name: &'static str, from_conversation: bool, is_event: bool, is_open: bool) -> KindTraits {
+    KindTraits { name, from_conversation, is_event, is_open }
+}
+
+const KIND_TRAITS: &[KindTraits] = &[
+    kind("person",      false, false, false),
+    kind("source",      false, true,  false),
+    kind("component",   false, false, false),
+    kind("requirement", true,  true,  true),
+    kind("decision",    true,  true,  false),
+    kind("task",        true,  true,  true),
+    kind("error",       true,  true,  true),
+    kind("idea",        true,  true,  false),
+    kind("question",    true,  true,  true),
+    kind("lesson",      true,  false, false),
+];
+
+fn traits_of(name: &str) -> Option<&'static KindTraits> {
+    KIND_TRAITS.iter().find(|t| t.name == name)
+}
+
+fn names_where(keep: impl Fn(&KindTraits) -> bool) -> Vec<String> {
+    KIND_TRAITS.iter().filter(|t| keep(t)).map(|t| t.name.to_string()).collect()
+}
+
+/// The built-in top-level kinds, as the memory knows them.
+pub fn builtin_kinds() -> impl Iterator<Item = &'static str> {
+    KIND_TRAITS.iter().map(|t| t.name)
+}
+
+/// Whether what is saved of this kind comes out of a conversation (a kind that is not built in does not).
+pub fn comes_from_conversation(kind: &str) -> bool {
+    traits_of(kind).is_some_and(|t| t.from_conversation)
+}
+
+/// Whether this kind is a dated fact for the timeline. A kind that is not built in is: only the
+/// ones known not to be (a person, a component, a lesson) are left out.
+pub fn is_event_kind(kind: &str) -> bool {
+    traits_of(kind).is_none_or(|t| t.is_event)
+}
+
+/// The built-in kinds that are not events.
+pub fn kinds_not_events() -> Vec<String> {
+    names_where(|t| !t.is_event)
+}
+
+/// The built-in kinds that wait for someone until they are attended to.
+pub fn kinds_open() -> Vec<String> {
+    names_where(|t| t.is_open)
+}
+
 /// (name, inverse, description, allowed "from>to" pairs).
 const BUILTIN_RELATION_TYPES: &[(&str, &str, &str, &[&str])] = &[
     ("came_from", "origin_of", "The thing came out of this source (a meeting, a document).",
@@ -382,6 +447,42 @@ mod tests {
         let s = CatalogStore::new(open_surreal_connection(dir.path()).await.unwrap());
         s.seed().await.unwrap();
         (dir, s)
+    }
+
+    fn sorted(mut v: Vec<String>) -> Vec<String> {
+        v.sort();
+        v
+    }
+
+    fn strings(names: &[&str]) -> Vec<String> {
+        sorted(names.iter().map(|s| s.to_string()).collect())
+    }
+
+    /// Which built-in kinds come out of a conversation, are events and wait for someone: other
+    /// code (the timeline, the attention counts, the tie to a conversation) relies on exactly these.
+    #[test]
+    fn the_built_in_kinds_have_the_expected_traits() {
+        assert_eq!(sorted(kinds_open()), strings(&["task", "error", "question", "requirement"]));
+        assert_eq!(sorted(kinds_not_events()), strings(&["person", "component", "lesson"]));
+        let from_conversation: Vec<String> = builtin_kinds().filter(|k| comes_from_conversation(k)).map(String::from).collect();
+        assert_eq!(sorted(from_conversation), strings(&["decision", "requirement", "task", "error", "idea", "question", "lesson"]));
+    }
+
+    #[test]
+    fn a_kind_the_memory_does_not_know_is_a_dated_fact_that_comes_from_nowhere_and_never_waits() {
+        assert!(is_event_kind("risk"));
+        assert!(!comes_from_conversation("risk"));
+        assert!(!kinds_open().iter().any(|k| k == "risk"));
+        assert!(!is_event_kind("lesson") && !is_event_kind("person") && is_event_kind("decision"));
+    }
+
+    #[test]
+    fn every_built_in_top_level_type_has_its_traits_and_only_those() {
+        let mut declared: Vec<&str> = BUILTIN_ENTITY_TYPES.iter().filter(|(_, parent, _)| parent.is_none()).map(|(name, _, _)| *name).collect();
+        let mut with_traits: Vec<&str> = KIND_TRAITS.iter().map(|t| t.name).collect();
+        declared.sort_unstable();
+        with_traits.sort_unstable();
+        assert_eq!(declared, with_traits, "a new top-level type needs a line in KIND_TRAITS (and the other way round)");
     }
 
     #[tokio::test]

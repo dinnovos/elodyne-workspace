@@ -41,8 +41,6 @@ use elodyne_memory::{ActivityEvent, ActivityFilter, Attention, Entity, MemoryErr
 
 use crate::state::AppState;
 
-/// Kinds that are not events.
-pub(crate) const NOT_EVENTS: [&str; 3] = ["person", "component", "lesson"];
 /// Kinds that end a thread walk: everything touches them. (The graph's node shapes mirror this in `graph/shapes.ts`.)
 pub(crate) const HUB_KINDS: [&str; 2] = ["person", "component"];
 /// The pseudo-kind that asks for commits.
@@ -344,7 +342,7 @@ async fn fetch_streams(
             before: before.clone(),
             from: from.clone(),
             kinds: r.entity_kinds.clone(),
-            exclude_kinds: NOT_EVENTS.iter().map(|s| (*s).to_string()).collect(),
+            exclude_kinds: elodyne_memory::kinds_not_events(),
             ids: r.person_ids.clone(),
             text: r.text.clone(),
             attention: r.attention.clone(),
@@ -542,7 +540,7 @@ pub async fn summary(State(state): State<AppState>, Path(id): Path<String>, Quer
     }
 
     // What was saved, by week and kind: the dots of the activity map.
-    let exclude: Vec<String> = NOT_EVENTS.iter().map(|s| (*s).to_string()).collect();
+    let exclude: Vec<String> = elodyne_memory::kinds_not_events();
     let saved = match state.entities.kind_times_since(uid, &id, &exclude, &since).await {
         Ok(rows) => rows,
         Err(e) => return memory_error(&e),

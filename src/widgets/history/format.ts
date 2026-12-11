@@ -75,7 +75,7 @@ export interface StateChip {
 }
 
 /** Kinds that wait for someone until they are attended to. The server counts "abiertas" with the same
- *  rule (`OPEN_KINDS`, `OPEN_STATES` and `OPEN_CLAUSE` in entity_store.rs): change one, change the other. */
+ *  rule (`kinds_open` in catalog.rs, `OPEN_STATES` and `OPEN_CLAUSE` in entity_store.rs): change one, change the other. */
 const OPEN_KINDS = new Set(["task", "error", "question", "requirement"]);
 
 /**

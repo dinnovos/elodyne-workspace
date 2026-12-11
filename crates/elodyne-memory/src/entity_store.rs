@@ -41,13 +41,12 @@ pub const MAX_BROWSE: usize = 2000;
 pub const MAX_TIMELINE_LIMIT: usize = 2000;
 /// Most rows `kind_times_since` reads: enough for years of a busy project, and a bound on the answer.
 pub const MAX_KIND_TIMES: usize = 20_000;
-/// Kinds that wait for someone until they are attended to.
-pub const OPEN_KINDS: [&str; 4] = ["task", "error", "question", "requirement"];
 /// States (the free `state` field) that say a thing is still open.
 pub const OPEN_STATES: [&str; 5] = ["abierta", "abierto", "open", "todo", "in_progress"];
 /// Saved with a doubt: it waits for someone to confirm it.
 const REVIEW_CLAUSE: &str = "confirmation = 'suggested'";
-/// Open: an `OPEN_KINDS` thing nobody has attended to, or anything whose own state says it is open.
+/// Open: a thing of a kind that waits for someone (`kinds_open`) that nobody has attended to, or
+/// anything whose own state says it is open.
 /// The History widget draws the same rule in `stateChip` (src/widgets/history/format.ts); one thing it
 /// knows and this does not: a decision another one replaced reads as replaced there even if its state says open.
 const OPEN_CLAUSE: &str = "(((fields.state IN [NONE, NULL, '']) AND status = 'active' AND kind IN $open_kinds) OR fields.state IN $open_states)";
@@ -219,7 +218,7 @@ pub enum Attention {
     New(String),
     /// Saved with a doubt.
     Review,
-    /// Waiting to be attended to (see `OPEN_KINDS`).
+    /// Waiting to be attended to (see `kinds_open`).
     Open,
 }
 
@@ -994,7 +993,7 @@ impl EntityStore {
         if let Some(v) = text         { q = q.bind(("q", v.to_string())); }
         if let Some(v) = since        { q = q.bind(("since", v)); }
         if filter.attention == Some(Attention::Open) {
-            q = q.bind(("open_kinds", OPEN_KINDS.map(String::from).to_vec())).bind(("open_states", OPEN_STATES.map(String::from).to_vec()));
+            q = q.bind(("open_kinds", crate::catalog::kinds_open())).bind(("open_states", OPEN_STATES.map(String::from).to_vec()));
         }
         let mut res = q.await.map_err(|e| storage("timeline failed", e))?;
         let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("timeline deserialize", e))?;
@@ -1017,7 +1016,7 @@ impl EntityStore {
             .bind(("uid", user_id.to_string()))
             .bind(("pid", project_id.to_string()))
             .bind(("exclude", exclude_kinds.to_vec()))
-            .bind(("open_kinds", OPEN_KINDS.map(String::from).to_vec()))
+            .bind(("open_kinds", crate::catalog::kinds_open()))
             .bind(("open_states", OPEN_STATES.map(String::from).to_vec()));
         if let Some(v) = &since { q = q.bind(("since", v.clone())); }
         let mut res = q.await.map_err(|e| storage("attention counts failed", e))?;
