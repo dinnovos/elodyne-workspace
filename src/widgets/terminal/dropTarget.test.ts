@@ -50,6 +50,28 @@ describe("dropTarget (desktop app)", () => {
     expect(onA).not.toHaveBeenCalled();
   });
 
+  it("serves a zone that is not a terminal, by its own attribute, next to the terminals", async () => {
+    const { registerDropTarget, DROP_KEY_ATTRIBUTE } = await load();
+    const zone = document.createElement("button");
+    zone.setAttribute(DROP_KEY_ATTRIBUTE, "sources:w1");
+    const inside = document.createElement("span");
+    zone.append(inside);
+    document.body.append(zone);
+    const onZone = vi.fn();
+    const onB = vi.fn();
+    registerDropTarget("sources:w1", zone, onZone);
+    registerDropTarget("b", b, onB);
+    await settle();
+    (document as unknown as { __over: (e: Element) => void }).__over(inside);
+    handler!({ payload: { type: "drop", position: { x: 2, y: 2 }, paths: ["C:\\acta.md"] } });
+    expect(onZone).toHaveBeenCalledWith(["C:\\acta.md"]);
+    expect(onB).not.toHaveBeenCalled();
+    (document as unknown as { __over: (e: Element) => void }).__over(b);
+    handler!({ payload: { type: "drop", position: { x: 2, y: 2 }, paths: ["C:\\f.png"] } });
+    expect(onB).toHaveBeenCalledWith(["C:\\f.png"]);
+    expect(onZone).toHaveBeenCalledTimes(1);
+  });
+
   it("converts the physical position to page pixels", async () => {
     const { registerDropTarget } = await load();
     const spy = vi.fn(() => b);

@@ -2,6 +2,8 @@
 // copied into one of the project's documents folders and saved as a source with its whole text; each source
 // says whether anything came out of it yet, and "Analizar" types a pointer at a terminal of the project for
 // Claude to read it and extract what matters. Everything shown that came from a file is text, never HTML.
+// Files arrive three ways: picked, dropped on the page (browser), or dropped on the window (desktop app,
+// where Tauri hands over paths and the app reads them).
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import type { WidgetProps } from "../../canvas/registry/types";
@@ -10,12 +12,15 @@ import { CAN_PICK_FOLDER, pickFolder } from "../../lib/pickFolder";
 import { EntityOpener } from "../history/EntityOpener";
 import type { Entity } from "../history/api";
 import { dayLabel, kindLabel, localDay } from "../history/format";
+import { registerDropTarget } from "../terminal/dropTarget";
 import { ItemToast } from "../terminal/ItemToast";
+import { fileName } from "../terminal/attachments";
 import { ANALYZE_TYPED_NOTE, RETAKE_NOT_CONNECTED_NOTE, analyzePrompt } from "../terminal/retake";
 import { typeInTerminal } from "../terminal/terminalTypers";
 import { useItemActions } from "../terminal/useItemActions";
 import { useRetakeTargets, type RetakeTarget } from "../terminal/useRetakeTargets";
 import { uploadSource } from "./api";
+import { readDroppedFile } from "./desktopFiles";
 import { ACCEPT_ATTRIBUTE, MAX_FILES_AT_ONCE, checkFile } from "./files";
 import { useDocumentFolders } from "./useDocumentFolders";
 import { useSources } from "./useSources";
@@ -23,7 +28,6 @@ import "../semantic-colors.css";
 import "../conversations/ConversationsWidget.css";
 import "./SourcesWidget.css";
 
-const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 /** What a file can be saved as, and the word for each (`kindLabel` knows them). */
 const SUBTYPES = ["meeting", "email", "document"] as const;
 const DEFAULT_SUBTYPE = "meeting";
@@ -38,7 +42,7 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export function SourcesWidget(_props: WidgetProps) {
+export function SourcesWidget({ id }: WidgetProps) {
   const projectId = useDesktopProjectId();
   const folders = useDocumentFolders(projectId);
   const sources = useSources(projectId);
@@ -56,6 +60,8 @@ export function SourcesWidget(_props: WidgetProps) {
   const [folderPath, setFolderPath] = useState("");
   const [folderError, setFolderError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const zoneRef = useRef<HTMLButtonElement>(null);
+  const dropRef = useRef<(paths: string[]) => void>(() => {});
   const alive = useRef(true);
 
   // Set again on every mount: in development React mounts, unmounts and mounts once more.
@@ -69,11 +75,12 @@ export function SourcesWidget(_props: WidgetProps) {
   const root = folders.roots.find(r => r.id === rootId) ?? folders.roots[0] ?? null;
   const visible = sources.items.filter(item => !actions.isHidden(item.entity.id));
 
-  const upload = async (picked: File[]) => {
-    if (!projectId || !root || busy || picked.length === 0) return;
+  /** `earlier`: files that could not even be read (desktop drops), told together with the rest. */
+  const upload = async (picked: File[], earlier: UploadResult[] = []) => {
+    if (!projectId || !root || busy || (picked.length === 0 && earlier.length === 0)) return;
     setBusy(true);
     setResults([]);
-    const done: UploadResult[] = [];
+    const done: UploadResult[] = [...earlier];
     for (const file of picked.slice(0, MAX_FILES_AT_ONCE)) {
       const problem = checkFile(file, sources.maxBytes);
       if (problem) {
@@ -95,6 +102,32 @@ export function SourcesWidget(_props: WidgetProps) {
     setBusy(false);
     sources.reload();
   };
+
+  /** Files dropped on the desktop app arrive as paths: the app reads them, then they go up like any other. */
+  const uploadPaths = async (paths: string[]) => {
+    const files: File[] = [];
+    const unread: UploadResult[] = [];
+    for (const path of paths.slice(0, MAX_FILES_AT_ONCE)) {
+      try {
+        files.push(await readDroppedFile(path));
+      } catch (e) {
+        unread.push({ name: fileName(path), error: errorText(e) });
+      }
+    }
+    if (paths.length > MAX_FILES_AT_ONCE) {
+      unread.push({ name: `${paths.length - MAX_FILES_AT_ONCE} archivos más`, error: `se toman ${MAX_FILES_AT_ONCE} cada vez` });
+    }
+    if (alive.current) await upload(files, unread);
+  };
+  dropRef.current = paths => { void uploadPaths(paths); };
+
+  // The desktop app's drops are told to the window, not to the page: the zone asks to be the one under the pointer.
+  const hasZone = root !== null;
+  useEffect(() => {
+    const zone = zoneRef.current;
+    if (!zone || !hasZone) return;
+    return registerDropTarget(`sources:${id}`, zone, paths => dropRef.current(paths));
+  }, [id, hasZone]);
 
   const onPick = (event: ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(event.target.files ?? []);
@@ -206,6 +239,8 @@ export function SourcesWidget(_props: WidgetProps) {
           <button
             type="button"
             className={`sw-drop${over ? " sw-drop--over" : ""}`}
+            ref={zoneRef}
+            data-drop-key={`sources:${id}`}
             disabled={busy}
             onClick={() => inputRef.current?.click()}
             onDragEnter={onDragOver}
@@ -213,7 +248,7 @@ export function SourcesWidget(_props: WidgetProps) {
             onDragLeave={onDragLeave}
             onDrop={onDrop}
           >
-            {busy ? "Guardando…" : IS_TAURI ? "Elegir archivos .md o .txt" : "Suelta aquí archivos .md o .txt, o haz clic para elegirlos"}
+            {busy ? "Guardando…" : "Suelta aquí archivos .md o .txt, o haz clic para elegirlos"}
           </button>
           <input ref={inputRef} type="file" hidden multiple accept={ACCEPT_ATTRIBUTE} onChange={onPick} />
           {results.length > 0 && (

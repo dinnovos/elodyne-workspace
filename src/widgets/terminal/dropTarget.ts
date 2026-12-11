@@ -1,14 +1,16 @@
-// Files dragged from the file explorer onto a terminal. In the desktop app the window, not the page,
-// receives them: Tauri hands over their real paths with the pointer's position (in physical pixels),
-// so nothing has to be uploaded. One listener serves every terminal; the terminal under the pointer
-// (the topmost, by `data-terminal-key`) is the one that gets the paths. In a browser there is no such
-// event and nothing is registered.
+// Files dragged from the file explorer onto a terminal, or onto another drop zone (the Sources widget).
+// In the desktop app the window, not the page, receives them: Tauri hands over their real paths with the
+// pointer's position (in physical pixels). One listener serves every target; the one under the pointer
+// (the topmost, by `data-terminal-key` or `data-drop-key`) is the one that gets the paths. In a browser
+// there is no such event and nothing is registered.
 
 const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 /** Set on the terminal that would take the drop, for the page's CSS to mark. */
 export const DROP_OVER_ATTRIBUTE = "data-drop-over";
 export const TERMINAL_KEY_ATTRIBUTE = "data-terminal-key";
+/** The same for a zone that is not a terminal; its key must not be one a terminal can have. */
+export const DROP_KEY_ATTRIBUTE = "data-drop-key";
 
 interface Target {
   element: HTMLElement;
@@ -31,7 +33,8 @@ function targetAt(position: { x: number; y: number } | undefined): { key: string
   if (!position) return null;
   const scale = window.devicePixelRatio || 1;
   const hit = document.elementFromPoint(position.x / scale, position.y / scale);
-  const key = hit?.closest<HTMLElement>(`[${TERMINAL_KEY_ATTRIBUTE}]`)?.getAttribute(TERMINAL_KEY_ATTRIBUTE);
+  const holder = hit?.closest<HTMLElement>(`[${TERMINAL_KEY_ATTRIBUTE}], [${DROP_KEY_ATTRIBUTE}]`);
+  const key = holder?.getAttribute(TERMINAL_KEY_ATTRIBUTE) ?? holder?.getAttribute(DROP_KEY_ATTRIBUTE);
   const target = key ? targets.get(key) : undefined;
   return key && target ? { key, target } : null;
 }
@@ -72,7 +75,7 @@ async function startListening(): Promise<void> {
   }
 }
 
-/** Makes the terminal `key` (drawn in `element`) take files dropped on it. Returns how to stop. */
+/** Makes the target `key` (a terminal, or a zone with `data-drop-key`, drawn in `element`) take files dropped on it. Returns how to stop. */
 export function registerDropTarget(key: string, element: HTMLElement, onDrop: (paths: string[]) => void): () => void {
   if (!IS_TAURI) return () => {};
   targets.set(key, { element, onDrop });

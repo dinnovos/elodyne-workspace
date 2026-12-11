@@ -337,8 +337,11 @@ full-text index made storing it 12 times slower. `admin/reset` wipes the copy.
 `terminal`, `note`, `settings`, `history`, `review`, `conversations`, `projects`, `sources`
 
 `sources` ("Fuentes") is where a text file (`.md`, `.markdown`, `.txt`) enters the memory: picked or dropped
-(`SourcesWidget.tsx`; dropping works in a browser, in the desktop app Tauri swallows HTML5 drops and only the
-picker works), `POST /api/v1/projects/{id}/sources?root=&name=&subtype=` copies it into one of the project's
+(`SourcesWidget.tsx`). In a browser the page takes the drop. In the desktop app Tauri swallows HTML5 drops and
+hands over only the paths (the zone registers with the same `dropTarget.ts` as the terminals, by `data-drop-key`),
+so the app's own command `read_dropped_text` (`src-tauri/src/dropped_text.rs`) reads them: only `.md`,
+`.markdown` and `.txt`, absolute paths, regular files (no symlinks, folders or Windows device names), up to
+`ELODYNE_MAX_SOURCE_BYTES`, read only, never writes; the bytes go up like a picked file (`desktopFiles.ts`), `POST /api/v1/projects/{id}/sources?root=&name=&subtype=` copies it into one of the project's
 `documents` folders (`sources.rs`, rules in "Memory model") and saves a `source` entity with the **whole** text
 (a source may hold 4 MiB, `MAX_SOURCE_CONTENT_LEN`; every other kind 100,000 characters). The same text twice is
 the same source (`fields.hash`, a 409). `GET …/sources` lists them without their text and says how many things

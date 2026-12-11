@@ -10,6 +10,18 @@ const project = vi.hoisted(() => ({ id: "p1" as string | null }));
 const terminals = vi.hoisted(() => ({ list: [] as { id: string; label: string }[] }));
 const typeInTerminal = vi.hoisted(() => vi.fn());
 vi.mock("../../canvas/layout/store", () => ({ useDesktopProjectId: () => project.id }));
+const drops = vi.hoisted(() => ({
+  registered: [] as { key: string; element: HTMLElement; onDrop: (paths: string[]) => void }[],
+  stop: vi.fn(),
+}));
+const readDroppedFile = vi.hoisted(() => vi.fn());
+vi.mock("../terminal/dropTarget", () => ({
+  registerDropTarget: (key: string, element: HTMLElement, onDrop: (paths: string[]) => void) => {
+    drops.registered.push({ key, element, onDrop });
+    return drops.stop;
+  },
+}));
+vi.mock("./desktopFiles", () => ({ readDroppedFile }));
 vi.mock("../terminal/useRetakeTargets", () => ({ useRetakeTargets: () => terminals.list }));
 vi.mock("../terminal/terminalTypers", () => ({ typeInTerminal }));
 vi.mock("../history/api", async importOriginal => {
@@ -56,6 +68,9 @@ beforeEach(() => {
   project.id = "p1";
   terminals.list = [];
   typeInTerminal.mockReset();
+  drops.registered.length = 0;
+  drops.stop.mockReset();
+  readDroppedFile.mockReset();
   fetchSources.mockReset();
   fetchProject.mockReset();
   uploadSource.mockReset();
@@ -283,6 +298,75 @@ describe("adding files", () => {
     finish();
     await flush();
     screen.getByText("Guardada 1 fuente.");
+  });
+});
+
+describe("files dropped on the desktop app", () => {
+  const dropOnWindow = async (...paths: string[]) => {
+    drops.registered[drops.registered.length - 1].onDrop(paths);
+    await flush();
+  };
+
+  it("makes the zone take drops once there is a folder, and gives it up when it goes", async () => {
+    const { unmount } = mount();
+    await flush();
+    expect(drops.registered).toHaveLength(1);
+    expect(drops.registered[0].key).toBe("sources:w1");
+    expect(drops.registered[0].element).toBe(screen.getByRole("button", { name: /Suelta aquí/ }));
+    expect(drops.registered[0].element.getAttribute("data-drop-key")).toBe("sources:w1");
+    unmount();
+    expect(drops.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no drops while the project has no documents folder", async () => {
+    serve([root("main", "primary")], []);
+    mount();
+    await flush();
+    expect(drops.registered).toHaveLength(0);
+  });
+
+  it("reads each dropped path with the app and copies the files like picked ones", async () => {
+    readDroppedFile.mockImplementation(async (path: string) => file(path.split("\\").pop() ?? path));
+    mount();
+    await flush();
+    await dropOnWindow("C:\\Reuniones\\uno.md", "C:\\Reuniones\\dos.txt");
+    expect(readDroppedFile.mock.calls.map(c => c[0])).toEqual(["C:\\Reuniones\\uno.md", "C:\\Reuniones\\dos.txt"]);
+    expect(uploadSource.mock.calls.map(c => (c[2] as File).name)).toEqual(["uno.md", "dos.txt"]);
+    screen.getByText("Guardadas 2 fuentes.");
+  });
+
+  it("tells a path the app would not read, and still copies the others", async () => {
+    readDroppedFile.mockImplementation(async (path: string) => {
+      if (path.endsWith("informe.docx")) throw "solo se aceptan archivos .md, .markdown y .txt";
+      return file("acta.md");
+    });
+    mount();
+    await flush();
+    await dropOnWindow("C:\\x\\informe.docx", "C:\\x\\acta.md");
+    expect(uploadSource).toHaveBeenCalledTimes(1);
+    const text = screen.getByRole("alert").textContent ?? "";
+    expect(text).toContain("informe.docx: solo se aceptan archivos .md, .markdown y .txt");
+    expect(text).toContain("Guardada 1 fuente.");
+  });
+
+  it("tells it when none could be read, without asking the server for anything", async () => {
+    readDroppedFile.mockRejectedValue(new Error("no pude leer el archivo"));
+    mount();
+    await flush();
+    await dropOnWindow("C:\\x\\a.md");
+    expect(uploadSource).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("a.md: no pude leer el archivo");
+    expect(screen.queryByRole("button", { name: "Guardando…" })).toBeNull();
+  });
+
+  it("takes only a few paths at once and says so", async () => {
+    readDroppedFile.mockImplementation(async (path: string) => file(path));
+    mount();
+    await flush();
+    await dropOnWindow(...Array.from({ length: 12 }, (_, i) => `C:\\x\\acta-${i}.md`));
+    expect(readDroppedFile).toHaveBeenCalledTimes(10);
+    expect(uploadSource).toHaveBeenCalledTimes(10);
+    expect(screen.getByRole("alert").textContent).toContain("2 archivos más: se toman 10 cada vez");
   });
 });
 

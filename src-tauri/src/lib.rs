@@ -1,3 +1,5 @@
+mod dropped_text;
+
 use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
@@ -58,6 +60,17 @@ fn open_url(url: String) -> Result<(), String> {
     result.map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// The bytes of a text file (.md, .markdown, .txt) dropped on the app, for the Sources widget to upload: the
+/// webview only receives a drop's paths. Read only, never writes; see `dropped_text.rs` for what it refuses.
+#[tauri::command]
+async fn read_dropped_text(path: String) -> Result<tauri::ipc::Response, String> {
+    let max_bytes = dropped_text::max_bytes_from_env();
+    tauri::async_runtime::spawn_blocking(move || dropped_text::read_text_file(&path, max_bytes))
+        .await
+        .map_err(|_| "no pude leer el archivo".to_string())?
+        .map(tauri::ipc::Response::new)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -69,6 +82,7 @@ pub fn run() {
             save_layout,
             load_layout,
             open_url,
+            read_dropped_text,
         ])
         .setup(|app| {
             // In release builds, launch the bundled elodyne-core sidecar.
