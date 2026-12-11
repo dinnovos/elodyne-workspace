@@ -8,6 +8,7 @@ import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from
 import { Archive, ArchiveRestore, Check, ChevronDown, MessageSquareQuote, MessageSquareShare, RotateCcw, Trash2 } from "lucide-react";
 import type { Entity } from "../history/api";
 import { dayLabel, kindColor, kindLabel, localDay, localTime } from "../history/format";
+import { savedRank } from "../kinds";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { EntityModal } from "./EntityModal";
 import { ItemToast } from "./ItemToast";
@@ -16,17 +17,10 @@ import { useItemActions, type ItemActions } from "./useItemActions";
 import { RETAKE_NOT_CONNECTED_NOTE, RETAKE_TYPED_NOTE, type Retake } from "./retake";
 import { jumpTargetOf, type JumpTarget } from "./originJump";
 
-/** What matters most to find again goes first; any other kind follows in the order it came. */
-const KIND_ORDER = ["decision", "task", "question", "error", "requirement", "idea", "lesson", "source"];
 const DONE_GROUP = "done";
 const ARCHIVED_GROUP = "archived";
 /** Attended to, or replaced by another one: closed, but still worth seeing. */
 const CLOSED = new Set(["done", "superseded"]);
-
-function rank(kind: string): number {
-  const at = KIND_ORDER.indexOf(kind);
-  return at === -1 ? KIND_ORDER.length : at;
-}
 
 /** "16:47" for today, "4 dic" for another day, nothing when it has no date. */
 export function shortWhen(entity: Entity, today: string = localDay(new Date().toISOString())): string {
@@ -151,7 +145,7 @@ export function SavedCards({ entityId, retake, onSeeOrigin }: {
     else if (CLOSED.has(status)) closed.push(entity);
     else open.set(entity.kind, [...(open.get(entity.kind) ?? []), entity]);
   }
-  const ordered = [...open.entries()].sort(([a], [b]) => rank(a) - rank(b));
+  const ordered = [...open.entries()].sort(([a], [b]) => savedRank(a) - savedRank(b));
   const opened = visible.find(entity => entity.id === openId) ?? null;
 
   /** Types the item at the terminal's prompt and says so; true when it got there. */

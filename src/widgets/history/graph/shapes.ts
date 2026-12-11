@@ -1,8 +1,10 @@
 // One solid per kind of entity, so a kind is told apart by its shape and not only by its colour.
 
 import * as THREE from "three";
+import type { EntityKindKey } from "../../kinds";
+import { own } from "../format";
 
-const SHAPES: Record<string, () => THREE.BufferGeometry> = {
+const SHAPES: Record<EntityKindKey, () => THREE.BufferGeometry> = {
   decision: () => new THREE.OctahedronGeometry(1),
   task: () => new THREE.BoxGeometry(1.4, 1.4, 1.4),
   error: () => new THREE.TetrahedronGeometry(1.3),
@@ -19,5 +21,5 @@ const OTHER_SHAPE = (): THREE.BufferGeometry => new THREE.SphereGeometry(0.8, 12
 
 /** A new geometry for the kind; the caller owns it and disposes it. */
 export function shapeOf(kind: string): THREE.BufferGeometry {
-  return (Object.prototype.hasOwnProperty.call(SHAPES, kind) ? SHAPES[kind] : OTHER_SHAPE)();
+  return (own(SHAPES, kind) ?? OTHER_SHAPE)();
 }

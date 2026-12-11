@@ -3,9 +3,10 @@
 // a triangle for an error and a flag for what waits for review).
 
 import type { ReactNode } from "react";
+import type { KindKey } from "../kinds";
 import { own } from "./format";
 
-const KIND_PATHS: Record<string, ReactNode> = {
+const KIND_PATHS: Record<KindKey, ReactNode> = {
   decision: <path d="M8 1.5 14.5 8 8 14.5 1.5 8z" />,
   task: <><rect x="2" y="2" width="12" height="12" rx="2.5" /><path d="M5.3 8.2 7.1 10 10.8 6" /></>,
   error: <><path d="M8 2 14.5 13.5h-13z" /><path d="M8 6.5v3.2M8 11.7v.1" /></>,

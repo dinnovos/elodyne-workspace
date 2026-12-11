@@ -5,8 +5,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { kindColor, own } from "../history/format";
+import type { EntityKindKey } from "../kinds";
 
-const KIND_ICON: Record<string, LucideIcon> = {
+const KIND_ICON: Record<EntityKindKey, LucideIcon> = {
   idea: Lightbulb, decision: CircleCheck, question: CircleHelp, task: ListChecks, error: Bug, lesson: BookOpen,
   requirement: FileText, source: Quote, person: User, component: Box,
 };

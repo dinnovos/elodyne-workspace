@@ -52,13 +52,8 @@ export interface SearchResults {
 /** Longest search text the server accepts. */
 export const SEARCH_MAX_CHARS = 200;
 
-export const SAVE_KINDS = ["idea", "decision", "question", "task", "error", "lesson"] as const;
-export type SaveKind = (typeof SAVE_KINDS)[number];
-
-/** The names the buttons that save use (the memory itself calls a lesson a "Lección"). */
-export const SAVE_LABEL: Record<SaveKind, string> = {
-  idea: "Idea", decision: "Decisión", question: "Pregunta", task: "Tarea", error: "Error", lesson: "Conocimiento",
-};
+// The buttons that save a selection are declared with the kinds (kinds.ts).
+export { SAVE_KINDS, SAVE_LABEL, type SaveKind } from "../kinds";
 
 /** A page of the conversation; the newest one when `page` is left out. */
 export function fetchMessages(projectId: string, session: string, page?: number): Promise<MessagePage> {

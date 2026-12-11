@@ -1,20 +1,9 @@
 // Labels, colors and dates of the History widget.
 
+import { KIND_KEYS, KINDS, kindColorVariable, waitsForSomeone } from "../kinds";
 import type { Entity, TimelineItem } from "./api";
 
-export const KIND_LABEL: Record<string, string> = {
-  decision: "Decisión",
-  source: "Fuente",
-  idea: "Idea",
-  task: "Tarea",
-  error: "Error",
-  question: "Pregunta",
-  requirement: "Requisito",
-  lesson: "Lección",
-  person: "Persona",
-  component: "Componente",
-  commits: "Commits",
-};
+export const KIND_LABEL: Record<string, string> = Object.fromEntries(KIND_KEYS.map(k => [k, KINDS[k].label]));
 
 const SUBTYPE_LABEL: Record<string, string> = {
   meeting: "Reunión",
@@ -23,20 +12,8 @@ const SUBTYPE_LABEL: Record<string, string> = {
   document: "Documento",
 };
 
-/** Colors are CSS variables (HistoryWidget.css), so each theme has ones that can be read in it. */
-export const KIND_COLOR: Record<string, string> = {
-  decision: "var(--hw-decision)",
-  source: "var(--hw-source)",
-  idea: "var(--hw-idea)",
-  task: "var(--hw-task)",
-  error: "var(--hw-error)",
-  question: "var(--hw-question)",
-  requirement: "var(--hw-requirement)",
-  lesson: "var(--hw-lesson)",
-  person: "var(--hw-person)",
-  component: "var(--hw-component)",
-  commits: "var(--hw-commits)",
-};
+/** Colors are CSS variables (semantic-colors.css), so each theme has ones that can be read in it. */
+export const KIND_COLOR: Record<string, string> = Object.fromEntries(KIND_KEYS.map(k => [k, kindColorVariable(k)]));
 
 /** A value of a table by a key that comes from the server: only the table's own entries, never
  *  something inherited by every object (`constructor`, `toString`). */
@@ -74,18 +51,16 @@ export interface StateChip {
   tone: StateTone;
 }
 
-/** Kinds that wait for someone until they are attended to. The server counts "abiertas" with the same
- *  rule (`kinds_open` in catalog.rs, `OPEN_STATES` and `OPEN_CLAUSE` in entity_store.rs): change one, change the other. */
-const OPEN_KINDS = new Set(["task", "error", "question", "requirement"]);
-
 /**
  * What a row says about a thing's state, and only when it is not the usual one: a decision that is
- * simply in force says nothing, a task nobody has attended to says "abierta".
+ * simply in force says nothing, a task nobody has attended to says "abierta". Which kinds wait is in
+ * kinds.ts; the server counts "abiertas" by the same rule (`kinds_open` in catalog.rs, `OPEN_STATES` and
+ * `OPEN_CLAUSE` in entity_store.rs): change one, change the other.
  */
 export function stateChip(entity: Entity, replaced: boolean): StateChip | null {
   if (replaced && entity.kind === "decision") return { label: "reemplazada", tone: "muted" };
   const label = statusLabel(entity);
-  if (label === null) return OPEN_KINDS.has(entity.kind) ? { label: "abierta", tone: "open" } : null;
+  if (label === null) return waitsForSomeone(entity.kind) ? { label: "abierta", tone: "open" } : null;
   if (label === "activa") return null;
   if (label === "atendido" || label === "done") return { label, tone: "done" };
   if (["reemplazada", "archivada", "revocada"].includes(label)) return { label, tone: "muted" };

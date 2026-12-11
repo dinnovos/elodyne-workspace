@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import semantic from "../semantic-colors.css?raw";
+import { KIND_KEYS, kindColorVariable } from "../kinds";
 import historyCss from "./HistoryWidget.css?raw";
 import reviewCss from "../review/ReviewWidget.css?raw";
 import badgeCss from "../review/ReviewBadge.css?raw";
@@ -211,6 +212,8 @@ describe("the code", () => {
 
   it("only names variables that exist in both themes", () => {
     const used = new Set(SOURCES.flatMap(([, s]) => [...s.matchAll(/var\((--hw-[\w-]+)\)/g)].map(m => m[1])));
+    // The colour of each kind is built from its name (kinds.ts), so those are named here, not read from the code.
+    for (const kind of KIND_KEYS) used.add(/var\((--hw-[\w-]+)\)/.exec(kindColorVariable(kind))?.[1] ?? "");
     expect(used.size).toBeGreaterThan(10);
     for (const name of used) {
       expect(Object.keys(dark), `${name} (dark)`).toContain(name);
