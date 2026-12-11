@@ -29,7 +29,7 @@ import { HttpError } from "../../lib/api/client";
 import type { ProjectRoot } from "../../lib/types/project";
 import * as history from "../history/api";
 import { entity } from "../history/fixtures";
-import { advance, flush } from "../history/testing";
+import { advance, emitChange, flush } from "../history/testing";
 import * as sources from "../sources/api";
 import { DocumentsTab } from "./DocumentsTab";
 import * as documents from "./documents";
@@ -165,6 +165,17 @@ describe("the documents of a conversation", () => {
     await flush();
     expect(fetchConnections).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("Acta del comité")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("shows a document another window linked once the memory says it changed", async () => {
+    fetchConnections.mockResolvedValue(answer());
+    await show();
+    expect(screen.queryByText("Acta del comité")).toBeNull();
+    fetchConnections.mockResolvedValue(answer(connection("used_in", acta)));
+    emitChange("memory");
+    await advance(1000);
+    screen.getByText("Acta del comité");
     vi.useRealTimers();
   });
 

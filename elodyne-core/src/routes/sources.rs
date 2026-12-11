@@ -574,8 +574,20 @@ mod tests {
             assert_eq!(status, expected, "{name}");
         }
         assert_eq!(files_in(&w.folder), 0);
-        let none = w.state.entities.find_source_by_hash(&w.state.user_id, &w.project, "anything").await.unwrap();
-        assert!(none.is_none());
+        let kept = w.state.entities.list_sources(&w.state.user_id, &w.project, 10).await.unwrap();
+        assert!(kept.is_empty(), "no source was saved: {kept:?}");
+    }
+
+    #[tokio::test]
+    async fn a_text_over_the_limit_is_refused_and_leaves_nothing() {
+        let w = world().await;
+        let over = vec![b'a'; w.state.sources.max_bytes() + 1];
+        let (status, answer) = drop_file(&w, query("reuniones", "enorme.md"), &over).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{answer}");
+        let exactly = vec![b'a'; w.state.sources.max_bytes()];
+        let (status, answer) = drop_file(&w, query("reuniones", "justo.md"), &exactly).await;
+        assert_eq!(status, StatusCode::CREATED, "the limit itself is allowed: {answer}");
+        assert_eq!(files_in(&w.folder), 1, "only the one that fit");
     }
 
     #[tokio::test]

@@ -358,6 +358,7 @@ mod tests {
         assert!(matches!(s.prepare("x.md", b""), Err(SourceError::Empty)));
         assert!(matches!(s.prepare("x.md", b"  \n\t \r\n"), Err(SourceError::Empty)));
         assert!(matches!(s.prepare("x.md", &vec![b'a'; 1025]), Err(SourceError::TooLarge { max: 1024 })));
+        assert_eq!(Sources::new(usize::MAX).max_bytes(), elodyne_memory::MAX_SOURCE_CONTENT_LEN, "a setting above what an entity stores is held to it");
         assert!(s.prepare("x.md", &vec![b'a'; 1024]).is_ok());
         assert!(matches!(s.prepare("x.docx", b"texto"), Err(SourceError::UnsupportedKind)));
     }
