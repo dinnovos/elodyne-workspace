@@ -262,7 +262,8 @@ Adding or changing a tool:
   `graph/shapes2d.ts`, solids `graph/shapes.ts`), so a kind added to `KINDS` makes the compiler ask for each
   drawing, plus two lines of colour `--hw-<kind>` per theme in `semantic-colors.css` (`theme.test.ts` checks
   them). `kinds.test.ts` reads `catalog.rs` and fails if the two lists name different kinds or disagree on
-  which wait. To add a kind: `KIND_TRAITS` and the catalog seed, `entity_save`'s text, `KINDS`, the four
+  which wait. A **plan** is something the person wants to see fulfilled (phases or steps as a markdown
+  checklist in `content`, open until done; a task can be `part_of` it). To add a kind: `KIND_TRAITS` and the catalog seed, `entity_save`'s text, `KINDS`, the four
   drawings and the colours; the History filter list in `EntitySearch.tsx` is its own choice.
   A test fails when a built-in top-level type has no entry there, or when `entity_save`'s text does not
   name every built-in kind. A kind the memory does not know (an agent's `catalog_add`) is a dated fact

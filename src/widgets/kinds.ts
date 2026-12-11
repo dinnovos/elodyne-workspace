@@ -21,14 +21,15 @@ interface KindInfo {
 /** In the order the legends list them. */
 export const KINDS = {
   decision: { label: "Decisión", savedRank: 0, save: { order: 1, label: "Decisión" } },
-  source: { label: "Fuente", savedRank: 7 },
-  idea: { label: "Idea", savedRank: 5, save: { order: 0, label: "Idea" } },
+  source: { label: "Fuente", savedRank: 8 },
+  idea: { label: "Idea", savedRank: 6, save: { order: 0, label: "Idea" } },
   task: { label: "Tarea", waits: true, savedRank: 1, save: { order: 3, label: "Tarea" } },
-  error: { label: "Error", waits: true, savedRank: 3, save: { order: 4, label: "Error" } },
-  question: { label: "Pregunta", waits: true, savedRank: 2, save: { order: 2, label: "Pregunta" } },
-  requirement: { label: "Requisito", waits: true, savedRank: 4 },
+  plan: { label: "Plan", waits: true, savedRank: 2, save: { order: 4, label: "Plan" } },
+  error: { label: "Error", waits: true, savedRank: 4, save: { order: 5, label: "Error" } },
+  question: { label: "Pregunta", waits: true, savedRank: 3, save: { order: 2, label: "Pregunta" } },
+  requirement: { label: "Requisito", waits: true, savedRank: 5 },
   // The memory itself calls it a "Lección"; the button says "Conocimiento".
-  lesson: { label: "Lección", savedRank: 6, save: { order: 5, label: "Conocimiento" } },
+  lesson: { label: "Lección", savedRank: 7, save: { order: 6, label: "Conocimiento" } },
   person: { label: "Persona" },
   component: { label: "Componente" },
   commits: { label: "Commits", notAnEntity: true },

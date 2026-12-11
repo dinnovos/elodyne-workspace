@@ -9,6 +9,7 @@ const SHAPES: Record<EntityKindKey, () => THREE.BufferGeometry> = {
   task: () => new THREE.BoxGeometry(1.4, 1.4, 1.4),
   error: () => new THREE.TetrahedronGeometry(1.3),
   idea: () => new THREE.IcosahedronGeometry(1),
+  plan: () => new THREE.CylinderGeometry(1, 1, 0.55, 8),
   source: () => new THREE.CylinderGeometry(0.9, 0.9, 1.4, 16),
   question: () => new THREE.DodecahedronGeometry(1),
   requirement: () => new THREE.BoxGeometry(1.9, 0.9, 1.2),

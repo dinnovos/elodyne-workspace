@@ -33,6 +33,7 @@ const SHAPES: Record<EntityKindKey, Shape2D> = {
   task: { d: polygon([[-0.95, -0.95], [0.95, -0.95], [0.95, 0.95], [-0.95, 0.95]]), evenOdd: false },
   error: { d: polygon([[0, -1.2], [1.15, 0.85], [-1.15, 0.85]]), evenOdd: false },
   idea: { d: regular(6, 1.1), evenOdd: false },
+  plan: { d: regular(8, 1.15), evenOdd: false },
   // A page with a folded corner.
   source: { d: polygon([[-0.9, -1], [0.45, -1], [0.9, -0.55], [0.9, 1], [-0.9, 1]]), evenOdd: false },
   question: { d: regular(5, 1.15), evenOdd: false },

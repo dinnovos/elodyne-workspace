@@ -12,7 +12,9 @@ description: Save into Elodyne what this conversation settled or left open and i
 2. **Go through this conversation** and collect only what the user would be sorry to lose:
    - **Settled** (the user said yes, chose, or agreed): `kind=decision`.
    - **Open** (asked and not answered, or waiting on someone): `kind=question`.
-   - **Promised or still to do**: `kind=task`.
+   - **Promised or still to do**: `kind=task`. **Something the user wants to see fulfilled, laid out in
+     phases or steps**: `kind=plan`, the steps as a checklist in `content` (`- [ ] step`), and each
+     task that belongs to it linked `part_of` the plan.
    - **Something that broke and how it was found**: `kind=error`. **An idea to come back to**:
      `kind=idea`.
    Not routine edits, not what git already records, and nothing you are only guessing: if you

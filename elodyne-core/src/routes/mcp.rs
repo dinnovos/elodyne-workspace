@@ -71,8 +71,8 @@ const TOOL_DEFS: &[ToolDef] = &[
     ToolDef {
         name: "entity_save",
         title: "Save to the project memory",
-        description: "Create or update anything in the project memory: a decision, task, requirement, error, \
-                      idea, question, lesson, source (meeting, email, document, conversation), person or \
+        description: "Create or update anything in the project memory: a decision, task, plan, requirement, \
+                      error, idea, question, lesson, source (meeting, email, document, conversation), person or \
                       component. Can connect it to other entities in the same call (links). Warns instead of \
                       duplicating when the title already exists. When you are not sure, pass doubt: it is saved \
                       unconfirmed and waits in the user's review inbox.",
@@ -259,7 +259,7 @@ struct AnchorArg {
 struct EntitySaveArgs {
     /// Id of the entity to update (entity:<uuid>). Omit to create.
     id:                   Option<String>,
-    /// Type to create: decision, task, requirement, error, idea, question, lesson, source, person, component, or one from catalog_list.
+    /// Type to create: decision, task, plan, requirement, error, idea, question, lesson, source, person, component, or one from catalog_list.
     kind:                 Option<String>,
     /// e.g. meeting|email|conversation|document for a source; convention|error_fix|pattern|gotcha for a lesson; module|screen|class|helper|submodule for a component.
     subtype:              Option<String>,
@@ -296,7 +296,7 @@ struct EntitySaveArgs {
     /// Save even though something with the same title exists.
     #[serde(default)]
     allow_duplicate:      bool,
-    /// The session id of this conversation (the session-start briefing gives it). A decision, task, error, idea, question or lesson is tied to that conversation; with kind=source subtype=conversation it saves the conversation's own summary.
+    /// The session id of this conversation (the session-start briefing gives it). A decision, task, plan, error, idea, question or lesson is tied to that conversation; with kind=source subtype=conversation it saves the conversation's own summary.
     session:              Option<String>,
     /// With session (or with id, to add it to an item already saved): the words from the conversation that justify this, 8 to 200 characters copied exactly, ideally the person's own words from an earlier message (not the turn you are writing: it may not be in the conversation's copy yet). Whitespace is collapsed. Elodyne uses them to take the person to the message where it was said. Not for people, components or the conversation's own summary.
     quote:                Option<String>,
@@ -897,7 +897,7 @@ fn quote_of(a: &EntitySaveArgs) -> Result<Option<String>, String> {
         return Err("quote points into a conversation: pass session too".to_string());
     }
     if a.kind.as_deref().map(str::trim).is_some_and(|k| !kind_takes_quote(k)) || is_conversation_summary(a) {
-        return Err("quote is for what was said in a conversation (decision, task, error, idea, question, lesson), not for people, components or the conversation's own summary".to_string());
+        return Err("quote is for what was said in a conversation (decision, task, plan, error, idea, question, lesson), not for people, components or the conversation's own summary".to_string());
     }
     Ok(Some(quote))
 }
@@ -1878,6 +1878,29 @@ mod tests {
         let shown = entity_get(&w.state, EntityGetArgs { id: saved_id(&out), depth: None, full: false }).await.unwrap();
         assert!(shown.contains("Content:\nall of it"), "{shown}");
         assert!(!shown.contains("clipped"));
+    }
+
+    #[tokio::test]
+    async fn a_plan_keeps_its_steps_comes_from_the_conversation_and_has_tasks_part_of_it() {
+        let w = world().await;
+        let steps = "## Fase 1\n- [ ] Revisar el contrato\n- [x] Pedir acceso";
+        let plan = entity_save(&w.state, save_args(json!({
+            "kind": "plan", "title": "Migrar el servidor", "project": w.project, "content": steps, "session": SESSION,
+        }))).await.unwrap();
+        let plan_id = saved_id(&plan);
+        let stored = w.state.entities.get(&w.state.user_id, &plan_id).await.unwrap().unwrap();
+        assert_eq!(stored.content.as_deref(), Some(steps));
+        let conversation = w.state.entities.find_conversation(&w.state.user_id, SESSION).await.unwrap().unwrap();
+        let ties = w.state.entities.connections(&w.state.user_id, &plan_id).await.unwrap();
+        assert!(ties.iter().any(|c| c.relation.relation == "came_from" && c.other_ref == conversation.id), "tied to the conversation it was said in");
+
+        let task = entity_save(&w.state, save_args(json!({
+            "kind": "task", "title": "Revisar el contrato", "project": w.project,
+            "links": [{ "relation": "part_of", "to": plan_id }],
+        }))).await.unwrap();
+        assert!(!task.contains("could not") && !task.to_lowercase().contains("error"), "a task can be part of a plan: {task}");
+        let of_plan = w.state.entities.connections(&w.state.user_id, &plan_id).await.unwrap();
+        assert!(of_plan.iter().any(|c| c.relation.relation == "part_of"), "the plan knows its task");
     }
 
     /// The id inside "Saved decision «…» (entity:<id>) in …".

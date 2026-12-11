@@ -31,7 +31,7 @@ interface QuickFormProps {
 
 // Conservative estimates for overflow clamping without needing to measure the
 // element first (avoids the visibility:hidden flicker pattern).
-const TOOLBAR_MIN_W  = 600;
+const TOOLBAR_MIN_W  = 700;
 const TOOLBAR_MAX_H  = 44;
 const EDGE_MARGIN    = 8;
 const GAP_ABOVE      = 6; // px gap between toolbar bottom edge and mouseup point
@@ -51,7 +51,8 @@ function computeStyle(anchorX: number, anchorY: number): React.CSSProperties {
   }
 
   // Clamp horizontally so the toolbar stays inside the viewport
-  const halfW = TOOLBAR_MIN_W / 2;
+  // A window narrower than the toolbar wraps its buttons (see .sel-toolbar-buttons), so it is never wider than the window.
+  const halfW = Math.min(TOOLBAR_MIN_W, vw - 2 * EDGE_MARGIN) / 2;
   if (left - halfW < EDGE_MARGIN)      left = halfW + EDGE_MARGIN;
   if (left + halfW > vw - EDGE_MARGIN) left = vw - EDGE_MARGIN - halfW;
 

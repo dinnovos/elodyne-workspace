@@ -9,6 +9,7 @@ import { own } from "./format";
 const KIND_PATHS: Record<KindKey, ReactNode> = {
   decision: <path d="M8 1.5 14.5 8 8 14.5 1.5 8z" />,
   task: <><rect x="2" y="2" width="12" height="12" rx="2.5" /><path d="M5.3 8.2 7.1 10 10.8 6" /></>,
+  plan: <><circle cx="3.6" cy="12.4" r="1.7" /><circle cx="12.4" cy="3.6" r="1.7" /><path d="M5.3 12.4h3.4a2.3 2.3 0 0 0 0-4.6H7.3a2.3 2.3 0 0 1 0-4.6h3.4" /></>,
   error: <><path d="M8 2 14.5 13.5h-13z" /><path d="M8 6.5v3.2M8 11.7v.1" /></>,
   idea: <path d="m8 1.8 1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.1l-3.7 2.2.8-4.2L2 6.2l4.2-.5z" />,
   source: <><path d="M4 1.8h5.5L13 5.3v8.9H4z" /><path d="M9.5 1.8v3.6H13" /></>,

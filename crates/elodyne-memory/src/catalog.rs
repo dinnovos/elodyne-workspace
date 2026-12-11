@@ -31,6 +31,7 @@ const BUILTIN_ENTITY_TYPES: &[(&str, Option<&str>, &str)] = &[
     ("requirement", None, "Something the product must do, as someone asked for it."),
     ("decision", None, "Something that was agreed, with the reason it was agreed. Replaced by a newer decision, never edited away."),
     ("task", None, "Work to be done."),
+    ("plan", None, "Something the person wants to see fulfilled, laid out in phases or steps. Open until it is done."),
     ("error", None, "Something that failed or behaves wrongly."),
     ("idea", None, "Something worth analysing that nobody decided yet."),
     ("question", None, "Something unresolved that someone has to answer."),
@@ -78,6 +79,7 @@ const KIND_TRAITS: &[KindTraits] = &[
     kind("requirement", true,  true,  true),
     kind("decision",    true,  true,  false),
     kind("task",        true,  true,  true),
+    kind("plan",        true,  true,  true),
     kind("error",       true,  true,  true),
     kind("idea",        true,  true,  false),
     kind("question",    true,  true,  true),
@@ -121,7 +123,7 @@ pub fn kinds_open() -> Vec<String> {
 /// (name, inverse, description, allowed "from>to" pairs).
 const BUILTIN_RELATION_TYPES: &[(&str, &str, &str, &[&str])] = &[
     ("came_from", "origin_of", "The thing came out of this source (a meeting, a document).",
-        &["decision>source", "requirement>source", "task>source", "error>source", "idea>source", "question>source", "lesson>source"]),
+        &["decision>source", "requirement>source", "task>source", "plan>source", "error>source", "idea>source", "question>source", "lesson>source"]),
     ("used_in", "used", "The document was used in this conversation with an agent.", &["source>source"]),
     ("took_part_in", "had_participant", "The person took part in this source.", &["person>source"]),
     ("requested_by", "requested", "The requirement was asked for by this person.", &["requirement>person"]),
@@ -129,8 +131,8 @@ const BUILTIN_RELATION_TYPES: &[(&str, &str, &str, &[&str])] = &[
     ("assigned_to", "assigned", "The task is assigned to this person.", &["task>person"]),
     ("reported_by", "reported", "The error was reported by this person.", &["error>person"]),
     ("affects", "affected_by", "The thing changes or concerns this component.",
-        &["decision>component", "requirement>component", "error>component", "task>component", "idea>component", "lesson>component"]),
-    ("part_of", "has_part", "Belongs to a larger component or requirement.", &["component>component", "task>requirement"]),
+        &["decision>component", "requirement>component", "error>component", "task>component", "plan>component", "idea>component", "lesson>component"]),
+    ("part_of", "has_part", "Belongs to a larger component, requirement or plan.", &["component>component", "task>requirement", "task>plan"]),
     ("depends_on", "depended_on_by", "Cannot be done or understood without the other.",
         &["task>task", "requirement>requirement", "component>component"]),
     ("replaces", "replaced_by", "Supersedes an older decision or requirement.", &["decision>decision", "requirement>requirement"]),
@@ -462,10 +464,10 @@ mod tests {
     /// code (the timeline, the attention counts, the tie to a conversation) relies on exactly these.
     #[test]
     fn the_built_in_kinds_have_the_expected_traits() {
-        assert_eq!(sorted(kinds_open()), strings(&["task", "error", "question", "requirement"]));
+        assert_eq!(sorted(kinds_open()), strings(&["task", "plan", "error", "question", "requirement"]));
         assert_eq!(sorted(kinds_not_events()), strings(&["person", "component", "lesson"]));
         let from_conversation: Vec<String> = builtin_kinds().filter(|k| comes_from_conversation(k)).map(String::from).collect();
-        assert_eq!(sorted(from_conversation), strings(&["decision", "requirement", "task", "error", "idea", "question", "lesson"]));
+        assert_eq!(sorted(from_conversation), strings(&["decision", "requirement", "task", "plan", "error", "idea", "question", "lesson"]));
     }
 
     #[test]
@@ -491,7 +493,7 @@ mod tests {
         s.seed().await.unwrap();
         let types = s.entity_types().await.unwrap();
         let top: Vec<&str> = types.iter().filter(|t| t.parent.is_none()).map(|t| t.name.as_str()).collect();
-        for expected in ["person", "source", "component", "requirement", "decision", "task", "error", "idea", "question", "lesson"] {
+        for expected in ["person", "source", "component", "requirement", "decision", "task", "plan", "error", "idea", "question", "lesson"] {
             assert!(top.contains(&expected), "missing {expected}");
         }
         assert_eq!(types.len(), BUILTIN_ENTITY_TYPES.len(), "seeding twice must not duplicate");

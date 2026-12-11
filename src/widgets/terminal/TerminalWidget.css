@@ -221,6 +221,7 @@
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
   overflow: hidden;
   min-width: 220px;
+  max-width: calc(100vw - 16px);
   animation: sel-toolbar-in 0.12s ease;
 }
 
@@ -231,6 +232,7 @@
 
 .sel-toolbar-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 1px;
   padding: 4px;
 }

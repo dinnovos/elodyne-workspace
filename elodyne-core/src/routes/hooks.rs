@@ -219,7 +219,7 @@ fn build_briefing(
     if let Some((session, entity)) = current {
         sections.push(format!(
             "[THIS CONVERSATION] session {session} (entity {entity}). When you save a decision, task, \
-             error, idea, question or lesson with entity_save, pass session=\"{session}\" so Elodyne \
+             plan, error, idea, question or lesson with entity_save, pass session=\"{session}\" so Elodyne \
              ties it to this conversation. If you list decisions, questions or tasks that are pending or \
              settled in this conversation, save them in the same turn. When it ends, or the user asks \
              for a summary, save it with entity_save kind=source subtype=conversation \
