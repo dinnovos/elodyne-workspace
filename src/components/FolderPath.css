@@ -1,0 +1,18 @@
+.fp { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fp-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fp-icon { flex: 0 0 auto; color: var(--text-muted); }
+/* The beginning of the path gives way first; the folder's own name always stays. */
+.fp-path { display: flex; min-width: 0; font: 11.5px var(--font-data, monospace); color: var(--text-secondary); white-space: nowrap; }
+.fp-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fp-tail { flex: 0 1 auto; min-width: 3ch; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
+.fp-open {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 6px; border: 1px solid transparent; border-radius: var(--radius-sm, 4px);
+  background: none; color: var(--text-muted); font: 11px var(--font-ui); cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.fp-open:hover { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-default); }
+.fp-open:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.fp-problem { font-size: 11px; color: var(--text-secondary); }
+/* In the terminal's header: one line, taking only what the title leaves. */
+.fp--header { margin-left: auto; flex: 0 1 auto; max-width: 45%; }

@@ -193,6 +193,16 @@ describe("the folder", () => {
     expect(screen.getByRole("alert").textContent).toContain("la carpeta no existe");
   });
 
+  it("says where the copies go, and follows the folder that is chosen", async () => {
+    serve([root("main", "primary"), root("a", "documents", "Reuniones"), root("b", "documents", "Clientes")], []);
+    mount();
+    await flush();
+    expect(screen.getByTitle("C:/a").textContent).toBe("C:/a");
+    fireEvent.change(screen.getByLabelText("Carpeta"), { target: { value: "b" } });
+    expect(screen.getByTitle("C:/b").textContent).toBe("C:/b");
+    expect(screen.queryByTitle("C:/a")).toBeNull();
+  });
+
   it("lets the person choose among several documents folders", async () => {
     serve([root("main", "primary"), root("a", "documents", "Reuniones"), root("b", "documents", "Clientes")], []);
     mount();

@@ -2,6 +2,7 @@
 // folder and kind pickers, the prompt for a documents folder, and the result of a batch.
 
 import { useState } from "react";
+import { FolderPath } from "../../components/FolderPath";
 import { CAN_PICK_FOLDER, pickFolder } from "../../lib/pickFolder";
 import type { ProjectRoot } from "../../lib/types/project";
 import { kindLabel } from "../history/format";
@@ -19,6 +20,7 @@ export function IntakeOptions({ roots, root, onRoot, subtype, onSubtype }: {
   roots: ProjectRoot[]; root: ProjectRoot; onRoot: (id: string) => void; subtype: string; onSubtype: (subtype: string) => void;
 }) {
   return (
+    <>
     <div className="sw-options">
       {roots.length > 1 ? (
         <label className="sw-field">
@@ -28,7 +30,7 @@ export function IntakeOptions({ roots, root, onRoot, subtype, onSubtype }: {
           </select>
         </label>
       ) : (
-        <span className="cv-muted sw-folder-name" title={root.path}>Carpeta: {root.label}</span>
+        <span className="cv-muted sw-folder-name">Carpeta: {root.label}</span>
       )}
       <label className="sw-field">
         <span className="sw-label">Tipo</span>
@@ -37,6 +39,8 @@ export function IntakeOptions({ roots, root, onRoot, subtype, onSubtype }: {
         </select>
       </label>
     </div>
+    <FolderPath path={root.path} />
+    </>
   );
 }
 

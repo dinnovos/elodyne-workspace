@@ -209,6 +209,12 @@ describe("the documents of a conversation", () => {
     vi.useRealTimers();
   });
 
+  it("says which folder the dropped files are copied into", async () => {
+    await show();
+    expect(screen.getByTitle("C:/reuniones").textContent).toBe("C:/reuniones");
+    vi.useRealTimers();
+  });
+
   it("links the source that already holds the same text instead of refusing it", async () => {
     uploadSource.mockRejectedValue(new HttpError("ese texto ya es una fuente de este proyecto", 409, { existing: correo }));
     await show();

@@ -2,7 +2,9 @@ import { useEffect, useRef, useCallback, useMemo, useState } from "react";
 import { PANEL_MIN_PX, usePanelWidth } from "./usePanelWidth";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
+import { FolderPath } from "../../components/FolderPath";
 import { projectFrom, resumeFrom, useTerminal } from "./useTerminal";
+import { useProjectFolder } from "./useProjectFolder";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { DragGhost } from "./DragGhost";
 import { EntityDragGhost } from "./EntityDragGhost";
@@ -58,6 +60,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
   );
   // Other widgets (History) can type at this prompt while it is on screen.
   useEffect(() => registerTerminalTyper(id, typeText), [id, typeText]);
+  const projectFolder = useProjectFolder(projectId);
   const attachments = useAttachments(id, containerRef, typeText, status === "connected");
   const conversation = useTerminalConversation(id);
   // Open by default once there is a conversation to show; a choice of the person wins afterwards.
@@ -74,6 +77,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
         {title && status === "connected" && (
           <span className="tw-title" title={title}>{title}</span>
         )}
+        {projectFolder && <FolderPath path={projectFolder} className="fp--header" />}
         {conversation && (
           <button
             type="button"

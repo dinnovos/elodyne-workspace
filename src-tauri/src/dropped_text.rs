@@ -30,6 +30,15 @@ pub fn max_bytes_from_env() -> u64 {
         .map_or(DEFAULT_MAX_BYTES, |bytes| bytes.min(LIMIT_MAX_BYTES))
 }
 
+/// A path on another machine (`\\host\share\…`) or a device. Windows reaching out to one would send the
+/// person's credentials along, so a drop from the explorer, which is a local file, never opens these.
+pub fn is_on_the_network(path: &Path) -> bool {
+    path.components().next().is_some_and(|first| matches!(
+        first,
+        Component::Prefix(p) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..))
+    ))
+}
+
 /// The bytes of the text file at `path`, or why it cannot be taken (in words for the person).
 pub fn read_text_file(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     if path.is_empty() || path.contains('\0') {
@@ -39,13 +48,7 @@ pub fn read_text_file(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     if !path.is_absolute() {
         return Err("la ruta del archivo no es completa".to_string());
     }
-    // A path on another machine (`\\host\share\…`) would make Windows reach out to it, sending the person's
-    // credentials along: a drop from the explorer is a local file, so these are never opened.
-    let on_the_network = path.components().next().is_some_and(|first| matches!(
-        first,
-        Component::Prefix(p) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..))
-    ));
-    if on_the_network {
+    if is_on_the_network(path) {
         return Err("solo se leen archivos de este equipo, no de la red".to_string());
     }
     let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);

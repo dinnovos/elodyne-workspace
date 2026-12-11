@@ -1,4 +1,5 @@
 mod dropped_text;
+mod open_folder;
 
 use std::sync::Mutex;
 use tauri::{
@@ -71,6 +72,12 @@ async fn read_dropped_text(path: String) -> Result<tauri::ipc::Response, String>
         .map(tauri::ipc::Response::new)
 }
 
+/// Shows a folder in the file explorer (the "Abrir carpeta" buttons). Only an existing local folder is opened.
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    open_folder::open(&path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -83,6 +90,7 @@ pub fn run() {
             load_layout,
             open_url,
             read_dropped_text,
+            open_folder,
         ])
         .setup(|app| {
             // In release builds, launch the bundled elodyne-core sidecar.
