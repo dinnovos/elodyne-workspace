@@ -18,7 +18,6 @@ fn status_of(error: &AttachmentError) -> StatusCode {
         AttachmentError::Empty => StatusCode::BAD_REQUEST,
         AttachmentError::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
         AttachmentError::NotAnImage => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        AttachmentError::TooMany { .. } => StatusCode::TOO_MANY_REQUESTS,
         AttachmentError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -64,7 +63,6 @@ mod tests {
         assert_eq!(status_of(&AttachmentError::Empty), StatusCode::BAD_REQUEST);
         assert_eq!(status_of(&AttachmentError::TooLarge { max: 1 }), StatusCode::PAYLOAD_TOO_LARGE);
         assert_eq!(status_of(&AttachmentError::NotAnImage), StatusCode::UNSUPPORTED_MEDIA_TYPE);
-        assert_eq!(status_of(&AttachmentError::TooMany { max: 1 }), StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[test]

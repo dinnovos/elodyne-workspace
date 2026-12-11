@@ -36,6 +36,9 @@ mod transcripts;
 use routes::{activity, admin, reviews, canvas, claude_integration, conversations, entities, graph, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
 use state::AppState;
 
+/// How often the files kept for the terminals are checked against their age and total size.
+const ATTACHMENT_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
@@ -122,7 +125,13 @@ async fn main() -> anyhow::Result<()> {
     let source_limit = state.sources.max_bytes();
     tokio::spawn({
         let attachments = state.attachments.clone();
-        async move { attachments.sweep().await }
+        async move {
+            let mut every = tokio::time::interval(ATTACHMENT_SWEEP_EVERY);
+            loop {
+                every.tick().await;
+                attachments.sweep().await;
+            }
+        }
     });
 
     let app = Router::new()

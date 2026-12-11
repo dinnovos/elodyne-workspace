@@ -17,10 +17,14 @@ use sha2::{Digest, Sha256};
 pub const MAX_BYTES_VAR: &str = "ELODYNE_MAX_ATTACHMENT_BYTES";
 pub const TTL_DAYS_VAR: &str = "ELODYNE_ATTACHMENT_TTL_DAYS";
 pub const DIR_VAR: &str = "ELODYNE_ATTACHMENTS_DIR";
+pub const MAX_TOTAL_BYTES_VAR: &str = "ELODYNE_ATTACHMENTS_MAX_TOTAL_BYTES";
 
 const DEFAULT_MAX_BYTES: usize = 10 * 1024 * 1024;
-const DEFAULT_TTL_DAYS: u64 = 7;
-/// Files one terminal may hold at once: pasting in a loop cannot fill the disk.
+/// Long enough that a conversation read weeks later still shows what was pasted in it.
+const DEFAULT_TTL_DAYS: u64 = 90;
+/// Everything kept, all terminals together: the oldest files go first when it is passed.
+const DEFAULT_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Files one terminal may hold at once: pasting in a loop cannot fill the disk. Past it, the oldest go.
 const MAX_FILES_PER_TERMINAL: usize = 100;
 /// Bytes of the content hash that name a file: enough that two different images never share one.
 const NAME_HASH_BYTES: usize = 8;
@@ -80,7 +84,6 @@ pub enum AttachmentError {
     Empty,
     TooLarge { max: usize },
     NotAnImage,
-    TooMany { max: usize },
     Io(std::io::Error),
 }
 
@@ -91,7 +94,6 @@ impl std::fmt::Display for AttachmentError {
             Self::Empty => write!(f, "the file is empty"),
             Self::TooLarge { max } => write!(f, "the file is larger than {} MB", max.div_ceil(1024 * 1024)),
             Self::NotAnImage => write!(f, "only PNG, JPEG, GIF and WebP images are accepted"),
-            Self::TooMany { max } => write!(f, "this terminal already holds {max} attachments: close it to clear them"),
             Self::Io(_) => write!(f, "internal error"),
         }
     }
@@ -115,6 +117,7 @@ pub struct Attachments {
     root: PathBuf,
     max_bytes: usize,
     ttl: Duration,
+    max_total: u64,
 }
 
 /// A positive number from the environment, or the default (a bad value is said, not ignored).
@@ -153,10 +156,16 @@ impl Attachments {
             positive_from_env(MAX_BYTES_VAR, DEFAULT_MAX_BYTES),
             Duration::from_secs(positive_from_env(TTL_DAYS_VAR, DEFAULT_TTL_DAYS).saturating_mul(SECONDS_PER_DAY)),
         )
+        .with_max_total(positive_from_env(MAX_TOTAL_BYTES_VAR, DEFAULT_MAX_TOTAL_BYTES))
     }
 
     pub fn new(root: PathBuf, max_bytes: usize, ttl: Duration) -> Self {
-        Self { root, max_bytes, ttl }
+        Self { root, max_bytes, ttl, max_total: DEFAULT_MAX_TOTAL_BYTES }
+    }
+
+    pub fn with_max_total(mut self, max_total: u64) -> Self {
+        self.max_total = max_total;
+        self
     }
 
     pub fn max_bytes(&self) -> usize {
@@ -193,9 +202,7 @@ impl Attachments {
             touch(&path).await;
             return Ok(saved);
         }
-        if count_files(&folder).await? >= MAX_FILES_PER_TERMINAL {
-            return Err(AttachmentError::TooMany { max: MAX_FILES_PER_TERMINAL });
-        }
+        make_room(&folder).await?;
         // Written aside and renamed, so a reader never sees half a file.
         let part = folder.join(format!(".{}.{PART_SUFFIX}", NEXT_PART.fetch_add(1, Ordering::Relaxed)));
         if let Err(e) = tokio::fs::write(&part, bytes).await {
@@ -209,7 +216,8 @@ impl Attachments {
         Ok(saved)
     }
 
-    /// The terminal ended: its files go with it.
+    /// Drops a terminal's files. Nothing calls it when a terminal ends: what was pasted stays, because the
+    /// conversation that mentions it can be read long after. Used only to undo a save that lost a race.
     pub async fn remove_terminal(&self, key: &str) {
         let Ok(folder) = self.folder(key) else { return };
         match tokio::fs::remove_dir_all(&folder).await {
@@ -219,11 +227,14 @@ impl Attachments {
         }
     }
 
-    /// Removes what is older than the time to live, and the folders left empty. Run once at start.
+    /// Removes what is older than the time to live, then the oldest files while the total is over its limit,
+    /// and the folders left empty. Run at start and every so often.
     pub async fn sweep(&self) {
         let Ok(mut folders) = tokio::fs::read_dir(&self.root).await else { return };
         let limit = SystemTime::now().checked_sub(self.ttl);
         let mut removed = 0_usize;
+        let mut kept: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+        let mut folder_paths: Vec<PathBuf> = Vec::new();
         while let Ok(Some(folder)) = folders.next_entry().await {
             let path = folder.path();
             if !folder.file_type().await.is_ok_and(|t| t.is_dir()) {
@@ -237,8 +248,24 @@ impl Attachments {
                 };
                 if old && tokio::fs::remove_file(file.path()).await.is_ok() {
                     removed += 1;
+                } else if let Ok(meta) = file.metadata().await {
+                    kept.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), file.path()));
                 }
             }
+            folder_paths.push(path);
+        }
+        let mut total: u64 = kept.iter().map(|(_, size, _)| size).sum();
+        kept.sort_by_key(|(modified, _, _)| *modified);
+        for (_, size, file) in kept {
+            if total <= self.max_total {
+                break;
+            }
+            if tokio::fs::remove_file(&file).await.is_ok() {
+                total = total.saturating_sub(size);
+                removed += 1;
+            }
+        }
+        for path in folder_paths {
             // Only succeeds when nothing is left.
             let _ = tokio::fs::remove_dir(&path).await;
         }
@@ -248,13 +275,24 @@ impl Attachments {
     }
 }
 
-async fn count_files(folder: &Path) -> std::io::Result<usize> {
+/// Leaves room for one more file in the folder: when it holds the most it may, the oldest one goes.
+async fn make_room(folder: &Path) -> std::io::Result<()> {
     let mut entries = tokio::fs::read_dir(folder).await?;
-    let mut count = 0;
-    while entries.next_entry().await?.is_some() {
-        count += 1;
+    let mut files: Vec<(SystemTime, PathBuf)> = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        if let Ok(meta) = entry.metadata().await {
+            files.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), entry.path()));
+        }
     }
-    Ok(count)
+    if files.len() < MAX_FILES_PER_TERMINAL {
+        return Ok(());
+    }
+    files.sort();
+    let surplus = files.len() + 1 - MAX_FILES_PER_TERMINAL;
+    for (_, path) in files.into_iter().take(surplus) {
+        tokio::fs::remove_file(path).await?;
+    }
+    Ok(())
 }
 
 /// Sets a file's modification time to now. A failure only means it may age out a little early.
@@ -341,7 +379,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_terminal_cannot_hold_more_than_its_share() {
+    async fn a_terminal_that_is_full_loses_its_oldest_file_to_keep_the_new_one() {
         let dir = tempfile::tempdir().unwrap();
         let a = store(dir.path());
         let image = |i: usize| {
@@ -352,9 +390,14 @@ mod tests {
         for i in 0..MAX_FILES_PER_TERMINAL {
             a.save("t", &image(i)).await.unwrap();
         }
-        assert!(matches!(a.save("t", &image(MAX_FILES_PER_TERMINAL)).await, Err(AttachmentError::TooMany { .. })));
-        // An image the terminal already holds is not "one more".
-        assert!(a.save("t", &image(0)).await.is_ok());
+        // One more makes the oldest one go, instead of refusing for as long as the files are kept.
+        let first = a.save("t", &image(0)).await.unwrap();
+        let old = SystemTime::now() - Duration::from_secs(SECONDS_PER_DAY);
+        std::fs::File::options().write(true).open(&first.path).unwrap().set_modified(old).unwrap();
+        let newest = a.save("t", &image(MAX_FILES_PER_TERMINAL)).await.unwrap();
+        assert!(newest.path.exists());
+        assert!(!first.path.exists(), "the oldest made room");
+        assert_eq!(std::fs::read_dir(newest.path.parent().unwrap()).unwrap().count(), MAX_FILES_PER_TERMINAL);
     }
 
     #[tokio::test]
@@ -395,6 +438,25 @@ mod tests {
         a.save("term-1", PNG).await.unwrap();
         a.sweep().await;
         assert!(saved.path.exists());
+    }
+
+    #[tokio::test]
+    async fn past_its_total_the_sweep_removes_the_oldest_files_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = store(dir.path()).with_max_total(2 * (PNG.len() as u64 + 8));
+        let mut paths = Vec::new();
+        for i in 0..4_u64 {
+            let mut bytes = PNG.to_vec();
+            bytes.extend_from_slice(&i.to_le_bytes());
+            let saved = a.save(&format!("term-{i}"), &bytes).await.unwrap();
+            let age = Duration::from_secs((10 - i) * 60);
+            std::fs::File::options().write(true).open(&saved.path).unwrap().set_modified(SystemTime::now() - age).unwrap();
+            paths.push(saved.path);
+        }
+        a.sweep().await;
+        assert!(!paths[0].exists() && !paths[1].exists(), "the two oldest went");
+        assert!(paths[2].exists() && paths[3].exists());
+        assert!(!paths[0].parent().unwrap().exists(), "and their folders");
     }
 
     #[tokio::test]

@@ -445,7 +445,8 @@ the next time the app checks (on startup or via the updater plugin).
 | `ELODYNE_MAX_SOURCE_BYTES` | `2097152` (2 MiB) | Largest text file taken as a source (never more than 4 MiB; the desktop app reads the same variable) |
 | `ELODYNE_ATTACHMENTS_DIR` | `~/.elodyne/attachments` | Where images pasted into a terminal are kept |
 | `ELODYNE_MAX_ATTACHMENT_BYTES` | `10485760` (10 MiB) | Largest pasted image |
-| `ELODYNE_ATTACHMENT_TTL_DAYS` | `7` | Days a pasted image is kept before it is swept at start |
+| `ELODYNE_ATTACHMENT_TTL_DAYS` | `90` | Days a pasted image is kept (a conversation read later still shows it); swept at start and every 6 hours |
+| `ELODYNE_ATTACHMENTS_MAX_TOTAL_BYTES` | `2147483648` (2 GiB) | Most that all pasted images may weigh together; the oldest go first |
 | `VITE_SERVER_URL` | `http://localhost:3335` | Frontend → backend URL |
 
 ---
