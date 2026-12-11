@@ -28,6 +28,19 @@ export function retakePrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): s
   return `Retoma esto de Elodyne: ${kind} ${id}. Léelo con entity_get y propón cómo seguir.`;
 }
 
+/**
+ * What "Analizar con Claude" types for a source: the same kind of pointer (kind and id only, never the
+ * title or the text), asking Claude to read it and say what falls to the person. The text of a source is
+ * written by someone else: it is read by Claude through `entity_get`, never typed.
+ */
+export function analyzePrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): string {
+  const kind = plain(kindLabel(entity.kind, entity.subtype)).toLowerCase();
+  const id = plain(entity.id).replace(/ /g, "");
+  return `Analiza esta fuente de Elodyne: ${kind} ${id}. Léela con entity_get, extrae lo importante: decisiones, tareas y preguntas. Dime qué me toca hacer a mí.`;
+}
+
+export const ANALYZE_TYPED_NOTE = "Escrito en la terminal. Pulsa Enter para que Claude analice la fuente.";
+
 /** What the person is told once the pointer is typed, and when it could not be. */
 export const RETAKE_TYPED_NOTE = "Escrito en la terminal. Pulsa Enter para que Claude lo retome.";
 export const RETAKE_NOT_CONNECTED_NOTE = "La terminal no está conectada: reconéctala y vuelve a intentarlo.";

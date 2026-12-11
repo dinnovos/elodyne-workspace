@@ -143,6 +143,9 @@ describe("an entity's own fields", () => {
   it("are named in Spanish when known, and tidied when not", () => {
     expect(fieldLabel("alternatives")).toBe("Alternativas descartadas");
     expect(fieldLabel("due")).toBe("Vence");
+    expect(fieldLabel("path")).toBe("Archivo");
+    expect(fieldLabel("original_name")).toBe("Nombre original");
+    expect(fieldLabel("bytes")).toBe("Tamaño (bytes)");
     expect(fieldLabel("custom_thing")).toBe("Custom thing");
     expect(fieldLabel("some-other-key")).toBe("Some other key");
     expect(fieldLabel("constructor")).toBe("Constructor");

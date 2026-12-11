@@ -1152,6 +1152,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_detail_of_a_source_file_shows_where_it_is_but_not_its_bookkeeping() {
+        let (_dir, state, project) = world(None).await;
+        let id = saved(&state, &project, "source", "Acta del lunes",
+            serde_json::json!({ "hash": "abc", "root": "reuniones", "path": "acta.md", "original_name": "Acta.md", "bytes": 12 }), None).await;
+        let (_, json) = json_of(detail(State(state), Path(id)).await).await;
+        assert_eq!(json["fields"]["path"], "acta.md");
+        assert_eq!(json["fields"]["original_name"], "Acta.md");
+        assert_eq!(json["fields"]["bytes"], 12);
+        assert!(json["fields"].get("hash").is_none() && json["fields"].get("root").is_none());
+    }
+
+    #[tokio::test]
     async fn the_detail_of_a_decision_has_its_fields_and_where_it_was_saved_but_not_its_text() {
         let (_dir, state, project) = world(None).await;
         let id = saved(&state, &project, "decision", "Cache for ten minutes",

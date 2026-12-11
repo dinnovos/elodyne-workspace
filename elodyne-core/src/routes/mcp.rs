@@ -1211,7 +1211,9 @@ async fn recent_commits_for(state: &AppState, entity: &Entity) -> Result<Vec<Str
 }
 
 /// Fields the stores keep for themselves; entity_get shows them in their own lines.
-pub(crate) const INTERNAL_FIELDS: [&str; 5] = ["anchors", "is_self", "auto_created", "synced_title", "started_how"];
+/// `hash` and `root` are a source file's bookkeeping (its identity and its folder's id): the person and Claude
+/// see its `path` and `original_name`.
+pub(crate) const INTERNAL_FIELDS: [&str; 7] = ["anchors", "is_self", "auto_created", "synced_title", "started_how", "hash", "root"];
 
 async fn entity_get(state: &AppState, a: EntityGetArgs) -> Result<String, String> {
     const CONTENT_PREVIEW: usize = 1_500;

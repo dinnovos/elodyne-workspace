@@ -50,9 +50,10 @@ interface Props {
   entity: Entity;
   projectId: string;
   actions: ItemActions;
-  /** Lights the item's thread in the timeline. */
-  onThread: (entity: Entity) => void;
-  onOpenRelations: (entityId: string) => void;
+  /** Lights the item's thread in the timeline; without it (outside the History widget) there is no such button. */
+  onThread?: (entity: Entity) => void;
+  /** Opens the item in the Relations tab; without it there is no such button. */
+  onOpenRelations?: (entityId: string) => void;
   onClose: () => void;
 }
 
@@ -134,12 +135,16 @@ export function EntityOpener({ entity, projectId, actions, onThread, onOpenRelat
           <ArrowLeft size={14} aria-hidden="true" /> Atrás
         </button>
       )}
-      <button type="button" className="em-tool" onClick={() => { onClose(); onThread(current); }} title="Resalta en la línea de tiempo todo lo conectado">
-        <GitBranch size={14} aria-hidden="true" /> Resaltar hilo
-      </button>
-      <button type="button" className="em-tool" onClick={() => { onClose(); onOpenRelations(current.id); }} title="Abrir en la pestaña Relaciones">
-        <Network size={14} aria-hidden="true" /> Ver relaciones
-      </button>
+      {onThread && (
+        <button type="button" className="em-tool" onClick={() => { onClose(); onThread(current); }} title="Resalta en la línea de tiempo todo lo conectado">
+          <GitBranch size={14} aria-hidden="true" /> Resaltar hilo
+        </button>
+      )}
+      {onOpenRelations && (
+        <button type="button" className="em-tool" onClick={() => { onClose(); onOpenRelations(current.id); }} title="Abrir en la pestaña Relaciones">
+          <Network size={14} aria-hidden="true" /> Ver relaciones
+        </button>
+      )}
     </>
   );
 

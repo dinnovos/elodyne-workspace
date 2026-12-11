@@ -769,6 +769,24 @@ impl EntityStore {
         Ok(rows.into_iter().next().map(Entity::from))
     }
 
+    /// A project's sources, the last added first, **without their text** (a source may hold megabytes
+    /// and a list never shows it).
+    pub async fn list_sources(&self, user_id: &str, project_id: &str, limit: usize) -> Result<Vec<Entity>, MemoryError> {
+        let limit = limit.clamp(1, MAX_LIST_LIMIT);
+        let mut res = self.db
+            .query(format!(
+                "SELECT *, meta::id(id) AS rid OMIT embedding, content FROM entity
+                 WHERE user_id = $uid AND project_id = $pid AND kind = 'source' AND status != 'archived'
+                 ORDER BY created_at DESC LIMIT {limit}"
+            ))
+            .bind(("uid", user_id.to_string()))
+            .bind(("pid", project_id.to_string()))
+            .await
+            .map_err(|e| storage("source list failed", e))?;
+        let rows: Vec<EntityRow> = res.take(0).map_err(|e| storage("source list deserialize", e))?;
+        Ok(rows.into_iter().map(Entity::from).collect())
+    }
+
     pub async fn get(&self, user_id: &str, id: &str) -> Result<Option<Entity>, MemoryError> {
         let Ref::Entity(uuid) = Ref::parse(id)? else {
             return Err(invalid("that reference is not an entity"));
@@ -2021,5 +2039,21 @@ mod tests {
         let archive = EntityPatch { status: Some("archived".into()), ..Default::default() };
         s.update(UID, &source.id, archive).await.unwrap();
         assert!(s.find_source_by_hash(UID, PID, "abc").await.unwrap().is_none(), "an archived one can be dropped again");
+    }
+
+    #[tokio::test]
+    async fn the_sources_of_a_project_are_listed_newest_first_without_their_text() {
+        let (_d, s) = store().await;
+        for (i, title) in ["Primera", "Segunda"].iter().enumerate() {
+            s.create(source_with(format!("texto {i}"), &format!("h{i}"), title), false).await.unwrap();
+        }
+        s.create(new_entity("decision", "No es fuente"), false).await.unwrap();
+        let mut other = source_with("de otro".into(), "x", "Otra");
+        other.project_id = Some("another-project".into());
+        s.create(other, false).await.unwrap();
+        let listed = s.list_sources(UID, PID, 50).await.unwrap();
+        assert_eq!(listed.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Segunda", "Primera"]);
+        assert!(listed.iter().all(|e| e.content.is_none()), "no text in a list");
+        assert_eq!(s.list_sources(UID, PID, 1).await.unwrap().len(), 1);
     }
 }

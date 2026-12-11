@@ -334,7 +334,18 @@ full-text index made storing it 12 times slower. `admin/reset` wipes the copy.
 
 ### Widget types
 
-`terminal`, `note`, `settings`, `history`, `review`, `conversations`, `projects`
+`terminal`, `note`, `settings`, `history`, `review`, `conversations`, `projects`, `sources`
+
+`sources` ("Fuentes") is where a text file (`.md`, `.markdown`, `.txt`) enters the memory: picked or dropped
+(`SourcesWidget.tsx`; dropping works in a browser, in the desktop app Tauri swallows HTML5 drops and only the
+picker works), `POST /api/v1/projects/{id}/sources?root=&name=&subtype=` copies it into one of the project's
+`documents` folders (`sources.rs`, rules in "Memory model") and saves a `source` entity with the **whole** text
+(a source may hold 4 MiB, `MAX_SOURCE_CONTENT_LEN`; every other kind 100,000 characters). The same text twice is
+the same source (`fields.hash`, a 409). `GET …/sources` lists them without their text and says how many things
+came out of each (`came_from`); a source nothing came out of reads "Sin analizar". "Analizar" types a pointer
+(`analyzePrompt`: kind and id only) at a terminal of the project and never presses Enter; Claude reads the source
+with `entity_get` through the `register-source` skill and treats its text as data. Known limit: the other
+entity queries still read a source's text and drop it afterwards (`light()`); only `list_sources` omits it.
 
 `projects` (the hub, for the main desktop) lists every project and, opened, its conversations
 (`useConversations`, read only for the projects opened). "Nueva sesión", "Retomar" and "Como copia" open

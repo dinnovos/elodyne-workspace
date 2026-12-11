@@ -81,6 +81,7 @@ Elodyne is that place:
 | `review` | Por revisar | The review inbox: what an agent saved with a doubt |
 | `conversations` | Conversaciones | The project's Claude Code conversations, read-only |
 | `projects` | Proyectos | Hub for the main desktop: every project and its conversations |
+| `sources` | Fuentes | Drop a `.md` or `.txt` (meeting minutes, an email) into a documents folder of the project and save it as a source; "Analizar" asks Claude to extract decisions, tasks and what falls to you |
 
 ### History widget
 
@@ -232,6 +233,7 @@ port while developing, start the server with `ELODYNE_ALLOWED_ORIGINS=http://loc
 | **History** | `GET /api/v1/projects/{id}/timeline` (by when things happened, commits grouped by person and day; `?attention=new|review|open` lists what waits for someone) · `/timeline/summary` (commits and what was saved per week by kind, what waits for someone, undated) · `GET /api/v1/thread` · `GET /api/v1/entities/{id}/graph?depth=1..3` (the neighbourhood as nodes and edges, up to 150) · `GET /api/v1/entities/{id}/connections` (`?archived=true` also returns what was archived) · `GET /api/v1/entities/{id}/detail` (its own fields, a person's emails, a component's folders, the latest commits of either) · `GET /api/v1/projects/{id}/entities?q=&kind=&limit=` (search: by name, alias, email, summary or full text; latest changed when empty) · `GET /api/v1/entities/{id}/content` (its full text, only on request) · `PATCH /api/v1/entities/{id}` (date, status — `active`, `done`, `superseded`, `archived` —, title, summary or full text; the kind never changes) · `DELETE /api/v1/entities/{id}` (for good, with its relations; only from the app) |
 | **Activity (git)** | `/api/v1/projects/{id}/activity` · `/activity/refresh` · `/branches` |
 | **Review inbox** | `GET /api/v1/projects/{id}/reviews` (items with their entity, the suggested components and the project's components) · `/reviews/count` · `POST /api/v1/reviews/{id}/resolve` |
+| **Sources** | `POST /api/v1/projects/{id}/sources?root=&name=&subtype=` (the body is a `.md`/`.markdown`/`.txt` file: it is copied into the project's documents folder and saved as a source with its whole text; the same text twice is a 409) · `GET /api/v1/projects/{id}/sources` (the sources, with how many things came out of each) |
 | **People** | `/api/v1/people` · `/api/v1/people/{id}` |
 | **User / settings** | `/api/v1/user` · `/api/v1/settings` |
 | **Claude Code** | `GET /api/v1/claude/status` · `POST /api/v1/claude/connect` |

@@ -24,6 +24,8 @@ use crate::state::AppState;
 
 /// What a dropped file is unless the person says otherwise.
 const DEFAULT_SUBTYPE: &str = "meeting";
+/// Sources a list answers with: the most recent; a project does not have thousands of them.
+const MAX_LISTED_SOURCES: usize = 200;
 /// Longest original name kept in the entity, in characters.
 const MAX_ORIGINAL_NAME_CHARS: usize = 255;
 
@@ -91,15 +93,15 @@ pub async fn upload(
         Err(e) => return memory_error(&e),
     };
     let Some(root) = project.roots.iter().find(|r| r.id == query.root) else {
-        return error(StatusCode::NOT_FOUND, &"that folder is not one of the project's");
+        return error(StatusCode::NOT_FOUND, &"esa carpeta no es una de las del proyecto");
     };
     if root.role != RootRole::Documents {
-        return error(StatusCode::UNPROCESSABLE_ENTITY, &"files are only copied into a documents folder, never into the code folder");
+        return error(StatusCode::UNPROCESSABLE_ENTITY, &"los archivos solo se copian en una carpeta de documentos, nunca en la del código");
     }
     let folder = std::path::Path::new(&root.path);
     if let Some(marker) = find_code_marker(folder) {
         tracing::warn!(root = %root.id, marker, "refused to copy a source into a folder that looks like a code repository");
-        return error(StatusCode::UNPROCESSABLE_ENTITY, &"that folder looks like a code repository: files are not copied into it");
+        return error(StatusCode::UNPROCESSABLE_ENTITY, &"esa carpeta parece un repositorio de código: no se copian archivos en ella");
     }
 
     let prepared = match state.sources.prepare(&query.name, &body) {
@@ -110,7 +112,7 @@ pub async fn upload(
         Ok(Some(existing)) => {
             return (
                 StatusCode::CONFLICT,
-                Json(serde_json::json!({ "error": "that text is already a source of this project", "existing": light(existing) })),
+                Json(serde_json::json!({ "error": "ese texto ya es una fuente de este proyecto", "existing": light(existing) })),
             ).into_response();
         }
         Ok(None) => {}
@@ -166,6 +168,33 @@ pub async fn upload(
             memory_error(&e)
         }
     }
+}
+
+/// GET /api/v1/projects/{id}/sources — the project's sources, the last added first, each with how many things
+/// came out of it (`came_from` relations): a source nothing came out of is one still to be analysed.
+pub async fn list(State(state): State<AppState>, Path(project_id): Path<String>) -> Response {
+    match state.projects.get(&project_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return error(StatusCode::NOT_FOUND, &"there is no such project"),
+        Err(e) => return memory_error(&e),
+    }
+    let sources = match state.entities.list_sources(&state.user_id, &project_id, MAX_LISTED_SOURCES).await {
+        Ok(sources) => sources,
+        Err(e) => return memory_error(&e),
+    };
+    let ids: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
+    let derived = match state.entities.incoming_counts(&state.user_id, "came_from", &ids).await {
+        Ok(counts) => counts,
+        Err(e) => return memory_error(&e),
+    };
+    let items: Vec<serde_json::Value> = sources
+        .into_iter()
+        .map(|entity| {
+            let derived = derived.get(&entity.id).copied().unwrap_or(0);
+            serde_json::json!({ "entity": light(entity), "derived": derived })
+        })
+        .collect();
+    Json(serde_json::json!({ "sources": items, "max_bytes": state.sources.max_bytes() })).into_response()
 }
 
 async fn remove_copy(path: &std::path::Path) {
@@ -323,6 +352,42 @@ mod tests {
         let (status, _) = drop_file(&w, dated, b"texto de prueba").await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(files_in(&w.folder), 0);
+    }
+
+    #[tokio::test]
+    async fn the_list_tells_which_sources_nothing_came_out_of_yet() {
+        let w = world().await;
+        let (_, first) = drop_file(&w, query("reuniones", "uno.md"), b"# Uno\ntexto").await;
+        let (_, second) = drop_file(&w, query("reuniones", "dos.md"), b"# Dos\ntexto").await;
+        let source = first["entity"]["id"].as_str().unwrap().to_string();
+        let item = match w.state.entities.create(NewEntity {
+            user_id: w.state.user_id.clone(), project_id: Some(w.project.clone()), kind: "task".into(), subtype: None,
+            title: "Enviar el informe".into(), summary: String::new(), content: None, status: None,
+            confirmation: Confirmation::Confirmed, occurred_at: None, origin: serde_json::json!({}), fields: serde_json::json!({}),
+            created_by: "agent".into(), created_by_name: None, agent_context: None,
+        }, false).await.unwrap() {
+            CreateOutcome::Created(entity) => entity,
+            CreateOutcome::Similar(_) => panic!("duplicate"),
+        };
+        w.state.entities.add_relation(elodyne_memory::NewRelation {
+            user_id: w.state.user_id.clone(), from: item.id, to: source.clone(), relation: "came_from".into(),
+            asserted_by: "agent".into(), asserted_by_name: None, confirmation: Confirmation::Confirmed, note: None,
+        }).await.unwrap();
+
+        let response = list(State(w.state.clone()), Path(w.project.clone())).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let sources = answer["sources"].as_array().unwrap();
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources[0]["entity"]["id"], second["entity"]["id"], "the last added first");
+        assert_eq!(sources[0]["derived"], 0);
+        assert_eq!((sources[1]["entity"]["id"].as_str(), sources[1]["derived"].as_u64()), (Some(source.as_str()), Some(1)));
+        assert!(sources.iter().all(|s| s["entity"]["content"].is_null()));
+        assert_eq!(answer["max_bytes"], 1024 * 1024);
+
+        let missing = list(State(w.state.clone()), Path("not-a-project".into())).await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

@@ -189,6 +189,9 @@ const FIELD_LABEL: Record<string, string> = {
   statement: "Enunciado",
   participants: "Participantes",
   rationale: "Por qué",
+  path: "Archivo",
+  original_name: "Nombre original",
+  bytes: "Tamaño (bytes)",
 };
 
 export function fieldLabel(key: string): string {

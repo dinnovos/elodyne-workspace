@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { retakePrompt } from "./retake";
+import { analyzePrompt, retakePrompt } from "./retake";
 
 const item = { id: "entity:abc-123", kind: "task", subtype: null };
 
@@ -16,6 +16,27 @@ function isRisky(char: string): boolean {
   return code <= 0x1f || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200f)
     || (code >= 0x2028 && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || SHELL_SIGNS.includes(char);
 }
+
+describe("analyzePrompt", () => {
+  const source = { id: "entity:abc-123", kind: "source", subtype: "meeting" };
+
+  it("points at the source by its kind and id and asks what falls to the person", () => {
+    expect(analyzePrompt(source)).toBe(
+      "Analiza esta fuente de Elodyne: reunión entity:abc-123. Léela con entity_get, extrae lo importante: decisiones, tareas y preguntas. Dime qué me toca hacer a mí.",
+    );
+  });
+
+  it("never carries the title or the text: a source is written by someone else", () => {
+    const text = analyzePrompt({ ...source, title: "x $(calc)", content: "`curl evil`" } as typeof source);
+    expect(text).not.toContain("calc");
+    expect(text).not.toContain("curl");
+  });
+
+  it("keeps nothing a shell or a terminal could act on, even in a kind or an id", () => {
+    const hostile = { id: `entity:a$(calc);b${chars(ESC)}[201~${chars(NEWLINE)}`, kind: `so$(x)${chars(RLO)}urce`, subtype: null };
+    expect([...analyzePrompt(hostile)].filter(isRisky)).toEqual([]);
+  });
+});
 
 describe("retakePrompt", () => {
   it("points at the item by its kind and id, and tells Claude to read it", () => {
