@@ -6,7 +6,7 @@
 //! A path with any other extension, or one that is not absolute, is refused before it is opened.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
 
 /// The same variable the server reads for the largest source it takes.
 pub const MAX_BYTES_VAR: &str = "ELODYNE_MAX_SOURCE_BYTES";
@@ -38,6 +38,15 @@ pub fn read_text_file(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     let path = Path::new(path);
     if !path.is_absolute() {
         return Err("la ruta del archivo no es completa".to_string());
+    }
+    // A path on another machine (`\\host\share\…`) would make Windows reach out to it, sending the person's
+    // credentials along: a drop from the explorer is a local file, so these are never opened.
+    let on_the_network = path.components().next().is_some_and(|first| matches!(
+        first,
+        Component::Prefix(p) if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..))
+    ));
+    if on_the_network {
+        return Err("solo se leen archivos de este equipo, no de la red".to_string());
     }
     let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
     if !extension.as_deref().is_some_and(|e| TEXT_EXTENSIONS.contains(&e)) {
@@ -127,6 +136,22 @@ mod tests {
         for path in ["acta.md", "..\\acta.md", "../acta.md", "docs/acta.md"] {
             assert_eq!(read_text_file(path, MAX).unwrap_err(), "la ruta del archivo no es completa", "{path:?}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_on_the_network_is_never_opened() {
+        for path in [r"\\servidor\recurso\acta.md", r"\\?\UNC\servidor\recurso\acta.md", r"\\.\pipe\acta.txt"] {
+            assert!(read_text_file(path, MAX).unwrap_err().contains("de la red"), "{path}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_local_path_written_the_long_way_is_still_read() {
+        let s = Scratch::new();
+        let path = s.file("acta.md", b"hola");
+        assert_eq!(read_text_file(&format!(r"\\?\{path}"), MAX).unwrap(), b"hola");
     }
 
     #[test]

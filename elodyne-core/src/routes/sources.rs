@@ -24,6 +24,8 @@ use crate::state::AppState;
 
 /// What a dropped file is unless the person says otherwise.
 const DEFAULT_SUBTYPE: &str = "meeting";
+/// What marks a folder as the top of a git repository (a file in a worktree, a folder otherwise).
+const GIT_MARKER: &str = ".git";
 /// Sources a list answers with: the most recent; a project does not have thousands of them.
 const MAX_LISTED_SOURCES: usize = 200;
 /// Longest original name kept in the entity, in characters.
@@ -102,6 +104,12 @@ pub async fn upload(
     if let Some(marker) = find_code_marker(folder) {
         tracing::warn!(root = %root.id, marker, "refused to copy a source into a folder that looks like a code repository");
         return error(StatusCode::UNPROCESSABLE_ENTITY, &"esa carpeta parece un repositorio de código: no se copian archivos en ella");
+    }
+
+    let primary_paths: Vec<&str> = project.roots.iter().filter(|r| r.role == RootRole::Primary).map(|r| r.path.as_str()).collect();
+    if let Some(reason) = unsafe_destination(folder, &primary_paths) {
+        tracing::warn!(root = %root.id, reason, "refused to copy a source into a folder that is part of the code");
+        return error(StatusCode::UNPROCESSABLE_ENTITY, &reason);
     }
 
     let prepared = match state.sources.prepare(&query.name, &body) {
@@ -275,6 +283,20 @@ pub async fn unlink_from_conversation(State(state): State<AppState>, Path((id, c
         broadcast_data_changed(&state.canvas_channel, "memory");
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// Why a folder that is called a documents folder still cannot take a copy: the folder it really is (links
+/// followed) sits inside a git repository, or is the code folder itself or part of it reached another way.
+/// `None` when it is fine, and also when the folder cannot be resolved (the copy then fails by itself).
+fn unsafe_destination(folder: &std::path::Path, primary_paths: &[&str]) -> Option<&'static str> {
+    let real = std::fs::canonicalize(folder).ok()?;
+    if real.ancestors().any(|dir| dir.join(GIT_MARKER).exists()) {
+        return Some("esa carpeta está dentro de un repositorio de código: no se copian archivos en ella");
+    }
+    let in_the_code = primary_paths.iter()
+        .filter_map(|path| std::fs::canonicalize(path).ok())
+        .any(|code| real.starts_with(code));
+    in_the_code.then_some("esa carpeta es la del código o está dentro de ella: no se copian archivos en ella")
 }
 
 async fn remove_copy(path: &std::path::Path) {
@@ -487,6 +509,55 @@ mod tests {
         let (status, answer) = drop_file(&w, query("reuniones", "acta.md"), b"texto").await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
         assert_eq!(files_in(&w.folder), 1, "only what was there");
+    }
+
+    #[tokio::test]
+    async fn a_documents_folder_inside_a_repository_is_refused() {
+        let w = world().await;
+        // `reuniones` itself has no marker, but the folder that holds it is a repository.
+        std::fs::create_dir(w._dir.path().join(".git")).unwrap();
+        let (status, answer) = drop_file(&w, query("reuniones", "acta.md"), b"texto").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(answer["error"].as_str().unwrap().contains("repositorio"), "{answer}");
+        assert_eq!(files_in(&w.folder), 0);
+    }
+
+    #[tokio::test]
+    async fn a_documents_folder_that_is_really_the_code_folder_is_refused() {
+        let w = world().await;
+        let link = w._dir.path().join("enlace");
+        // A link needs a privilege some Windows machines do not give; where it cannot be made there is nothing to test.
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_dir(&w.code, &link).is_ok();
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&w.code, &link).is_ok();
+        if !made {
+            return;
+        }
+        let root = NewProjectRoot {
+            id: Some("enlace".into()), path: link.to_string_lossy().into_owned(), label: Some("Enlace".into()),
+            role: RootRole::Documents, index_documents: false, exclude: vec![],
+        };
+        if w.state.projects.add_root(&w.project, root).await.is_err() {
+            return;
+        }
+        let (status, answer) = drop_file(&w, query("enlace", "acta.md"), b"texto").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert_eq!(files_in(&w.code), 0, "nothing in the code folder");
+    }
+
+    #[test]
+    fn the_folder_it_really_is_decides_not_the_name_it_is_reached_by() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (code, notes) = (dir.path().join("code"), dir.path().join("code").join("notes"));
+        std::fs::create_dir_all(&notes).unwrap();
+        let code_path = code.to_string_lossy().into_owned();
+        assert!(unsafe_destination(&notes, &[code_path.as_str()]).is_some(), "inside the code folder");
+        assert!(unsafe_destination(&code, &[code_path.as_str()]).is_some(), "the code folder itself");
+        assert!(unsafe_destination(&notes, &[]).is_none(), "no code folder, no problem");
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        assert!(unsafe_destination(&elsewhere, &[code_path.as_str()]).is_none());
     }
 
     #[tokio::test]
