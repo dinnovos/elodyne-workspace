@@ -38,7 +38,7 @@ export function retakePrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): s
 export function analyzePrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): string {
   const kind = plain(kindLabel(entity.kind, entity.subtype)).toLowerCase();
   const id = plain(entity.id).replace(/ /g, "");
-  return `Analiza esta fuente de Elodyne: ${kind} ${id}. Léela con entity_get, extrae lo importante: decisiones, tareas y preguntas. Dime qué me toca hacer a mí.`;
+  return `Analiza esta fuente de Elodyne: ${kind} ${id}. Léela entera con entity_get y full=true, extrae lo importante: decisiones, tareas y preguntas. Dime qué me toca hacer a mí.`;
 }
 
 /**
@@ -48,7 +48,7 @@ export function analyzePrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): 
 export function readPrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): string {
   const kind = plain(kindLabel(entity.kind, entity.subtype)).toLowerCase();
   const id = plain(entity.id).replace(/ /g, "");
-  return `Lee este documento de Elodyne: ${kind} ${id}. Léelo con entity_get y tenlo en cuenta en esta conversación.`;
+  return `Lee este documento de Elodyne: ${kind} ${id}. Léelo entero con entity_get y full=true y tenlo en cuenta en esta conversación.`;
 }
 
 export const READ_TYPED_NOTE = "Escrito en la terminal. Pulsa Enter para que Claude lo lea.";

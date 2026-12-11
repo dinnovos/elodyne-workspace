@@ -22,7 +22,7 @@ describe("analyzePrompt", () => {
 
   it("points at the source by its kind and id and asks what falls to the person", () => {
     expect(analyzePrompt(source)).toBe(
-      "Analiza esta fuente de Elodyne: reunión entity:abc-123. Léela con entity_get, extrae lo importante: decisiones, tareas y preguntas. Dime qué me toca hacer a mí.",
+      "Analiza esta fuente de Elodyne: reunión entity:abc-123. Léela entera con entity_get y full=true, extrae lo importante: decisiones, tareas y preguntas. Dime qué me toca hacer a mí.",
     );
   });
 
@@ -43,7 +43,7 @@ describe("readPrompt", () => {
 
   it("points at the document by its kind and id and asks Claude to read it and keep it in mind", () => {
     expect(readPrompt(document)).toBe(
-      "Lee este documento de Elodyne: reunión entity:abc-123. Léelo con entity_get y tenlo en cuenta en esta conversación.",
+      "Lee este documento de Elodyne: reunión entity:abc-123. Léelo entero con entity_get y full=true y tenlo en cuenta en esta conversación.",
     );
   });
 

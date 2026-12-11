@@ -1278,8 +1278,15 @@ async fn entity_get(state: &AppState, a: EntityGetArgs) -> Result<String, String
         out.push(format!("Origin: {}", entity.origin));
     }
     if let Some(content) = entity.content.as_deref().filter(|c| !c.trim().is_empty()) {
-        let text = if a.full { content.to_string() } else { clip(content, CONTENT_PREVIEW) };
-        out.push(format!("Content:\n{text}"));
+        let total = content.chars().count();
+        if a.full || total <= CONTENT_PREVIEW {
+            out.push(format!("Content:\n{content}"));
+        } else {
+            out.push(format!(
+                "Content (clipped to {CONTENT_PREVIEW} of {total} characters; call entity_get again with full=true to read it all):\n{}",
+                clip(content, CONTENT_PREVIEW)
+            ));
+        }
     }
 
     let connections = state.entities.connections(uid, &entity.id).await.map_err(err)?;
@@ -1840,6 +1847,37 @@ mod tests {
             "kind": "decision", "title": "Use SQL Server", "project": w.project, "occurred_at": "2026-11-20",
         }))).await.unwrap();
         assert!(!dated.contains("No date"), "{dated}");
+    }
+
+    #[tokio::test]
+    async fn a_long_document_says_it_was_clipped_unless_asked_whole() {
+        let w = world().await;
+        let text = "x".repeat(4_000);
+        let out = entity_save(&w.state, save_args(json!({
+            "kind": "source", "subtype": "document", "title": "Long minutes", "project": w.project, "content": text,
+        }))).await.unwrap();
+        let id = saved_id(&out);
+        let get = |full: bool| EntityGetArgs { id: id.clone(), depth: None, full };
+
+        let clipped = entity_get(&w.state, get(false)).await.unwrap();
+        assert!(clipped.contains("clipped to 1500 of 4000 characters"), "{clipped}");
+        assert!(clipped.contains("full=true"), "{clipped}");
+        assert!(!clipped.contains(&text));
+
+        let whole = entity_get(&w.state, get(true)).await.unwrap();
+        assert!(whole.contains(&text));
+        assert!(!whole.contains("clipped"), "{whole}");
+    }
+
+    #[tokio::test]
+    async fn a_short_document_is_shown_without_a_clipped_notice() {
+        let w = world().await;
+        let out = entity_save(&w.state, save_args(json!({
+            "kind": "source", "subtype": "document", "title": "Short note", "project": w.project, "content": "all of it",
+        }))).await.unwrap();
+        let shown = entity_get(&w.state, EntityGetArgs { id: saved_id(&out), depth: None, full: false }).await.unwrap();
+        assert!(shown.contains("Content:\nall of it"), "{shown}");
+        assert!(!shown.contains("clipped"));
     }
 
     /// The id inside "Saved decision «…» (entity:<id>) in …".
