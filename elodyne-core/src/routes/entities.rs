@@ -366,8 +366,28 @@ mod tests {
             .find(|c| c["ref"].as_str() == Some(id.as_str())).map(|c| c["other"].clone());
         let (_, hidden) = answer(connections(State(state.clone()), Path(conversation.id.clone()), Query(ConnectionsQuery::default())).await).await;
         assert_eq!(other_of(hidden), Some(serde_json::Value::Null), "the History widget does not show archived things");
-        let asked = ConnectionsQuery { archived: Some(true) };
+        let asked = ConnectionsQuery { archived: Some(true), ..Default::default() };
         let (_, shown) = answer(connections(State(state.clone()), Path(conversation.id.clone()), Query(asked)).await).await;
         assert_eq!(other_of(shown).unwrap()["status"], "archived");
+    }
+
+    #[tokio::test]
+    async fn the_connections_of_one_relation_can_be_asked_for_alone() {
+        use axum::extract::Query;
+        use crate::routes::history::{connections, ConnectionsQuery};
+        let (_dir, state, project) = world().await;
+        answer(create(State(state.clone()), Json(body(Some(&project), Some(SESSION), "An idea"))).await).await;
+        let conversation = state.entities.find_conversation(&state.user_id, SESSION).await.unwrap().unwrap();
+        let relations = |answer: serde_json::Value| answer["connections"].as_array().unwrap().iter()
+            .map(|c| c["relation"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let ask = |relation: Option<&str>| connections(
+            State(state.clone()), Path(conversation.id.clone()),
+            Query(ConnectionsQuery { relation: relation.map(str::to_string), ..Default::default() }),
+        );
+
+        let (_, only) = answer(ask(Some("came_from")).await).await;
+        assert_eq!(relations(only), ["came_from"]);
+        let (_, none) = answer(ask(Some("used_in")).await).await;
+        assert!(relations(none).is_empty(), "nothing was used in it");
     }
 }

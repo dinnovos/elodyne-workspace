@@ -97,6 +97,7 @@ export function DocumentsTab({ projectId, conversationId, retake }: { projectId:
     setError(null);
     try {
       await run();
+      linked.reload();
     } catch (e) {
       setError(errorText(e));
     } finally {

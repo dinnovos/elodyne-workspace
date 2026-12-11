@@ -190,9 +190,12 @@ export interface Connections {
   truncated: boolean;
 }
 
-/** `withArchived`: also what was archived (the History widget leaves it out). */
-export function fetchConnections(id: string, withArchived = false): Promise<Connections> {
-  return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/connections`, withArchived ? { archived: "true" } : undefined);
+/** `withArchived`: also what was archived (the History widget leaves it out). `relation`: only those connections. */
+export function fetchConnections(id: string, withArchived = false, relation?: string): Promise<Connections> {
+  const params: Record<string, string> = {};
+  if (withArchived) params.archived = "true";
+  if (relation) params.relation = relation;
+  return apiGet(`/api/v1/entities/${encodeURIComponent(id)}/connections`, Object.keys(params).length > 0 ? params : undefined);
 }
 
 export interface GraphEdge {

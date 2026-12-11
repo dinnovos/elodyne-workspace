@@ -94,7 +94,7 @@ describe("the documents of a conversation", () => {
   it("lists what was used in it and nothing else that points to it", async () => {
     fetchConnections.mockResolvedValue(answer(connection("used_in", acta), connection("came_from", correo)));
     await show();
-    expect(fetchConnections).toHaveBeenCalledWith(CHAT, false);
+    expect(fetchConnections).toHaveBeenCalledWith(CHAT, false, "used_in");
     screen.getByText("Acta del comité");
     expect(screen.queryByText("Correo del cliente")).toBeNull();
     screen.getByText(/Reunión · /);
@@ -154,6 +154,26 @@ describe("the documents of a conversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Quitar Acta del comité de esta conversación" }));
     await flush();
     expect(unlinkDocument).toHaveBeenCalledWith(acta.id, CHAT);
+    vi.useRealTimers();
+  });
+
+  it("reads the list again as soon as it changes it, without waiting for the memory to say so", async () => {
+    await show();
+    expect(fetchConnections).toHaveBeenCalledTimes(1);
+    fetchConnections.mockResolvedValue(answer());
+    fireEvent.click(screen.getByRole("button", { name: "Quitar Acta del comité de esta conversación" }));
+    await flush();
+    expect(fetchConnections).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Acta del comité")).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("does not read it again when the change was refused", async () => {
+    unlinkDocument.mockRejectedValue(new Error("no se pudo"));
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: "Quitar Acta del comité de esta conversación" }));
+    await flush();
+    expect(fetchConnections).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 

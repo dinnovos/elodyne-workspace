@@ -359,7 +359,7 @@ describe("what came out of a conversation", () => {
     expect(fetchConnections).not.toHaveBeenCalled();
 
     await click(/Arreglar el inicio/);
-    expect(fetchConnections).toHaveBeenCalledWith("entity:a", false);
+    expect(fetchConnections).toHaveBeenCalledWith("entity:a", false, "came_from");
     const tree = document.querySelector(".cv-tree")?.textContent ?? "";
     expect(tree).toContain("Decisión (1)");
     expect(tree).toContain("Tarea (2)");

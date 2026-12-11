@@ -671,9 +671,11 @@ pub async fn thread(State(state): State<AppState>, Query(q): Query<ThreadQuery>)
 pub struct ConnectionsQuery {
     /// Also what was archived (shown as such): the terminal's panel lets the person bring it back.
     pub archived: Option<bool>,
+    /// Only the connections with this relation (`came_from`, `used_in`...): the limit then counts those alone.
+    pub relation: Option<String>,
 }
 
-/// GET /api/v1/entities/{id}/connections[?archived=true]
+/// GET /api/v1/entities/{id}/connections[?archived=true][&relation=name]
 pub async fn connections(State(state): State<AppState>, Path(id): Path<String>, Query(q): Query<ConnectionsQuery>) -> Response {
     let with_archived = q.archived.unwrap_or(false);
     let uid = &state.user_id;
@@ -682,7 +684,7 @@ pub async fn connections(State(state): State<AppState>, Path(id): Path<String>, 
         Ok(None) => return error(StatusCode::NOT_FOUND, &format!("entity '{id}' not found")),
         Err(e) => return memory_error(&e),
     };
-    let mut connections = match state.entities.connections(uid, &entity.id).await {
+    let mut connections = match state.entities.connections_by(uid, &entity.id, q.relation.as_deref()).await {
         Ok(c) => c,
         Err(e) => return memory_error(&e),
     };

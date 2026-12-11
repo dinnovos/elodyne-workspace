@@ -1309,8 +1309,17 @@ impl EntityStore {
 
     /// The connections of an entity, each with the entity at the other end.
     pub async fn connections(&self, user_id: &str, id: &str) -> Result<Vec<Connection>, MemoryError> {
+        self.connections_by(user_id, id, None).await
+    }
+
+    /// Like `connections`, keeping only the relations with this name: the entities at the other ends are read
+    /// for those alone, not for everything the entity is connected to.
+    pub async fn connections_by(&self, user_id: &str, id: &str, relation: Option<&str>) -> Result<Vec<Connection>, MemoryError> {
         let reference = Ref::parse(id)?.render();
-        let relations = self.relations_of(user_id, &reference).await?;
+        let mut relations = self.relations_of(user_id, &reference).await?;
+        if let Some(name) = relation {
+            relations.retain(|r| r.relation == name);
+        }
         let others: Vec<String> = relations.iter()
             .map(|r| if r.from_ref == reference { r.to_ref.clone() } else { r.from_ref.clone() })
             .filter_map(|r| r.strip_prefix(ENTITY_PREFIX).map(str::to_string))
@@ -1888,6 +1897,23 @@ mod tests {
         assert_eq!(of_module[0].direction, Direction::Incoming);
         assert_eq!(of_module[0].other.as_ref().unwrap().title, "Use weighted score");
         assert!(s.connections("other", &module.id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn connections_can_be_kept_to_one_relation() {
+        let (_d, s) = store().await;
+        let decision = save(&s, "decision", "Use weighted score").await;
+        let module = save(&s, "component", "Auto assignment").await;
+        let ana = save(&s, "person", "Ana").await;
+        s.add_relation(rel(&decision, "affects", &module.id)).await.unwrap();
+        s.add_relation(rel(&decision, "decided_by", &ana.id)).await.unwrap();
+
+        let only_affects = s.connections_by(UID, &decision.id, Some("affects")).await.unwrap();
+        assert_eq!(only_affects.len(), 1);
+        assert_eq!(only_affects[0].relation.relation, "affects");
+        assert_eq!(only_affects[0].other.as_ref().unwrap().title, "Auto assignment");
+        assert!(s.connections_by(UID, &decision.id, Some("no_such_relation")).await.unwrap().is_empty());
+        assert_eq!(s.connections_by(UID, &decision.id, None).await.unwrap().len(), 2, "no name keeps everything");
     }
 
     #[tokio::test]
