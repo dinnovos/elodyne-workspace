@@ -39,6 +39,36 @@ Elodyne is that place:
 
 ---
 
+## What it looks like
+
+**One desktop per project.** Terminal in the project's folder, the history, the sources and the
+conversations side by side.
+
+![A project's desktop: terminal, history, sources and conversations](docs/images/desktop-overview.png)
+
+**What was said stays with the conversation.** Next to the terminal, the saved items of the
+conversation are grouped by kind (decisions, tasks, plan, questions). Open ones come first, and
+each one goes back to the message where it was said.
+
+![The terminal with the panel of what the conversation saved](docs/images/terminal-saved.png)
+
+**The history, in time.** Decisions, conversations and commits on one timeline, with what is new
+since the last visit and what still waits for someone.
+
+![The history timeline next to the terminal](docs/images/history-timeline.png)
+
+**How it connects.** The relations of any item as a graph, flat or in 3D: pick a node to fly to it,
+open it, or walk the neighbourhood.
+
+![The relations graph around a plan](docs/images/relations-graph.png)
+
+**Your own look.** Notes and conversations floating over the Jarvis theme and background; the
+themes (dark, light, jarvis) and the backgrounds are chosen in Settings.
+
+![Notes and the conversations list over the Jarvis background](docs/images/jarvis-notes-conversations.png)
+
+---
+
 ## Architecture
 
 ```text
