@@ -15,8 +15,8 @@ function pointingWith(relation: string, entities: { relation: string; direction:
     .map(c => c.other as Entity);
 }
 
-/** `withArchived`: also what was archived, for a view that lets the person bring it back. */
-export function useConversationItems(entityId: string, withArchived = false, relation = CAME_FROM): { items: Entity[] | null; truncated: boolean; error: string | null; reload: () => void } {
+/** `withArchived`: also what was archived, for a view that lets the person bring it back. A null `entityId` reads nothing. */
+export function useConversationItems(entityId: string | null, withArchived = false, relation = CAME_FROM): { items: Entity[] | null; truncated: boolean; error: string | null; reload: () => void } {
   const [items, setItems] = useState<Entity[] | null>(null);
   /** The server only sends the most recent connections; older ones are left out. */
   const [truncated, setTruncated] = useState(false);
@@ -30,6 +30,7 @@ export function useConversationItems(entityId: string, withArchived = false, rel
     setItems(null);
     setTruncated(false);
     setError(null);
+    if (entityId === null) return;
     const load = () => {
       const mine = ++sequence;
       fetchConnections(entityId, withArchived, relation)

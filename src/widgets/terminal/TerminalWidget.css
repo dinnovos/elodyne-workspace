@@ -351,8 +351,8 @@
 .tw-resizer:hover, .tw-resizer--active, .tw-resizer:focus-visible { background: var(--border-strong); outline: none; }
 
 /* Tabs: a strip across the panel; the open one is underlined and what it holds sits under it */
-.tb-tabs { display: flex; gap: 2px; margin: 0 -12px 10px; padding: 0 12px; border-bottom: 1px solid var(--border-default); }
-.tb-tab { margin-bottom: -1px; padding: 7px 12px 8px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font: 500 12px var(--font-ui); cursor: pointer; transition: color 0.12s, border-color 0.12s; }
+.tb-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px 10px; padding: 0 12px; border-bottom: 1px solid var(--border-default); }
+.tb-tab { flex: 0 0 auto; margin-bottom: -1px; padding: 7px 10px 8px; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font: 500 12px var(--font-ui); cursor: pointer; transition: color 0.12s, border-color 0.12s; }
 .tb-tab:hover { color: var(--text-primary); }
 .tb-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); }
 .tb-tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: 4px; }
@@ -573,6 +573,8 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .tw-notice button { padding: 0 6px; border: 0; border-radius: 5px; background: none; color: var(--text-muted); font: inherit; font-size: 16px; line-height: 1.2; cursor: pointer; }
 .tw-notice button:hover { background: var(--bg-hover); color: var(--text-primary); }
 .tw-notice--error { box-shadow: inset 3px 0 0 var(--danger); }
+.tw-notice--info { box-shadow: inset 3px 0 0 var(--accent); }
+.tw-notice .tw-notice-open { padding: 2px 9px; border: 1px solid var(--border-default); font-size: 12px; color: var(--text-primary); }
 .tw-root[data-drop-over] .tw-terminal { outline: 2px dashed var(--border-focus); outline-offset: -4px; }
 
 /* Documents tab of the side panel */
@@ -612,3 +614,36 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .mi-name { margin: 0; max-width: 92vw; color: var(--text-primary); font-size: 12px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); overflow-wrap: anywhere; }
 .mi-close { position: absolute; top: 8px; right: 8px; display: inline-flex; padding: 6px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--bg-raised); color: var(--text-primary); cursor: pointer; }
 .mi-close:hover { background: var(--bg-hover); }
+
+/* The graph inside the panel: the History widget's graph, without its own padding and with the room there is */
+.tw-panel .hw-graph { padding: 0; }
+.tw-panel .hw-graph-stage { min-height: 0; }
+.tw-panel .hw-crumbs { padding-bottom: 8px; }
+.sc-act-text { margin-left: 4px; font-size: 11px; }
+
+/* What was saved out of a message of the reader (savedMarks.ts) */
+.rd-marks { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.rd-mark { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--border-default); border-left: 3px solid var(--k, var(--hw-other)); border-radius: 6px; background: var(--bg-surface); color: var(--text-secondary); font: inherit; font-size: 11.5px; cursor: pointer; }
+.rd-mark span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-mark:hover { background: var(--bg-hover); color: var(--text-primary); }
+.rd-mark:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.rd-mark-more { align-self: center; color: var(--text-muted); font-size: 11px; }
+
+/* Counts on the tabs and on the terminal's button (savedSummary.ts) */
+.tb-count, .tw-panel-count { display: inline-block; min-width: 16px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--bg-hover); color: var(--text-primary); font-size: 10.5px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.tb-doubt { display: inline-block; margin-left: 4px; width: 16px; border: 1px solid var(--hw-review); border-radius: 999px; color: var(--hw-review); font-size: 10.5px; line-height: 14px; text-align: center; }
+
+/* Search the memory from the terminal (MemoryPicker.tsx) */
+.mp-root { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border-default); background: var(--bg-raised); color: var(--text-primary); font-size: 12.5px; }
+.mp-field { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 6px; background: var(--bg-surface); color: var(--text-muted); }
+.mp-field:focus-within { border-color: var(--border-focus); }
+.mp-field input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--text-primary); font: inherit; }
+.mp-list { margin: 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; }
+.mp-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.mp-item.on { background: var(--bg-hover); }
+.mp-item i { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; }
+.mp-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-item em { flex-shrink: 0; font-style: normal; color: var(--text-muted); font-size: 11px; }
+.mp-note { margin: 0; padding: 2px 4px; color: var(--text-muted); }
+.mp-error { color: var(--danger); }
+.mp-hint { margin: 0; padding: 0 4px; color: var(--text-muted); font-size: 11px; }

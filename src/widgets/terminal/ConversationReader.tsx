@@ -11,13 +11,16 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { ArrowDown } from "lucide-react";
-import { dayLabel, localDay, localTime } from "../history/format";
+import type { Entity } from "../history/api";
+import { dayLabel, kindColor, kindLabel, localDay, localTime } from "../history/format";
+import { KindIcon } from "./kindIcons";
 import { MessageImages, textWithoutImages } from "./MessageImages";
 import { RichText } from "./RichText";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { MIN_QUERY_CHARS, SearchBox, SearchResultsPanel, useMessageSearch } from "./ReaderSearch";
 import { fetchMessages, searchMessages, type CopyStatus, type Message, type MessageHit } from "./transcriptApi";
 import type { JumpTarget } from "./originJump";
+import { marksBySeq, sameMarks } from "./savedMarks";
 import type { SelectionAnchor } from "./useTerminal";
 import type { TerminalConversation } from "./useTerminalConversation";
 
@@ -117,8 +120,32 @@ function sameEntry(a: Entry, b: Entry): boolean {
   return a.message === b.message && (a.type !== "message" || b.type !== "message" || a.header === b.header);
 }
 
+/** Most chips under a message; the rest are told as a count. */
+const MARKS_SHOWN = 3;
+
+/** What was saved out of a message, as chips that open the item. */
+function SavedMarks({ marks, onOpen }: { marks: Entity[]; onOpen: (entity: Entity) => void }) {
+  const shown = marks.slice(0, MARKS_SHOWN);
+  return (
+    <div className="rd-marks" role="group" aria-label="Guardado a partir de este mensaje">
+      {shown.map(entity => (
+        <button key={entity.id} type="button" className="rd-mark" style={{ "--k": kindColor(entity.kind) } as CSSProperties}
+          title={`${kindLabel(entity.kind, entity.subtype)}: ${entity.title}`} aria-label={`Abrir ${kindLabel(entity.kind, entity.subtype)} «${entity.title}»`}
+          onClick={() => onOpen(entity)}>
+          <KindIcon kind={entity.kind} /><span>{entity.title}</span>
+        </button>
+      ))}
+      {marks.length > shown.length && <span className="rd-mark-more">+{marks.length - shown.length}</span>}
+    </div>
+  );
+}
+
 /** One entry. Memoized: a long conversation must not draw its markdown again on every poll. */
-const EntryView = memo(function EntryView({ entry, projectId, session }: { entry: Entry; projectId: string; session: string }) {
+const EntryView = memo(function EntryView({ entry, projectId, session, marks, onOpenItem }: {
+  entry: Entry; projectId: string; session: string;
+  /** What was saved out of this message. */
+  marks?: Entity[]; onOpenItem?: (entity: Entity) => void;
+}) {
   if (entry.type === "day") return <div className="rd-day"><span>{entry.label}</span></div>;
   const { message } = entry;
   const time = message.at ? localTime(message.at) : "";
@@ -147,9 +174,11 @@ const EntryView = memo(function EntryView({ entry, projectId, session }: { entry
       {shownText && <RichText text={shownText} />}
       {mine && message.images?.length ? <MessageImages projectId={projectId} session={session} seq={message.seq} images={message.images} /> : null}
       {message.cut && <p className="cv-muted rd-cut">Mensaje muy largo: se muestra solo el principio.</p>}
+      {marks && marks.length > 0 && onOpenItem && <SavedMarks marks={marks} onOpen={onOpenItem} />}
     </article>
   );
-}, (before, after) => sameEntry(before.entry, after.entry) && before.projectId === after.projectId && before.session === after.session);
+}, (before, after) => sameEntry(before.entry, after.entry) && before.projectId === after.projectId && before.session === after.session
+  && before.onOpenItem === after.onOpenItem && sameMarks(before.marks, after.marks));
 
 /** The message a selection starts in: the nearest one marked with its place, or null when it is none. */
 function seqOfSelection(picked: Selection): number | null {
@@ -167,9 +196,11 @@ function seqOfSelection(picked: Selection): number | null {
  * `jumpTo`: go to where something was said (a saved item's "Ver dónde se dijo"); `onJumpHandled` runs
  * once it has been taken, so coming back to this tab later does not jump again.
  */
-export function ConversationReader({ projectId, conversation, focusSearch = 0, jumpTo = null, onJumpHandled }: {
+export function ConversationReader({ projectId, conversation, focusSearch = 0, jumpTo = null, onJumpHandled, saved, onOpenItem }: {
   projectId: string; conversation: TerminalConversation; focusSearch?: number;
   jumpTo?: JumpTarget | null; onJumpHandled?: () => void;
+  /** What came out of the conversation: the messages it came from get a mark. */
+  saved?: readonly Entity[]; onOpenItem?: (entity: Entity) => void;
 }) {
   const session = conversation.session_id;
   const [items, setItems] = useState<Message[]>([]);
@@ -434,6 +465,7 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0, j
   }, [jumpTo, ready]); // eslint-disable-line react-hooks/exhaustive-deps -- runs once per request, when the reader is ready
 
   const entries = useMemo(() => entriesOf(items), [items]);
+  const marks = useMemo(() => (saved ? marksBySeq(saved, items) : null), [saved, items]);
 
   const unseen = useMemo(() => {
     if (atEnd || seenSeq === null) return 0;
@@ -514,7 +546,8 @@ export function ConversationReader({ projectId, conversation, focusSearch = 0, j
             </div>
           ) : items.length > 0 && <p className="rd-start">Inicio de la conversación</p>}
           {entries.length === 0 && !copying && <p className="cv-muted">Esta conversación todavía no tiene mensajes.</p>}
-          {entries.map(entry => <EntryView key={entry.key} entry={entry} projectId={projectId} session={session} />)}
+          {entries.map(entry => <EntryView key={entry.key} entry={entry} projectId={projectId} session={session}
+            marks={entry.type === "message" ? marks?.get(entry.message.seq) : undefined} onOpenItem={onOpenItem} />)}
           {detached && (
             <div className="rd-older rd-newer">
               <button type="button" disabled={loadingNewer} onClick={() => void loadNewer()}>

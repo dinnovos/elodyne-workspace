@@ -91,8 +91,10 @@ interface Props {
   centerId: string;
   /** Makes an entity the centre: reads its own neighbourhood. */
   onOpen: (id: string) => void;
-  onBack: () => void;
-  onShowInTimeline: (entity: Entity) => void;
+  /** Goes back to where the graph came from; without it (the first screen of a view) there is no such button. */
+  onBack?: () => void;
+  /** Lights the entity's thread in a timeline; without it there is no such button. */
+  onShowInTimeline?: (entity: Entity) => void;
   onShowPerson?: (personId: string) => void;
   onSearch?: () => void;
   /** Opens the entity's modal. */
@@ -355,10 +357,10 @@ export function RelationsGraph({ centerId, onOpen, onBack, onShowInTimeline, onS
   return (
     <div className="hw-graph" role="region" aria-label="Grafo de relaciones" onKeyDown={onKeyDown}>
       <div className="hw-crumbs">
-        <button type="button" className="hw-ghost hw-bordered" onClick={onBack}>← Atrás</button>
+        {onBack && <button type="button" className="hw-ghost hw-bordered" onClick={onBack}>← Atrás</button>}
         <span className="hw-crumb current">{centerEntity?.title ?? "…"}</span>
         {onSearch && <button type="button" className="hw-ghost hw-bordered" onClick={onSearch}>Buscar otra cosa</button>}
-        {centerEntity?.occurred_at && (
+        {onShowInTimeline && centerEntity?.occurred_at && (
           <button type="button" className="hw-link-button" onClick={() => onShowInTimeline(centerEntity)}>Ver su hilo en la línea de tiempo</button>
         )}
       </div>

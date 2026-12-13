@@ -6,10 +6,21 @@ vi.mock("../history/api", async importOriginal => {
   return { ...real, fetchConnections: vi.fn(), fetchDetail: vi.fn(), fetchContent: vi.fn(), updateEntity: vi.fn(), deleteEntity: vi.fn() };
 });
 
+vi.mock("./transcriptApi", async importOriginal => {
+  const real = await importOriginal<typeof import("./transcriptApi")>();
+  return {
+    ...real,
+    fetchMessages: vi.fn().mockResolvedValue({ items: [], total: 0, page: 0, pages: 1, page_size: 40, copy: { state: "ready" } }),
+    searchMessages: vi.fn(),
+  };
+});
+
 import * as api from "../history/api";
 import { entity } from "../history/fixtures";
 import { advance, flush } from "../history/testing";
-import { SavedCards, shortWhen } from "./SavedCards";
+import { shortWhen } from "./SavedCards";
+import { ConversationPanel } from "./ConversationPanel";
+import type { Retake } from "./retake";
 import { UNDO_MS } from "./useItemActions";
 
 const fetchConnections = vi.mocked(api.fetchConnections);
@@ -17,6 +28,14 @@ const fetchDetail = vi.mocked(api.fetchDetail);
 const fetchContent = vi.mocked(api.fetchContent);
 const updateEntity = vi.mocked(api.updateEntity);
 const deleteEntity = vi.mocked(api.deleteEntity);
+
+/** The cards as the person meets them: inside the panel, which owns their data, actions and modal. */
+function Cards({ entityId, retake, withProject = false }: { entityId: string; retake?: Retake; withProject?: boolean }) {
+  return (
+    <ConversationPanel width={360} projectId={withProject ? "p1" : null} retake={retake}
+      conversation={{ session_id: "s", entity_id: entityId, title: "Conversación" }} />
+  );
+}
 
 const saved = entity("d1", "Usar puntaje ponderado", "2026-12-06T15:30:00Z", {
   kind: "decision", summary: "Priorizar por urgencia", fields: { rationale: "Es más justo" },
@@ -42,7 +61,7 @@ beforeEach(() => {
 });
 
 async function openCard() {
-  render(<SavedCards entityId="entity:a" />);
+  render(<Cards entityId="entity:a" />);
   await flush();
   const card = screen.getByRole("button", { name: /^Usar puntaje ponderado/ });
   card.focus();
@@ -58,7 +77,7 @@ describe("the saved items as cards", () => {
       entity: entity("entity:a", "x", null), truncated: false,
       connections: [question, saved].map((other, i) => ({ relation: "came_from", direction: "incoming" as const, confirmation: "confirmed", ref: `r${i}`, other, commit: null })),
     });
-    render(<SavedCards entityId="entity:a" />);
+    render(<Cards entityId="entity:a" />);
     await flush();
     const heads = screen.getAllByRole("button", { expanded: true });
     expect(heads.map(h => h.textContent)).toEqual(["Decisión1", "Pregunta1"]);
@@ -77,7 +96,7 @@ describe("the saved items as cards", () => {
   });
 
   it("shows a card with its title, summary and date, and opens the whole item in a modal", async () => {
-    render(<SavedCards entityId="entity:a" />);
+    render(<Cards entityId="entity:a" />);
     await flush();
     const card = screen.getByRole("button", { name: /^Usar puntaje ponderado/ });
     expect(card.textContent).toContain("Priorizar por urgencia");
@@ -92,7 +111,7 @@ describe("the saved items as cards", () => {
 
   it("keeps its keys from reaching the widget it opened from", async () => {
     const outer = vi.fn();
-    render(<div onKeyDown={outer}><SavedCards entityId="entity:a" /></div>);
+    render(<div onKeyDown={outer}><Cards entityId="entity:a" /></div>);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }));
     await flush();
@@ -171,7 +190,7 @@ describe("the saved items as cards", () => {
 
 describe("closing what was saved", () => {
   it("marks a row attended to in one click, moves it struck through to its group, and undoes it", async () => {
-    render(<SavedCards entityId="entity:a" />);
+    render(<Cards entityId="entity:a" />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Marcar «Usar puntaje ponderado» como atendido" }));
     expect(updateEntity).toHaveBeenCalledWith("entity:d1", { status: "done" });
@@ -191,7 +210,7 @@ describe("closing what was saved", () => {
 
   it("puts a status back and says so when the server refuses it", async () => {
     updateEntity.mockRejectedValueOnce(new Error("sin red"));
-    render(<SavedCards entityId="entity:a" />);
+    render(<Cards entityId="entity:a" />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Archivar «Usar puntaje ponderado»" }));
     await flush();
@@ -201,7 +220,7 @@ describe("closing what was saved", () => {
   });
 
   it("deletes only once the undo time is over, and not at all when undone", async () => {
-    render(<SavedCards entityId="entity:a" />);
+    render(<Cards entityId="entity:a" />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Eliminar «Usar puntaje ponderado»" }));
     expect(screen.queryByRole("button", { name: /^Usar puntaje ponderado/ })).toBeNull();
@@ -219,7 +238,7 @@ describe("closing what was saved", () => {
   });
 
   it("sends a waiting delete when the panel closes", async () => {
-    const { unmount } = render(<SavedCards entityId="entity:a" />);
+    const { unmount } = render(<Cards entityId="entity:a" />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Eliminar «Usar puntaje ponderado»" }));
     unmount();
@@ -243,7 +262,7 @@ describe("closing what was saved", () => {
   });
 
   it("says so when the server left older items out, and says nothing otherwise", async () => {
-    render(<SavedCards entityId="entity:a" />);
+    render(<Cards entityId="entity:a" />);
     await flush();
     expect(screen.queryByText(/Hay más elementos/)).toBeNull();
     fetchConnections.mockResolvedValue({
@@ -261,7 +280,7 @@ describe("closing what was saved", () => {
       entity: entity("entity:a", "x", null), truncated: false,
       connections: [{ relation: "came_from", direction: "incoming", confirmation: "confirmed", ref: "r", other: { ...saved, status: "archived" }, commit: null }],
     });
-    render(<SavedCards entityId="entity:a" />);
+    render(<Cards entityId="entity:a" />);
     await flush();
     expect(screen.queryByRole("button", { name: /^Usar puntaje ponderado/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Mostrar archivados (1)" }));
@@ -275,7 +294,7 @@ describe("taking an item up in Claude", () => {
     return { send: vi.fn().mockReturnValue(typed), sendDocument: vi.fn().mockReturnValue(typed), beginDrag: vi.fn() };
   }
   async function show(retake: ReturnType<typeof retakeOf> | undefined) {
-    render(<SavedCards entityId="entity:a" retake={retake} />);
+    render(<Cards entityId="entity:a" retake={retake as Retake | undefined} />);
     await flush();
   }
 
@@ -327,7 +346,7 @@ describe("taking an item up in Claude", () => {
   });
 
   async function openModal(retake: ReturnType<typeof retakeOf> | undefined) {
-    render(<SavedCards entityId="entity:a" retake={retake} />);
+    render(<Cards entityId="entity:a" retake={retake as Retake | undefined} />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }));
     await flush();
@@ -374,27 +393,32 @@ describe("going back to where an item was said", () => {
   });
 
   async function show(onSeeOrigin: ((target: unknown) => void) | undefined) {
-    render(<SavedCards entityId="entity:a" onSeeOrigin={onSeeOrigin} />);
+    render(<Cards entityId="entity:a" withProject={onSeeOrigin !== undefined} />);
     await flush();
   }
 
-  it("offers it with a button and with V, and says where the message is", async () => {
-    const seeOrigin = vi.fn();
-    await show(seeOrigin);
+  const conversationTab = () => screen.getByRole("tab", { name: "Conversación" });
+
+  it("offers it with a button and with V, and opens the conversation", async () => {
+    await show(vi.fn());
     fireEvent.click(screen.getByRole("button", { name: "Ver dónde se dijo «Usar puntaje ponderado»" }));
-    expect(seeOrigin).toHaveBeenLastCalledWith({ seq: 7 });
+    await flush();
+    expect(conversationTab().getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: /^Lo guardado/ }));
+    expect(conversationTab().getAttribute("aria-selected")).toBe("false");
     fireEvent.keyDown(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }), { key: "v" });
-    expect(seeOrigin).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(conversationTab().getAttribute("aria-selected")).toBe("true");
     vi.useRealTimers();
   });
 
   it("is also in the modal, and closes it on the way", async () => {
-    const seeOrigin = vi.fn();
-    await show(seeOrigin);
+    await show(vi.fn());
     fireEvent.click(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }));
     await flush();
     fireEvent.click(screen.getByRole("button", { name: /Ver dónde se dijo$/ }));
-    expect(seeOrigin).toHaveBeenCalledWith({ seq: 7 });
+    await flush();
+    expect(conversationTab().getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("dialog")).toBeNull();
     vi.useRealTimers();
   });
@@ -404,11 +428,11 @@ describe("going back to where an item was said", () => {
       entity: entity("entity:a", "x", null), truncated: false,
       connections: [{ relation: "came_from", direction: "incoming", confirmation: "confirmed", ref: "r", other: saved, commit: null }],
     });
-    const seeOrigin = vi.fn();
-    await show(seeOrigin);
+    await show(vi.fn());
     expect(screen.queryByRole("button", { name: /Ver dónde se dijo/ })).toBeNull();
     fireEvent.keyDown(screen.getByRole("button", { name: /^Usar puntaje ponderado/ }), { key: "v" });
-    expect(seeOrigin).not.toHaveBeenCalled();
+    await flush();
+    expect(conversationTab().getAttribute("aria-selected")).toBe("false");
     vi.useRealTimers();
   });
 

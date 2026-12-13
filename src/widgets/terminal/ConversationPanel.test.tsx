@@ -61,7 +61,7 @@ describe("the tabs of the side panel", () => {
   it("are tabs that hold what is under them: the open one is selected and the content is its panel", async () => {
     render(<ConversationPanel width={360} projectId="p1" conversation={conversation} />);
     await flush();
-    const saved = screen.getByRole("tab", { name: "Lo guardado" });
+    const saved = screen.getByRole("tab", { name: /^Lo guardado/ });
     expect(saved.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "Conversación" }).getAttribute("aria-selected")).toBe("false");
     const panel = screen.getByRole("tabpanel");
@@ -73,7 +73,7 @@ describe("the tabs of the side panel", () => {
   it("change with a click or the arrow keys, and only the open one can be reached with Tab", async () => {
     render(<ConversationPanel width={360} projectId="p1" conversation={conversation} />);
     await flush();
-    const saved = screen.getByRole("tab", { name: "Lo guardado" });
+    const saved = screen.getByRole("tab", { name: /^Lo guardado/ });
     const chat = screen.getByRole("tab", { name: "Conversación" });
     expect(saved.tabIndex).toBe(0);
     expect(chat.tabIndex).toBe(-1);
@@ -83,8 +83,11 @@ describe("the tabs of the side panel", () => {
     expect(document.activeElement).toBe(chat);
     screen.getByLabelText("Buscar en la conversación");
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(chat.id);
+    const graph = screen.getByRole("tab", { name: "Relaciones" });
     const documents = screen.getByRole("tab", { name: "Documentos" });
     fireEvent.keyDown(chat, { key: "ArrowRight" });
+    expect(graph.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(graph, { key: "ArrowRight" });
     expect(documents.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(documents.id);
     fireEvent.keyDown(documents, { key: "ArrowRight" });
@@ -97,7 +100,7 @@ describe("the tabs of the side panel", () => {
   it("Ctrl+F from anywhere in the panel opens the conversation with the cursor in its search box", async () => {
     render(<ConversationPanel width={360} projectId="p1" conversation={conversation} />);
     await flush();
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Lo guardado" }), { key: "f", ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole("tab", { name: /^Lo guardado/ }), { key: "f", ctrlKey: true });
     await flush();
     expect(screen.getByRole("tab", { name: "Conversación" }).getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(screen.getByLabelText("Buscar en la conversación"));
@@ -107,7 +110,8 @@ describe("the tabs of the side panel", () => {
   it("show only what can be read when the terminal has no project", async () => {
     render(<ConversationPanel width={360} projectId={null} conversation={conversation} />);
     await flush();
-    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    // The conversation and the documents are a project's; what was saved and its graph are not.
+    expect(screen.getAllByRole("tab").map(t => t.textContent)).toEqual(["Lo guardado", "Relaciones"]);
     expect(screen.queryByRole("tab", { name: "Documentos" })).toBeNull();
     vi.useRealTimers();
   });
@@ -137,7 +141,7 @@ describe("going from a saved item to where it was said", () => {
     expect(screen.getByRole("tab", { name: "Conversación" }).getAttribute("aria-selected")).toBe("true");
     expect(document.querySelector('[data-seq="5"]')?.classList.contains("rd-hit")).toBe(true);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Lo guardado" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Lo guardado/ }));
     fireEvent.click(screen.getByRole("tab", { name: "Conversación" }));
     await flush();
     expect(document.querySelector(".rd-hit")).toBeNull();
@@ -152,7 +156,7 @@ describe("going from a saved item to where it was said", () => {
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Ver dónde se dijo «Usar puntaje ponderado»" }));
     await flush();
-    fireEvent.click(screen.getByRole("tab", { name: "Lo guardado" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Lo guardado/ }));
     await flush();
 
     fetch.mockResolvedValue(loaded);
@@ -162,4 +166,20 @@ describe("going from a saved item to where it was said", () => {
     expect(document.querySelector(".rd-hit")).toBeNull();
     vi.useRealTimers();
   });
+
+  it("counts what is open on the first tab, and what is in doubt", async () => {
+    const task = entity("t1", "Probar", null, { kind: "task" });
+    const done = entity("t2", "Hecho", null, { kind: "task", status: "done" });
+    const doubt = entity("q1", "¿Cuenta?", null, { kind: "question", confirmation: "suggested" });
+    fetchConnections.mockResolvedValue({
+      entity: entity("entity:a", "x", null), truncated: false,
+      connections: [task, done, doubt].map((other, i) => ({ relation: "came_from", direction: "incoming" as const, confirmation: "confirmed", ref: `r${i}`, other, commit: null })),
+    });
+    render(<ConversationPanel width={360} projectId="p1" conversation={conversation} />);
+    await flush();
+    expect(screen.getByRole("tab", { name: /^Lo guardado/ }).textContent).toContain("2");
+    screen.getByRole("img", { name: "1 sin confirmar" });
+    vi.useRealTimers();
+  });
+
 });

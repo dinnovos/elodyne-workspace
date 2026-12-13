@@ -11,6 +11,7 @@ vi.mock("./SelectionToolbar", () => ({
   ),
 }));
 
+import { entity } from "../history/fixtures";
 import { advance, flush } from "../history/testing";
 import { SEARCH_DEBOUNCE_MS } from "./ReaderSearch";
 import * as api from "./transcriptApi";
@@ -510,6 +511,22 @@ describe("going to where a saved item was said", () => {
     expect(screen.getAllByRole("button", { name: /Ver shot.png/ })).toHaveLength(1);
     expect(screen.queryByText(/C:\\tmp/, { selector: "article.rd-user *" })).toBeNull();
     expect(screen.getByText(/vi/, { selector: "article.rd-claude *" }).textContent).toContain(matched);
+  });
+
+
+  it("marks the messages something was saved from, and opens the item from the mark", async () => {
+    const said = message({ role: "user", text: "decidimos usar puntaje ponderado" });
+    const other = message({ text: "sin nada guardado" });
+    fetchMessages.mockResolvedValue(page([said, other]));
+    const decision = entity("d1", "Usar puntaje ponderado", null, { kind: "decision", origin: { kind: "conversation", quote: "usar puntaje ponderado" } });
+    const onOpenItem = vi.fn();
+    render(<ConversationReader projectId="p1" conversation={conversation} saved={[decision]} onOpenItem={onOpenItem} />);
+    await flush();
+    const marks = screen.getAllByRole("group", { name: "Guardado a partir de este mensaje" });
+    expect(marks).toHaveLength(1);
+    expect(marks[0].closest("article")?.getAttribute("data-seq")).toBe(String(said.seq));
+    fireEvent.click(within(marks[0]).getByRole("button", { name: /Usar puntaje ponderado/ }));
+    expect(onOpenItem).toHaveBeenCalledWith(decision);
   });
 
 });

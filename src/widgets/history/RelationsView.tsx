@@ -11,8 +11,8 @@ const RelationsGraph = lazy(() => import("./RelationsGraph").then(m => ({ defaul
 interface Props {
   centerId: string;
   onOpen: (id: string) => void;
-  onBack: () => void;
-  onShowInTimeline: (entity: Entity) => void;
+  onBack?: () => void;
+  onShowInTimeline?: (entity: Entity) => void;
   onShowPerson?: (personId: string) => void;
   onSearch?: () => void;
   onOpenEntity: (entity: Entity) => void;
