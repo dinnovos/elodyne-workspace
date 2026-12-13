@@ -23,10 +23,11 @@ export function useOpenTerminal(): (request: TerminalRequest) => void {
   const addWidget = useDesktopStore(s => s.addWidget);
   const opened = useRef(0);
   return useCallback((request: TerminalRequest) => {
-    const size = registry.get("terminal")?.defaultSize ?? [790, 460];
+    const size = registry.get("terminal")?.defaultSize ?? [1100, 600];
     const shift = (opened.current++ % TERMINAL_OFFSET_CYCLE) * TERMINAL_OFFSET_STEP;
-    const x = Math.max(40, Math.round((window.innerWidth - size[0]) / 2) + shift);
-    const y = Math.max(40, Math.round((window.innerHeight - size[1]) / 2) + shift);
+    // The base is kept on screen first, so a window narrower than the terminal still offsets each one.
+    const x = Math.max(40, Math.round((window.innerWidth - size[0]) / 2)) + shift;
+    const y = Math.max(40, Math.round((window.innerHeight - size[1]) / 2)) + shift;
     const config: Record<string, unknown> = {};
     if (request.projectId) config.projectId = request.projectId;
     if (request.sessionId) {

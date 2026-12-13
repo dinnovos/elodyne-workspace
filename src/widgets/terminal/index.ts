@@ -9,7 +9,7 @@ export const terminalDefinition: WidgetDefinition = {
     <polyline points="5,8 8,11 5,14" stroke-linecap="round" stroke-linejoin="round"/>
     <line x1="10" y1="14" x2="15" y2="14" stroke-linecap="round"/>
   </svg>`,
-  defaultSize: [790, 460],
+  defaultSize: [1100, 600],
   minSize:     [400, 260],
   component:   TerminalWidget,
 };
