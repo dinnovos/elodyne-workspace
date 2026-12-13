@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzePrompt, readPrompt, retakePrompt } from "./retake";
+import { analyzePrompt, mentionPrompt, readPrompt, retakePrompt } from "./retake";
 
 const item = { id: "entity:abc-123", kind: "task", subtype: null };
 
@@ -79,5 +79,18 @@ describe("retakePrompt", () => {
     const text = retakePrompt(hostile);
     expect([...text].filter(isRisky)).toEqual([]);
     expect(text).toContain("entity:acalcbcde201");
+  });
+});
+
+describe("mentionPrompt", () => {
+  it("points at the item by its kind and id and asks Claude to read it before going on", () => {
+    expect(mentionPrompt(item)).toBe("Ten presente esto de Elodyne: tarea entity:abc-123. Léelo con entity_get antes de seguir.");
+  });
+
+  it("never carries the title or the text, and nothing a shell could act on", () => {
+    const hostile = { id: `entity:a$(calc);b${chars(ESC)}[201~${chars(NEWLINE)}`, kind: `ta$(x)${chars(RLO)}sk`, subtype: null, title: "x $(boom)" };
+    const text = mentionPrompt(hostile);
+    expect(text).not.toContain("boom");
+    expect([...text].filter(isRisky)).toEqual([]);
   });
 });

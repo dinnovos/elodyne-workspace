@@ -4,6 +4,7 @@ import { initResize } from "../engine/resize";
 import { useDesktopStore } from "../layout/store";
 import { registry } from "../registry/registry";
 import { sfx } from "../../hooks/sfx";
+import { requestClose } from "../../widgets/terminal/closeGuards";
 import { getOppositeZone } from "../engine/snap";
 import type { WidgetRecord } from "../layout/types";
 import "./WidgetHost.css";
@@ -122,7 +123,7 @@ export function WidgetHost({ record, startupDelay = 0 }: Props) {
   }, [record.id, record.minimized, record.maximized, minSize, updateSize]);
 
   // ── Button handlers ───────────────────────────────────────────────────────
-  const handleClose    = () => { sfx.close(); removeWidget(record.id); };
+  const handleClose    = () => requestClose(record.id, () => { sfx.close(); removeWidget(record.id); });
   const handleMinimize = () => setMinimized(record.id, !record.minimized);
   const handleMaximize = () => {
     if (record.maximized) {

@@ -25,7 +25,7 @@ interface Found {
 
 /** What `text` and `kind` find. Typing settles first; an answer that arrives after a newer search
  *  is thrown away. */
-function useEntitySearch(projectId: string, text: string, kind: string | null): Found {
+export function useEntitySearch(projectId: string, text: string, kind: string | null): Found {
   const [found, setFound] = useState<Found>({ items: [], truncated: false, loading: true, error: null });
   const sequence = useRef(0);
 

@@ -51,6 +51,17 @@ export function readPrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): str
   return `Lee este documento de Elodyne: ${kind} ${id}. Léelo entero con entity_get y full=true y tenlo en cuenta en esta conversación.`;
 }
 
+/**
+ * What picking something from the memory search types: the same kind of pointer (kind and id only, never the
+ * title or the text), asking Claude to read it and bear it in mind before going on. It is not "retomar":
+ * the item may be a person, a component or a decision of another conversation.
+ */
+export function mentionPrompt(entity: Pick<Entity, "id" | "kind" | "subtype">): string {
+  const kind = plain(kindLabel(entity.kind, entity.subtype)).toLowerCase();
+  const id = plain(entity.id).replace(/ /g, "");
+  return `Ten presente esto de Elodyne: ${kind} ${id}. Léelo con entity_get antes de seguir.`;
+}
+
 export const READ_TYPED_NOTE = "Escrito en la terminal. Pulsa Enter para que Claude lo lea.";
 
 export const ANALYZE_TYPED_NOTE = "Escrito en la terminal. Pulsa Enter para que Claude analice la fuente.";

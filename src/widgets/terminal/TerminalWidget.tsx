@@ -9,13 +9,18 @@ import { SelectionToolbar } from "./SelectionToolbar";
 import { DragGhost } from "./DragGhost";
 import { EntityDragGhost } from "./EntityDragGhost";
 import { useEntityDrag } from "./useEntityDrag";
-import { readPrompt, retakePrompt, type Retake } from "./retake";
+import { mentionPrompt, readPrompt, retakePrompt, type Retake } from "./retake";
+import { MemoryPicker } from "./MemoryPicker";
 import { ConversationPanel } from "./ConversationPanel";
+import { useConversationItems } from "../conversations/useConversationItems";
+import { registerCloseGuard } from "./closeGuards";
+import { closingNote, savedNotice, summarize } from "./savedSummary";
+import { useNewSaved } from "./useNewSaved";
 import { useTerminalConversation } from "./useTerminalConversation";
 import { useAttachments } from "./useAttachments";
 import { registerTerminalTyper } from "./terminalTypers";
 import { TERMINAL_KEY_ATTRIBUTE } from "./dropTarget";
-import { Paperclip } from "lucide-react";
+import { Paperclip, Search } from "lucide-react";
 import "./TerminalWidget.css";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -67,6 +72,13 @@ export function TerminalWidget({ id, config }: WidgetProps) {
   const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
   const panelOpen = conversation !== null && (panelChoice ?? true);
   const resizer = usePanelWidth(bodyRef);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  // What the conversation left is read here, once: the panel shows it, the button counts it, the notice tells
+  // what is new while the panel is closed, and closing the terminal says what it leaves open.
+  const saved = useConversationItems(conversation?.entity_id ?? null, true);
+  const summary = useMemo(() => summarize(saved.items ?? [], e => e.status), [saved.items]);
+  const news = useNewSaved(saved.items, conversation?.entity_id ?? null);
+  useEffect(() => registerCloseGuard(id, () => closingNote(summary)), [id, summary]);
 
   return (
     <div className="tw-root" ref={attachments.rootRef} {...{ [TERMINAL_KEY_ATTRIBUTE]: id }}>
@@ -87,6 +99,20 @@ export function TerminalWidget({ id, config }: WidgetProps) {
             onClick={() => setPanelChoice(!panelOpen)}
           >
             Conversación
+            {summary.open > 0 && <span className="tw-panel-count" aria-label={`${summary.open} abiertos`}>{summary.open}</span>}
+          </button>
+        )}
+        {projectId && (
+          <button
+            type="button"
+            className="tw-clip-btn"
+            aria-label="Buscar en la memoria del proyecto"
+            aria-expanded={pickerOpen}
+            title="Buscar en la memoria y señalárselo a Claude: escribe un puntero en la terminal"
+            disabled={status !== "connected"}
+            onClick={() => setPickerOpen(open => !open)}
+          >
+            <Search size={14} aria-hidden="true" />
           </button>
         )}
         {attachments.canPick && (
@@ -118,6 +144,22 @@ export function TerminalWidget({ id, config }: WidgetProps) {
         </div>
       )}
 
+      {pickerOpen && projectId && (
+        <MemoryPicker
+          projectId={projectId}
+          onPick={entity => typeText(mentionPrompt(entity))}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+
+      {!panelOpen && news.fresh.length > 0 && (
+        <div className="tw-notice tw-notice--info" role="status">
+          <span>{savedNotice(news.fresh)}</span>
+          <button type="button" className="tw-notice-open" onClick={() => { setPanelChoice(true); news.dismiss(); }}>Ver</button>
+          <button type="button" aria-label="Cerrar aviso" onClick={news.dismiss}>×</button>
+        </div>
+      )}
+
       <div className="tw-body" ref={bodyRef}>
         {/* xterm.js mount point */}
         <div
@@ -137,7 +179,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
               tabIndex={0}
               {...resizer.separatorProps}
             />
-            <ConversationPanel conversation={conversation} projectId={projectId} width={resizer.width} retake={retake} />
+            <ConversationPanel conversation={conversation} projectId={projectId} width={resizer.width} retake={retake} saved={saved} />
           </>
         )}
       </div>
