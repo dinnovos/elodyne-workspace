@@ -12,5 +12,7 @@ export default defineConfig({
     css: { include: [/.+/] },
     // A fixed zone without daylight saving, so dates and days come out the same on every machine.
     env: { TZ: "America/Bogota" },
+    // Newer Node versions ship their own `localStorage`, which is empty without a file and hides jsdom's.
+    poolOptions: { forks: { execArgv: ["--no-experimental-webstorage"] } },
   },
 });
