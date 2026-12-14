@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback, useMemo, useState } from "react";
-import { PANEL_MIN_PX, usePanelWidth } from "./usePanelWidth";
+import { usePanels } from "./usePanels";
+import { PanelEdgeHandle } from "./PanelEdgeHandle";
 import type { WidgetProps } from "../../canvas/registry/types";
 import { useDesktopStore, useDesktopProjectId } from "../../canvas/layout/store";
 import { FolderPath } from "../../components/FolderPath";
@@ -92,10 +93,10 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
   const projectFolder = useProjectFolder(projectId);
   const attachments = useAttachments(sessionKey, containerRef, typeText, status === "connected");
   const conversation = useTerminalConversation(sessionKey, !plain);
-  // Open by default once there is a conversation to show; a choice of the person wins afterwards.
-  const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
-  const panelOpen = conversation !== null && (panelChoice ?? true);
-  const resizer = usePanelWidth(bodyRef);
+  // Both side panels: the sessions list (Agente only) and the conversation panel (once there is one).
+  const panels = usePanels(bodyRef, { left: !plain, right: conversation !== null });
+  const panelOpen = conversation !== null && panels.layout.right.open;
+  const openPanel = () => { if (panels.right.folded) panels.right.toggle(); };
   const [pickerOpen, setPickerOpen] = useState(false);
   // What the conversation left is read here, once: the panel shows it, the button counts it, the notice tells
   // what is new while the panel is closed, and closing the terminal says what it leaves open.
@@ -147,7 +148,7 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
             className="tw-panel-btn"
             aria-pressed={panelOpen}
             title="Lo que ha salido de esta conversación: decisiones, tareas, dudas…"
-            onClick={() => setPanelChoice(!panelOpen)}
+            onClick={panels.right.toggle}
           >
             Conversación
             {summary.open > 0 && <span className="tw-panel-count" aria-label={`${summary.open} abiertos`}>{summary.open}</span>}
@@ -201,7 +202,7 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
       {!panelOpen && news.fresh.length > 0 && (
         <div className="tw-notice tw-notice--info" role="status">
           <span>{savedNotice(news.fresh)}</span>
-          <button type="button" className="tw-notice-open" onClick={() => { setPanelChoice(true); news.dismiss(); }}>Ver</button>
+          <button type="button" className="tw-notice-open" onClick={() => { openPanel(); news.dismiss(); }}>Ver</button>
           <button type="button" aria-label="Cerrar aviso" onClick={news.dismiss}>×</button>
         </div>
       )}
@@ -228,8 +229,12 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
             onRename={(key, name) => { const patch = renameSession(id, config, key, name); if (patch) change(patch); }}
             onClose={closeSession}
             onReports={setReports}
+            mode={panels.layout.left.mode === "strip" ? "strip" : "open"}
+            width={panels.layout.left.width}
+            onToggleFold={panels.left.toggle}
           />
         )}
+        {!plain && <PanelEdgeHandle edge={panels.left} label="Ancho de la lista de sesiones" />}
         {/* xterm.js mount point */}
         <div
           className={`tw-terminal${dragState.active ? " tw-terminal--dragging" : ""}${entityDrag.drag ? " tw-terminal--retake" : ""}${entityDrag.drag?.over ? " tw-terminal--retake-over" : ""}`}
@@ -237,18 +242,8 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
         />
         {panelOpen && conversation && (
           <>
-            <div
-              className={`tw-resizer${resizer.dragging ? " tw-resizer--active" : ""}`}
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Ancho del panel de la conversación"
-              aria-valuemin={PANEL_MIN_PX}
-              aria-valuemax={resizer.max}
-              aria-valuenow={resizer.width}
-              tabIndex={0}
-              {...resizer.separatorProps}
-            />
-            <ConversationPanel conversation={conversation} projectId={projectId} width={resizer.width} retake={retake} saved={saved} />
+            <PanelEdgeHandle edge={panels.right} label="Ancho del panel de la conversación" />
+            <ConversationPanel conversation={conversation} projectId={projectId} width={panels.layout.right.width} retake={retake} saved={saved} />
           </>
         )}
       </div>

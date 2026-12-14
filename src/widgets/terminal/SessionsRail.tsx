@@ -3,7 +3,7 @@
 // it works without opening the Sessions widget.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
 import { useDesktopStore } from "../../canvas/layout/store";
 import { timeAgo } from "../history/format";
 import type { ConversationsData } from "../conversations/useConversations";
@@ -11,7 +11,8 @@ import type { Conversation } from "../conversations/api";
 import { sessionsInUse } from "../projects/sessionsInUse";
 import { SessionRow, UNTITLED_SESSION, type SessionReport } from "./SessionRow";
 import { MAX_LIVE_SESSIONS, type AgentSession } from "./sessionModel";
-import type { SessionStatus, StateInput } from "./sessionState";
+import { STATE_LABEL, type SessionStatus, type StateInput } from "./sessionState";
+import { waitingCount } from "./savedSummary";
 
 /** Earlier conversations shown at once; the search reaches the rest. */
 export const PREVIOUS_SHOWN = 8;
@@ -30,13 +31,17 @@ interface Props {
   onRename: (key: string, name: string) => void;
   onClose: (key: string) => void;
   onReports: (reports: Record<string, SessionReport>) => void;
+  /** Open: the whole list; strip: only a dot per session. */
+  mode: "open" | "strip";
+  width: number;
+  onToggleFold: () => void;
 }
 
 function matches(text: string, query: string): boolean {
   return text.toLowerCase().includes(query.toLowerCase());
 }
 
-export function SessionsRail({ sessions, active, projectId, conversations, connection, statuses, onSelect, onNew, onResume, onRename, onClose, onReports }: Props) {
+export function SessionsRail({ sessions, active, projectId, conversations, connection, statuses, onSelect, onNew, onResume, onRename, onClose, onReports, mode, width, onToggleFold }: Props) {
   const [query, setQuery] = useState("");
   const [reports, setReports] = useState<Record<string, SessionReport>>({});
   const canvases = useDesktopStore(s => s.canvases);
@@ -55,7 +60,36 @@ export function SessionsRail({ sessions, active, projectId, conversations, conne
   const visibleLive = sessions.filter(s => needle === "" || matches(s.name ?? reports[s.key]?.title ?? UNTITLED_SESSION, needle)).length;
 
   return (
-    <aside className="sr-root" aria-label="Sesiones">
+    <aside className={`sr-root${mode === "strip" ? " sr-root--strip" : ""}`} style={{ flex: `0 0 ${width}px` }} aria-label="Sesiones">
+      <div className="sr-strip" hidden={mode !== "strip"}>
+        <button type="button" className="sr-act" aria-label="Mostrar la lista de sesiones" title="Mostrar la lista de sesiones" onClick={onToggleFold}>
+          <PanelLeftOpen size={15} aria-hidden="true" />
+        </button>
+        <button type="button" className="sr-act" aria-label="Nueva sesión" title={full ? `Máximo ${MAX_LIVE_SESSIONS} sesiones` : "Nueva sesión"} disabled={full} onClick={onNew}>
+          <Plus size={15} aria-hidden="true" />
+        </button>
+        {sessions.map(session => {
+          const r = reports[session.key];
+          const title = session.name ?? r?.title ?? UNTITLED_SESSION;
+          const state = r?.state ?? "unknown";
+          const waiting = r ? waitingCount(r.summary) : 0;
+          return (
+            <button
+              key={session.key}
+              type="button"
+              className={`sr-strip-dot${session.key === active ? " sr-strip-dot--active" : ""}`}
+              aria-label={`${title}: ${STATE_LABEL[state]}${waiting > 0 ? `, ${waiting} pendientes` : ""}`}
+              title={`${title} · ${STATE_LABEL[state]}`}
+              onClick={() => onSelect(session.key)}
+            >
+              <span className={`sr-dot sr-dot--${state}`} aria-hidden="true" />
+              {waiting > 0 && <span className="sr-strip-badge" aria-hidden="true">{waiting}</span>}
+            </button>
+          );
+        })}
+      </div>
+      <div className="sr-full" hidden={mode === "strip"}>
+      <div className="sr-top">
       <button
         type="button"
         className="sr-new"
@@ -65,6 +99,10 @@ export function SessionsRail({ sessions, active, projectId, conversations, conne
       >
         <Plus size={13} aria-hidden="true" /> Nueva sesión
       </button>
+      <button type="button" className="sr-act" aria-label="Plegar la lista de sesiones" title="Plegar la lista" onClick={onToggleFold}>
+        <PanelLeftClose size={15} aria-hidden="true" />
+      </button>
+      </div>
       <label className="sr-search">
         <Search size={12} aria-hidden="true" />
         <input type="search" aria-label="Buscar sesiones" placeholder="Buscar" value={query} onChange={e => setQuery(e.target.value)} />
@@ -122,6 +160,7 @@ export function SessionsRail({ sessions, active, projectId, conversations, conne
       <footer className="sr-foot">
         {sessions.length} de {MAX_LIVE_SESSIONS} sesiones
       </footer>
+      </div>
     </aside>
   );
 }

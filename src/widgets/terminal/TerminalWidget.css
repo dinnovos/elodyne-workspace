@@ -701,3 +701,25 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .tw-statusbar .tw-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tw-statusbar .tw-status-label { flex: 0 0 auto; }
 .tw-statusbar .tw-reconnect-btn { margin-left: auto; }
+
+/* ── Panel edges and the folded sessions strip (PanelEdgeHandle.tsx, usePanels.ts) ── */
+
+.tw-resizer { position: relative; }
+.tw-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; transform: translateX(-50%); background: var(--border-default); transition: background 0.12s, width 0.12s; }
+.tw-resizer:hover::after, .tw-resizer:focus-visible::after, .tw-resizer--active::after { width: 2px; background: var(--accent); }
+.tw-resizer:hover, .tw-resizer--active, .tw-resizer:focus-visible { background: transparent; }
+.tw-resizer--fold::after { width: 2px; background: var(--hw-review); }
+.tw-edge-tip { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 3px 8px; border-radius: 999px; white-space: nowrap; pointer-events: none; font: 600 11px var(--font-ui); color: var(--text-primary); background: var(--bg-raised); box-shadow: 0 0 0 1px var(--accent-border); }
+.tw-resizer--fold .tw-edge-tip { box-shadow: 0 0 0 1px var(--hw-review); }
+.sr-full[hidden], .sr-strip[hidden] { display: none; }
+.sr-full { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 8px; }
+.sr-top { display: flex; gap: 6px; }
+.sr-top .sr-new { flex: 1; }
+.sr-root--strip { padding: 8px 4px; }
+.sr-strip { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.sr-strip-dot { position: relative; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; cursor: pointer; }
+.sr-strip-dot:hover { background: var(--bg-hover); }
+.sr-strip-dot:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.sr-strip-dot--active { background: var(--accent-dim); }
+.sr-strip-badge { position: absolute; top: 1px; right: 1px; min-width: 14px; padding: 0 3px; border: 1px solid var(--hw-review); border-radius: 999px; background: var(--bg-surface); color: var(--text-primary); font-size: 9.5px; line-height: 12px; text-align: center; }
+@media (prefers-reduced-motion: reduce) { .tw-resizer::after { transition: none; } }

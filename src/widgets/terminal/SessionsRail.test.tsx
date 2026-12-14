@@ -63,7 +63,7 @@ function setup(over: Partial<Omit<React.ComponentProps<typeof SessionsRail>, "co
     projectId: "p1" as string | null,
     connection: "connected" as const,
     statuses: { s1: alive("s1", 100), s2: alive("s2", 60_000) },
-    onSelect: vi.fn(), onNew: vi.fn(), onResume: vi.fn(), onRename: vi.fn(), onClose: vi.fn(), onReports: vi.fn(),
+    onSelect: vi.fn(), onNew: vi.fn(), onResume: vi.fn(), onRename: vi.fn(), onClose: vi.fn(), onReports: vi.fn(), mode: "open" as "open" | "strip", width: 210, onToggleFold: vi.fn(),
     ...over,
   };
   function Harness() {
@@ -255,5 +255,40 @@ describe("searching", () => {
     expect(screen.getByText("Revisar el esquema")).not.toBeNull();
     expect(screen.getByText("Migración").closest("li")!.hasAttribute("hidden")).toBe(true);
     expect(screen.getByText("Ninguna sesión en curso coincide.")).not.toBeNull();
+  });
+});
+
+describe("folded to a strip", () => {
+  it("shows a dot per session with its state and what waits, and selects with a click", async () => {
+    world.terminal.s2 = [{ session_id: "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb", entity_id: "e2", title: "Migración de datos" }];
+    world.items.e2 = [{
+      relation: "came_from", direction: "incoming",
+      other: { id: "t1", kind: "task", title: "Migrar", status: "open", confirmation: "confirmed" },
+    }];
+    const props = setup({ mode: "strip", width: 52 });
+    await flush();
+    const strip = document.querySelector(".sr-strip") as HTMLElement;
+    expect(strip.hasAttribute("hidden")).toBe(false);
+    expect(document.querySelector(".sr-full")!.hasAttribute("hidden")).toBe(true);
+    const dot = within(strip).getByRole("button", { name: /Migración: En reposo, 1 pendientes|Migración: Espera algo de ti, 1 pendientes/ });
+    fireEvent.click(dot);
+    expect(props.onSelect).toHaveBeenCalledWith("s2");
+  });
+
+  it("opens the list again and starts a session from the strip", async () => {
+    const props = setup({ mode: "strip", width: 52 });
+    await flush();
+    const strip = document.querySelector(".sr-strip") as HTMLElement;
+    fireEvent.click(within(strip).getByRole("button", { name: "Mostrar la lista de sesiones" }));
+    expect(props.onToggleFold).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(strip).getByRole("button", { name: "Nueva sesión" }));
+    expect(props.onNew).toHaveBeenCalledTimes(1);
+  });
+
+  it("the open list has a button to fold it", async () => {
+    const props = setup();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Plegar la lista de sesiones" }));
+    expect(props.onToggleFold).toHaveBeenCalledTimes(1);
   });
 });

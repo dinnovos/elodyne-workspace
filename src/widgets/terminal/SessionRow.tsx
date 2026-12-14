@@ -8,7 +8,7 @@ import { Pencil, X } from "lucide-react";
 import { confirm } from "../../hooks/useConfirm";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { closingNote, summarize, waitingCount, type SavedSummary } from "./savedSummary";
-import { deriveState, STATE_LABEL, type SessionStatus, type StateInput } from "./sessionState";
+import { deriveState, STATE_LABEL, type SessionState, type SessionStatus, type StateInput } from "./sessionState";
 import { MAX_SESSION_NAME_CHARS, type AgentSession } from "./sessionModel";
 import { useTerminalConversation } from "./useTerminalConversation";
 
@@ -19,6 +19,7 @@ export interface SessionReport {
   /** What the row shows as the name. */
   title: string;
   summary: SavedSummary;
+  state: SessionState;
   /** The Claude Code conversation running in the shell, when there is one. */
   conversationId: string | null;
 }
@@ -47,8 +48,8 @@ export function SessionRow({ session, active, connection, status, canClose, hidd
   const state = deriveState({ status, open: waiting, active, connection });
 
   useEffect(() => {
-    onReport({ key: session.key, title, summary, conversationId });
-  }, [onReport, session.key, title, summary, conversationId]);
+    onReport({ key: session.key, title, summary, state, conversationId });
+  }, [onReport, session.key, title, summary, state, conversationId]);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
