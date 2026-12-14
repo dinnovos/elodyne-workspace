@@ -12,5 +12,6 @@ export const noteDefinition: WidgetDefinition = {
   </svg>`,
   defaultSize: [280, 200],
   minSize:     [180, 120],
+  desktops:    ["main", "free", "project"],
   component:   NoteWidget,
 };

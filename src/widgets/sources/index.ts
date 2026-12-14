@@ -12,5 +12,6 @@ export const sourcesDefinition: WidgetDefinition = {
   minSize:     [360, 320],
   // One list per desktop.
   singleton:   true,
+  desktops:    ["project"],
   component:   SourcesWidget,
 };

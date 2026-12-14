@@ -24,7 +24,7 @@ export interface CanvasTab {
   label: string;
   /**
    * Project this desktop belongs to (at most one desktop per project). Its widgets are
-   * scoped to that project. Absent for free desktops like "Principal".
+   * scoped to that project. Absent for the main and free desktops (see `desktopKind`).
    */
   projectId?: string;
   /** The user renamed this project desktop: its label no longer follows the project name. */

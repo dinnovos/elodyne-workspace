@@ -12,5 +12,6 @@ export const reviewDefinition: WidgetDefinition = {
   minSize:     [360, 300],
   // One inbox per desktop: the title bar's counter opens it, it does not make a second.
   singleton:   true,
+  desktops:    ["project"],
   component:   ReviewWidget,
 };

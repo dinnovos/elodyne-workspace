@@ -9,7 +9,8 @@ export const projectsDefinition: WidgetDefinition = {
   </svg>`,
   defaultSize: [560, 560],
   minSize:     [380, 300],
-  // One hub per desktop.
+  // The hub for working on several projects at once: the main desktop only.
+  desktops:    ["main"],
   singleton:   true,
   component:   ProjectsWidget,
 };

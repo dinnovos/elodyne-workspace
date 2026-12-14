@@ -11,5 +11,6 @@ export const terminalDefinition: WidgetDefinition = {
   </svg>`,
   defaultSize: [1100, 600],
   minSize:     [400, 260],
+  desktops:    ["main", "free", "project"],
   component:   TerminalWidget,
 };

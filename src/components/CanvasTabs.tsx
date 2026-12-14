@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { createPortal }     from "react-dom";
 import { useDesktopStore }  from "../canvas/layout/store";
 import { registry }         from "../canvas/registry/registry";
+import { MAIN_CANVAS_ID, desktopKind } from "../canvas/layout/desktopKind";
 import { useClickOutside }  from "../hooks/useClickOutside";
 import { useProjects }      from "../lib/hooks/useProjects";
 import { NewProjectDialog } from "./NewProjectDialog";
@@ -136,7 +137,7 @@ export function CanvasTabs() {
                 ···
               </span>
 
-              {canvases.length > 1 && (
+              {canvases.length > 1 && canvas.id !== MAIN_CANVAS_ID && (
                 <span
                   className="ct-close"
                   role="button"
@@ -227,7 +228,7 @@ export function CanvasTabs() {
               >
                 Cambiar fondo →
               </button>
-              {canvases.length > 1 && (() => {
+              {canvases.length > 1 && ctx.canvasId !== MAIN_CANVAS_ID && (() => {
                 const isProject = !!canvases.find(c => c.id === ctx.canvasId)?.projectId;
                 return (
                   <>
@@ -246,7 +247,13 @@ export function CanvasTabs() {
             <>
               <div className="ct-bg-picker-title">Widget de fondo</div>
               {(() => {
-                const activeBg = canvases.find(c => c.id === ctx.canvasId)?.backgroundWidget?.type;
+                const target = canvases.find(c => c.id === ctx.canvasId);
+                const activeBg = target?.backgroundWidget?.type;
+                // Only what belongs on this kind of desktop, plus the one already set (so it can be seen and removed).
+                const kind = target ? desktopKind(target) : "main";
+                const backgroundChoices = widgetDefs.filter(
+                  def => def.desktops.includes(kind) || def.type === activeBg,
+                );
                 return (
                   <>
                     <button
@@ -255,7 +262,7 @@ export function CanvasTabs() {
                     >
                       Sin fondo
                     </button>
-                    {widgetDefs.map(def => (
+                    {backgroundChoices.map(def => (
                       <button
                         key={def.type}
                         className={`ct-menu-item${activeBg === def.type ? " ct-menu-item--active" : ""}`}

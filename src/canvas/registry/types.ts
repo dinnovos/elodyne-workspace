@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { Vec2 } from "../engine/types";
+import type { DesktopKind } from "../layout/desktopKind";
 
 export interface WidgetProps {
   id: string;
@@ -18,8 +19,14 @@ export interface WidgetDefinition {
   /** Called once when the widget is first created to produce its initial config. */
   initConfig?: () => Record<string, unknown>;
   component: ComponentType<WidgetProps>;
-  /** When true, the widget is not shown in the Dock launcher (agent-only). */
+  /** When true, the widget is not shown in the widget bar (agent-only). */
   hidden?: boolean;
+  /**
+   * Kinds of desktop whose launcher offers this widget. Required, so a new widget has to
+   * say where it belongs. Widgets already saved on a desktop outside this list keep working;
+   * they are only no longer offered.
+   */
+  desktops: readonly DesktopKind[];
   /** When true, only one instance of this widget may exist on the active canvas at a time. */
   singleton?: boolean;
 }

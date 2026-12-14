@@ -15,5 +15,6 @@ export const historyDefinition: WidgetDefinition = {
   </svg>`,
   defaultSize: [760, 560],
   minSize:     [420, 320],
+  desktops:    ["project"],
   component:   HistoryWidget,
 };

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { Vec2, ViewportState } from "../engine/types";
 import type { WidgetRecord, DesktopLayout, CanvasTab } from "./types";
 import { LAYOUT_VERSION } from "./types";
+import { MAIN_CANVAS_ID, MAIN_CANVAS_LABEL, emptyCanvas, withMainDesktop } from "./desktopKind";
 import { saveLayout } from "./persistence";
 import { PAN_ENABLED } from "../engine/viewport";
 import { registry } from "../registry/registry";
@@ -36,11 +37,6 @@ function sanitizeWidgets(widgets: WidgetRecord[]): WidgetRecord[] {
   }));
 }
 
-function makeDefaultCanvas(id: string, label: string): CanvasTab {
-  return { id, label, widgets: [], viewport: { x: 0, y: 0, zoom: 1 }, maxZ: 10 };
-}
-
-const DEFAULT_CANVAS_ID = "canvas-1";
 
 export interface DesktopStore {
   // Multi-canvas
@@ -126,7 +122,7 @@ function syncActive(
   );
 }
 
-/** Margins that keep a new project desktop's widgets clear of the title bar and the dock. */
+/** Margins that keep a new project desktop's widgets clear of the title bar and the bottom bar. */
 const PROJECT_DESKTOP_TOP = 48;
 const PROJECT_DESKTOP_BOTTOM = 110;
 const PROJECT_DESKTOP_GAP = 16;
@@ -187,8 +183,8 @@ function activateAfterLeaving(
 }
 
 export const useDesktopStore = create<DesktopStore>((set, get) => ({
-  canvases: [makeDefaultCanvas(DEFAULT_CANVAS_ID, "Principal")],
-  activeCanvasId: DEFAULT_CANVAS_ID,
+  canvases: [emptyCanvas(MAIN_CANVAS_ID, MAIN_CANVAS_LABEL)],
+  activeCanvasId: MAIN_CANVAS_ID,
   widgets: [],
   viewport: { x: 0, y: 0, zoom: 1 },
   maxZ: 10,
@@ -202,7 +198,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   addCanvas(label) {
     const id = cid();
     const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
-    const canvas = makeDefaultCanvas(id, label ?? `Canvas ${canvases.length + 1}`);
+    const canvas = emptyCanvas(id, label ?? `Canvas ${canvases.length + 1}`);
     set({
       canvases: [...syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ), canvas],
       activeCanvasId: id,
@@ -215,6 +211,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   },
 
   removeCanvas(id) {
+    if (id === MAIN_CANVAS_ID) return; // the main desktop always exists
     const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
     const synced = syncActive({ canvases, activeCanvasId }, widgets, viewport, maxZ);
     const remaining = synced.filter(c => c.id !== id);
@@ -230,6 +227,7 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
   },
 
   closeCanvas(id) {
+    if (id === MAIN_CANVAS_ID) return; // the main desktop always exists
     const { canvases, activeCanvasId, widgets, viewport, maxZ } = get();
     const target = canvases.find(c => c.id === id);
     if (!target) return;
@@ -297,10 +295,10 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
     if (!changed) return;
 
     // Never end up without a visible desktop (e.g. the only open one belonged to a
-    // project that was just deleted).
+    // project that was just deleted): the main desktop is the one that is always there.
     const withVisible = kept.some(c => !c.hidden)
       ? kept
-      : [...kept, makeDefaultCanvas(cid(), "Principal")];
+      : withMainDesktop(kept, activeCanvasId).canvases;
 
     if (withVisible.some(c => c.id === activeCanvasId && !c.hidden)) {
       set({ canvases: withVisible });
@@ -556,13 +554,16 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
 
   loadLayout(layout) {
     if (layout.canvases && layout.canvases.length > 0) {
-      // v1.1+ multi-canvas format
-      const activeId = layout.activeCanvasId ?? layout.canvases[0].id;
-      const active = layout.canvases.find(c => c.id === activeId && !c.hidden)
-        ?? layout.canvases.find(c => !c.hidden)
-        ?? layout.canvases[0];
+      // v1.1+ multi-canvas format. The main desktop always exists, even in layouts saved
+      // before it was named (`canvas-1`) or after its tab was closed by an older version.
+      const normalized = withMainDesktop(layout.canvases, layout.activeCanvasId);
+      const loaded = normalized.canvases;
+      const activeId = normalized.activeCanvasId ?? loaded[0].id;
+      const active = loaded.find(c => c.id === activeId && !c.hidden)
+        ?? loaded.find(c => !c.hidden)
+        ?? loaded[0];
       // Sanitize all canvases so off-screen widgets are clamped regardless of activation order
-      const allSanitized = layout.canvases.map(c => ({ ...c, widgets: sanitizeWidgets(c.widgets) }));
+      const allSanitized = loaded.map(c => ({ ...c, widgets: sanitizeWidgets(c.widgets) }));
       const sanitizedActive = allSanitized.find(c => c.id === active.id)!;
       const viewport = PAN_ENABLED ? sanitizedActive.viewport : { x: 0, y: 0, zoom: 1 };
       set({
@@ -580,15 +581,15 @@ export const useDesktopStore = create<DesktopStore>((set, get) => ({
         : { x: 0, y: 0, zoom: 1 };
       const sanitized = sanitizeWidgets(layout.widgets);
       const firstCanvas: CanvasTab = {
-        id: DEFAULT_CANVAS_ID,
-        label: "Principal",
+        id: MAIN_CANVAS_ID,
+        label: MAIN_CANVAS_LABEL,
         widgets: sanitized,
         viewport,
         maxZ,
       };
       set({
         canvases: [firstCanvas],
-        activeCanvasId: DEFAULT_CANVAS_ID,
+        activeCanvasId: MAIN_CANVAS_ID,
         widgets: sanitized,
         viewport,
         maxZ,

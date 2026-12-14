@@ -12,5 +12,6 @@ export const conversationsDefinition: WidgetDefinition = {
   minSize:     [360, 300],
   // One list per desktop.
   singleton:   true,
+  desktops:    ["project"],
   component:   ConversationsWidget,
 };

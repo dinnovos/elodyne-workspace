@@ -9,6 +9,7 @@ export const settingsDefinition: WidgetDefinition = {
   </svg>`,
   defaultSize: [320, 420],
   minSize:     [280, 320],
+  desktops:    ["main", "free"],
   component:   SettingsWidget,
   singleton:   true,
 };
