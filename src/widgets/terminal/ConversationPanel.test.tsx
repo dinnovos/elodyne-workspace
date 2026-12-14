@@ -6,6 +6,8 @@ vi.mock("../history/api", async importOriginal => {
   return { ...real, fetchConnections: vi.fn() };
 });
 
+vi.mock("./filesApi", () => ({ fetchTouchedFiles: vi.fn().mockResolvedValue([{ root: "main", path: "docs/plan.md", change: "created", exists: true, viewable: true }]), fetchProjectFile: vi.fn() }));
+
 vi.mock("./transcriptApi", async importOriginal => {
   const real = await importOriginal<typeof import("./transcriptApi")>();
   return {
@@ -182,4 +184,33 @@ describe("going from a saved item to where it was said", () => {
     vi.useRealTimers();
   });
 
+});
+
+describe("the files tab of the side panel", () => {
+  const conversation = { session_id: "s", entity_id: "entity:a", title: "Nueva" };
+  beforeEach(() => {
+    fetchConnections.mockResolvedValue({ entity: entity("entity:a", "x", null), truncated: false, connections: [] });
+  });
+
+  it("lists what the conversation touched and opens a file through the terminal's tabs", async () => {
+    const onOpenFile = vi.fn();
+    render(<ConversationPanel width={360} projectId="p1" conversation={conversation} onOpenFile={onOpenFile} />);
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: "Archivos" }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Creado: docs/plan.md" }));
+    expect(onOpenFile).toHaveBeenCalledWith(expect.objectContaining({ path: "docs/plan.md" }));
+    vi.useRealTimers();
+  });
+
+  it("is not offered without a project (nowhere to read from) or without a place to open files", async () => {
+    const { unmount } = render(<ConversationPanel width={360} projectId={null} conversation={conversation} onOpenFile={vi.fn()} />);
+    await flush();
+    expect(screen.queryByRole("tab", { name: "Archivos" })).toBeNull();
+    unmount();
+    render(<ConversationPanel width={360} projectId="p1" conversation={conversation} />);
+    await flush();
+    expect(screen.queryByRole("tab", { name: "Archivos" })).toBeNull();
+    vi.useRealTimers();
+  });
 });

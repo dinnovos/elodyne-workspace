@@ -13,6 +13,10 @@ import { useEntityDrag } from "./useEntityDrag";
 import { mentionPrompt, readPrompt, retakePrompt, type Retake } from "./retake";
 import { MemoryPicker } from "./MemoryPicker";
 import { ConversationPanel } from "./ConversationPanel";
+import { FileTabs } from "./FileTabs";
+import { FileViewer } from "./FileViewer";
+import type { TouchedFile } from "./filesApi";
+import { closeFile, fileKey, MAX_OPEN_FILES, openFile, TERMINAL_TAB, type FileRef } from "./openFiles";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { registerCloseGuard } from "./closeGuards";
 import { SessionsRail } from "./SessionsRail";
@@ -98,6 +102,10 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
   const panelOpen = conversation !== null && panels.layout.right.open;
   const openPanel = () => { if (panels.right.folded) panels.right.toggle(); };
   const [pickerOpen, setPickerOpen] = useState(false);
+  // Files open as tabs over the terminal; the shell keeps running behind its own tab.
+  const [openFiles, setOpenFiles] = useState<FileRef[]>([]);
+  const [centre, setCentre] = useState<string>(TERMINAL_TAB);
+  const shownFile = openFiles.find(f => fileKey(f) === centre) ?? null;
   // What the conversation left is read here, once: the panel shows it, the button counts it, the notice tells
   // what is new while the panel is closed, and closing the terminal says what it leaves open.
   const saved = useConversationItems(conversation?.entity_id ?? null, true);
@@ -127,6 +135,18 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
     if (added.ok) change(added.patch);
     else setSessionNotice(`Máximo ${MAX_LIVE_SESSIONS} sesiones en un widget: cierra una para abrir otra.`);
   }, [id, config, change]);
+  const showFile = useCallback((file: TouchedFile) => {
+    const opened = openFile(openFiles, file);
+    if (!opened.ok) { setSessionNotice(`Máximo ${MAX_OPEN_FILES} archivos abiertos: cierra uno para abrir otro.`); return; }
+    setSessionNotice(null);
+    setOpenFiles(opened.open);
+    setCentre(fileKey(file));
+  }, [openFiles]);
+  const closeFileTab = useCallback((key: string) => {
+    const closed = closeFile(openFiles, key, centre);
+    setOpenFiles(closed.open);
+    setCentre(closed.active);
+  }, [openFiles, centre]);
   const closeSession = useCallback((key: string) => {
     const removed = removeSession(id, config, key);
     if (!removed.ok) return;
@@ -235,15 +255,19 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
           />
         )}
         {!plain && <PanelEdgeHandle edge={panels.left} label="Ancho de la lista de sesiones" />}
-        {/* xterm.js mount point */}
-        <div
-          className={`tw-terminal${dragState.active ? " tw-terminal--dragging" : ""}${entityDrag.drag ? " tw-terminal--retake" : ""}${entityDrag.drag?.over ? " tw-terminal--retake-over" : ""}`}
-          ref={containerRef}
-        />
+        <div className="tw-centre">
+          {openFiles.length > 0 && <FileTabs files={openFiles} active={shownFile ? centre : TERMINAL_TAB} onSelect={setCentre} onClose={closeFileTab} />}
+          {/* xterm.js mount point: hidden, never unmounted, while a file is on screen */}
+          <div
+            className={`tw-terminal${shownFile ? " tw-terminal--behind" : ""}${dragState.active ? " tw-terminal--dragging" : ""}${entityDrag.drag ? " tw-terminal--retake" : ""}${entityDrag.drag?.over ? " tw-terminal--retake-over" : ""}`}
+            ref={containerRef}
+          />
+          {shownFile && projectId && <FileViewer projectId={projectId} file={shownFile} />}
+        </div>
         {panelOpen && conversation && (
           <>
             <PanelEdgeHandle edge={panels.right} label="Ancho del panel de la conversación" />
-            <ConversationPanel conversation={conversation} projectId={projectId} width={panels.layout.right.width} retake={retake} saved={saved} />
+            <ConversationPanel conversation={conversation} projectId={projectId} width={panels.layout.right.width} retake={retake} saved={saved} onOpenFile={showFile} />
           </>
         )}
       </div>

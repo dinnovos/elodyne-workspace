@@ -352,7 +352,9 @@
 
 /* Tabs: a strip across the panel; the open one is underlined and what it holds sits under it */
 .tb-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px 10px; padding: 0 12px; border-bottom: 1px solid var(--border-default); }
-.tb-tab { flex: 0 0 auto; margin-bottom: -1px; padding: 7px 10px 8px; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font: 500 12px var(--font-ui); cursor: pointer; transition: color 0.12s, border-color 0.12s; }
+.tb-tab { flex: 0 0 auto; margin-bottom: -1px; padding: 7px 7px 8px; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font: 500 12px var(--font-ui); cursor: pointer; transition: color 0.12s, border-color 0.12s; }
+/* More tabs are hidden past the right edge: it fades. */
+.tb-tabs--more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
 .tb-tab:hover { color: var(--text-primary); }
 .tb-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); }
 .tb-tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: 4px; }
@@ -723,3 +725,50 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .sr-strip-dot--active { background: var(--accent-dim); }
 .sr-strip-badge { position: absolute; top: 1px; right: 1px; min-width: 14px; padding: 0 3px; border: 1px solid var(--hw-review); border-radius: 999px; background: var(--bg-surface); color: var(--text-primary); font-size: 9.5px; line-height: 12px; text-align: center; }
 @media (prefers-reduced-motion: reduce) { .tw-resizer::after { transition: none; } }
+
+/* ── Files over the terminal (read only) ─────────────────────────────────────── */
+
+/* The terminal and, when files are open, the strip of tabs and the viewer. */
+.tw-centre { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.tw-centre > .tw-terminal { min-height: 0; }
+/* Hidden, never unmounted: the shell keeps running and the terminal refits when it comes back. */
+.tw-terminal--behind { display: none; }
+
+.ftabs { flex: 0 0 auto; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 0 6px; border-bottom: 1px solid var(--border-default); }
+.ftab-wrap { display: flex; align-items: center; flex: 0 0 auto; }
+.ftab { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; margin-bottom: -1px; padding: 6px 8px 7px; max-width: 200px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font: 500 12px var(--font-ui); cursor: pointer; }
+.ftab:hover { color: var(--text-primary); }
+.ftab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); }
+.ftab:focus-visible, .ftab-close:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: 4px; }
+.ftab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ftab-close { display: inline-flex; margin: 0 2px 0 -4px; padding: 3px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); cursor: pointer; }
+.ftab-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+.fv-root { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px; background: var(--bg-raised); color: var(--text-primary); font: 13px/1.55 var(--font-ui); }
+.fv-doc { max-width: 78ch; margin: 0 auto; }
+.fv-plain { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--font-data, monospace); }
+.fv-image { display: flex; justify-content: center; }
+.fv-image img { max-width: 100%; height: auto; border-radius: 6px; }
+.fv-pdf { width: 100%; height: 100%; min-height: 320px; border: 0; background: var(--bg-surface); }
+.fv-note { margin: 0; color: var(--text-secondary); }
+.fv-note--problem { color: var(--text-primary); }
+
+.ft-root { display: flex; flex-direction: column; gap: 8px; }
+.ft-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ft-hint { margin: 0; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-secondary); }
+.ft-refresh { display: inline-flex; padding: 4px; border: 0; border-radius: 4px; background: none; color: var(--text-secondary); cursor: pointer; }
+.ft-refresh:hover { background: var(--bg-hover); color: var(--text-primary); }
+.ft-refresh:focus-visible, .ft-row:focus-visible, .ft-retry:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.ft-empty, .ft-note { margin: 0; color: var(--text-secondary); }
+.ft-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.ft-row { width: 100%; display: flex; align-items: baseline; gap: 8px; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--text-primary); text-align: left; cursor: pointer; }
+.ft-row:hover { background: var(--bg-hover); }
+.ft-row--gone { opacity: 0.6; }
+.ft-change { flex: 0 0 auto; min-width: 52px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.ft-change--created { color: var(--hw-active); }
+.ft-change--edited { color: var(--hw-review); }
+.ft-change--read { color: var(--hw-other); }
+.ft-path { min-width: 0; display: flex; flex-direction: column; font-family: var(--font-data, monospace); font-size: 12px; }
+.ft-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ft-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 11px; }
+.ft-retry { padding: 0; border: 0; background: none; color: var(--text-primary); font: inherit; text-decoration: underline; cursor: pointer; }
