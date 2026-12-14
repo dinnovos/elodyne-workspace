@@ -17,20 +17,15 @@
 // shows it and whether the manual save accepts it), folders first and then in natural order, at most
 // `ELODYNE_MAX_TREE_ENTRIES` (`truncated` says when there were more). Same path rules as the read; hidden folders
 // (a name starting with a dot, `node_modules`, `target`…) and links that leave the folder are not listed. Read only.
-//
-// GET /api/v1/projects/{id}/conversations/{session}/touched-files
-//
-// The files of the project's folders a conversation read, edited or created, taken from Elodyne's copy of it.
 
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderName, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use elodyne_memory::ProjectRoot;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-use crate::project_files::{is_hash, list_dir, resolve, save, touched, type_of, Change, FileProblem, ServedFile};
-use crate::routes::conversations::{conversation_file, refresh_copy};
+use crate::project_files::{is_hash, list_dir, resolve, save, FileProblem, ServedFile};
 use crate::routes::history::{error, internal, memory_error};
 use crate::state::AppState;
 
@@ -165,55 +160,6 @@ pub async fn save_file(
             Json(serde_json::json!({ "hash": hash })).into_response()
         }
         Ok(Err(problem)) => error(status_of(&problem), &problem),
-        Err(e) => internal(&e),
-    }
-}
-
-#[derive(Debug, Serialize, PartialEq, Eq)]
-pub struct TouchedOut {
-    pub root:     String,
-    pub path:     String,
-    pub change:   Change,
-    /// The file is still there (inside the folder, links followed).
-    pub exists:   bool,
-    /// The viewer can show its type.
-    pub viewable: bool,
-}
-
-/// What the actions of a conversation say about files, checked against the disk. A file that now resolves
-/// outside its folder (a link) is left out; one that is gone stays, marked.
-pub fn touched_out(roots: &[ProjectRoot], actions: &[String]) -> Vec<TouchedOut> {
-    touched(roots, actions.iter().map(String::as_str))
-        .into_iter()
-        .filter_map(|t| {
-            let folder = roots.iter().find(|r| r.id == t.root)?;
-            let exists = match resolve(std::path::Path::new(&folder.path), &t.path) {
-                Ok(_) => true,
-                Err(FileProblem::Missing) => false,
-                Err(_) => return None,
-            };
-            let viewable = type_of(std::path::Path::new(&t.path)).is_some();
-            Some(TouchedOut { root: t.root, path: t.path, change: t.change, exists, viewable })
-        })
-        .collect()
-}
-
-pub async fn touched_files(State(state): State<AppState>, Path((project_id, session_id)): Path<(String, String)>) -> Response {
-    let (path, project_path) = match conversation_file(&state, &project_id, &session_id).await {
-        Ok(found) => found,
-        Err(response) => return response,
-    };
-    refresh_copy(&state, &project_id, &project_path, &session_id, &path).await;
-    let roots = match roots_of(&state, &project_id).await {
-        Ok(roots) => roots,
-        Err(response) => return response,
-    };
-    let actions = match state.transcripts.actions(&state.user_id, &project_id, &session_id).await {
-        Ok(rows) => rows.into_iter().map(|m| m.text).collect::<Vec<_>>(),
-        Err(e) => return internal(&e),
-    };
-    match tokio::task::spawn_blocking(move || touched_out(&roots, &actions)).await {
-        Ok(items) => Json(serde_json::json!({ "items": items })).into_response(),
         Err(e) => internal(&e),
     }
 }
@@ -385,27 +331,6 @@ mod tests {
         let parsed: TreeQuery = serde_json::from_str(r#"{ "root": "main" }"#).unwrap();
         assert_eq!(parsed.path, "");
         assert!(serde_json::from_str::<TreeQuery>(r#"{ "root": "main", "extra": 1 }"#).is_err());
-    }
-
-    #[test]
-    fn the_touched_list_marks_what_is_gone_and_drops_what_now_leads_outside() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let code = dir.path().join("code");
-        std::fs::create_dir_all(&code).unwrap();
-        std::fs::write(code.join("vive.md"), "x").unwrap();
-        std::fs::write(code.join("main.rs"), "x").unwrap();
-        let folder = code.to_string_lossy().replace('\\', "/");
-        let roots = vec![ProjectRoot {
-            id: "main".into(), path: folder.clone(), label: "main".into(), role: RootRole::Primary, index_documents: false, exclude: vec![],
-        }];
-        let actions = vec![format!("Read · {folder}/vive.md\nEdit · {folder}/main.rs\nWrite · {folder}/borrado.md")];
-        let out = touched_out(&roots, &actions);
-        let summary: Vec<_> = out.iter().map(|t| (t.path.as_str(), t.change, t.exists, t.viewable)).collect();
-        assert_eq!(summary, [
-            ("borrado.md", Change::Created, false, true),
-            ("main.rs", Change::Edited, true, false),
-            ("vive.md", Change::Read, true, true),
-        ]);
     }
 
     async fn put(w: &World, root: &str, path: &str, base: &str, text: &str) -> (StatusCode, serde_json::Value) {

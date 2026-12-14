@@ -4,20 +4,16 @@
 //! absolute path, a `..`, a drive, a network path, a Windows device name and an NTFS stream are refused before
 //! anything is opened, and the file is then resolved with links followed and must still be inside the folder.
 //! Only types the viewer can show are served (Markdown and text, pictures, PDF) and each is checked by what it
-//! holds, not by its name. Also here: which of those files a conversation touched, taken from the actions of
-//! Elodyne's own copy of it. Also the explorer's listing of one folder (`list_dir`), under the same path rules.
+//! holds, not by its name. Also here: the explorer's listing of one folder (`list_dir`), under the same path rules.
 //!
 //! The one write: `save` replaces the text of a file that already exists, only when the person asks, and only if
 //! the file is still what they opened (its hash). It is written whole or not at all (a temporary file beside it,
 //! then a rename), and nothing here can create, delete, rename or write any other kind of file.
 
-use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use elodyne_memory::project_roots::path_contains;
-use elodyne_memory::{ProjectRoot, RootRole};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
@@ -38,8 +34,6 @@ const TREE_HIDDEN_DIRS: [&str; 6] = ["node_modules", "target", "dist", "bin", "o
 /// `FILE_ATTRIBUTE_REPARSE_POINT`: a Windows link or junction, which `is_symlink` does not always say.
 #[cfg(windows)]
 const WINDOWS_REPARSE_POINT: u32 = 0x400;
-/// Files a list of what a conversation touched answers with (the most recent ones).
-pub const MAX_TOUCHED_FILES: usize = 200;
 const TEXT_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 const PDF_EXTENSION: &str = "pdf";
@@ -47,8 +41,6 @@ const PDF_MAGIC: &[u8] = b"%PDF-";
 const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 /// What cannot be in a name on Windows; `:` also opens a drive or an NTFS stream.
 const NOT_IN_A_NAME: [char; 7] = [':', '?', '*', '<', '>', '|', '"'];
-/// Between a tool's name and the file in the copy's action lines.
-const ACTION_SEPARATOR: &str = " · ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileType {
@@ -487,97 +479,9 @@ fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
-/// What a conversation did to a file; the later ones are the stronger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Change {
-    Read,
-    Edited,
-    Created,
-}
-
-/// A file a conversation touched: the project folder it is in and its path inside it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TouchedRef {
-    pub root:   String,
-    /// Relative to the folder, with `/`.
-    pub path:   String,
-    pub change: Change,
-}
-
-fn is_absolute_text(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    path.starts_with('/') || (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/')
-}
-
-/// The folder and the path inside it of a file as Claude wrote it: an absolute path inside one of the folders,
-/// or a relative one (taken from the primary folder, where Claude Code runs). `None` for anything else.
-pub fn locate(roots: &[ProjectRoot], raw: &str) -> Option<(String, String)> {
-    let unified = raw.trim().replace('\\', "/");
-    let (root, relative) = if is_absolute_text(&unified) {
-        roots.iter().find_map(|root| {
-            let base = root.path.trim_end_matches('/');
-            let inside = path_contains(base, &unified) && unified.len() > base.len();
-            inside.then(|| unified.get(base.len() + 1..).map(|rest| (root, rest.to_string()))).flatten()
-        })?
-    } else {
-        (roots.iter().find(|r| r.role == RootRole::Primary)?, unified)
-    };
-    let clean = clean_relative(&relative).ok()?;
-    let parts: Vec<_> = clean.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    Some((root.id.clone(), parts.join("/")))
-}
-
-fn change_of(tool: &str, created: bool) -> Option<Change> {
-    match tool {
-        "Read" => Some(Change::Read),
-        "Edit" | "MultiEdit" | "NotebookEdit" => Some(Change::Edited),
-        // A file written without being read first is taken as new; one it had read, as an edit.
-        "Write" => Some(if created { Change::Created } else { Change::Edited }),
-        _ => None,
-    }
-}
-
-/// The files touched, from the action entries of the copy (lines `Tool · path`), the most recently touched first,
-/// each once with the strongest thing done to it. Paths outside the project's folders are left out.
-pub fn touched<'a>(roots: &[ProjectRoot], actions: impl IntoIterator<Item = &'a str>) -> Vec<TouchedRef> {
-    let mut seen: HashMap<(String, String), usize> = HashMap::new();
-    let mut found: Vec<(usize, TouchedRef)> = Vec::new();
-    let mut clock = 0;
-    for line in actions.into_iter().flat_map(str::lines) {
-        let Some((tool, file)) = line.split_once(ACTION_SEPARATOR) else { continue };
-        let Some((root, path)) = locate(roots, file) else { continue };
-        let key = (root.clone(), path.to_lowercase());
-        let slot = seen.get(&key).copied();
-        let was_read = slot.is_some();
-        let Some(change) = change_of(tool.trim(), !was_read) else { continue };
-        clock += 1;
-        match slot {
-            Some(i) => {
-                found[i].0 = clock;
-                found[i].1.change = found[i].1.change.max(change);
-            }
-            None => {
-                seen.insert(key, found.len());
-                found.push((clock, TouchedRef { root, path, change }));
-            }
-        }
-    }
-    found.sort_by(|a, b| b.0.cmp(&a.0));
-    found.into_iter().take(MAX_TOUCHED_FILES).map(|(_, t)| t).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn root(id: &str, path: &str, role: RootRole) -> ProjectRoot {
-        ProjectRoot { id: id.into(), path: path.into(), label: id.into(), role, index_documents: false, exclude: vec![] }
-    }
-
-    fn roots() -> Vec<ProjectRoot> {
-        vec![root("main", "d:/work/albi", RootRole::Primary), root("docs", "e:/notas", RootRole::Documents)]
-    }
 
     #[test]
     fn a_path_that_is_not_inside_a_folder_is_refused_before_anything_is_opened() {
@@ -694,52 +598,6 @@ mod tests {
         let path = file(dir.path(), "grande.md", &[b'a'; 100]);
         assert_eq!(read(&path, 99).await, Err(FileProblem::TooLarge { max: 99 }));
         assert!(read(&path, 100).await.is_ok());
-    }
-
-    #[test]
-    fn a_path_as_claude_wrote_it_is_placed_in_its_folder_or_dropped() {
-        let roots = roots();
-        assert_eq!(locate(&roots, r"d:\work\albi\src\Page.md"), Some(("main".into(), "src/Page.md".into())));
-        assert_eq!(locate(&roots, "D:/Work/Albi/README.md"), Some(("main".into(), "README.md".into())), "case does not matter on Windows");
-        assert_eq!(locate(&roots, "e:/notas/reuniones/lunes.md"), Some(("docs".into(), "reuniones/lunes.md".into())));
-        assert_eq!(locate(&roots, "docs/plan.md"), Some(("main".into(), "docs/plan.md".into())), "a relative path is the primary folder's");
-        for outside in ["c:/windows/system32/x.md", "d:/work/albi-otro/x.md", "d:/work/albi", "d:/work/albi/../secreto.md", "/etc/passwd", "../x.md", ""] {
-            assert_eq!(locate(&roots, outside), None, "{outside}");
-        }
-    }
-
-    #[test]
-    fn what_a_conversation_touched_says_the_strongest_thing_done_to_each_file_newest_first() {
-        let roots = roots();
-        let actions = [
-            "Read · d:\\work\\albi\\a.md\nBash\nWrite · d:/work/albi/nuevo.md",
-            "Edit · d:/work/albi/a.md\nRead · d:/work/albi/a.md\nGrep · d:/work/albi/src\nRead · c:/fuera/x.md",
-            "Write · d:/work/albi/a.md\nRead · e:/notas/b.md\nWrite · d:/work/albi/../escape.md",
-        ];
-        let found = touched(&roots, actions);
-        let summary: Vec<_> = found.iter().map(|t| (t.root.as_str(), t.path.as_str(), t.change)).collect();
-        assert_eq!(summary, [
-            ("docs", "b.md", Change::Read),
-            ("main", "a.md", Change::Edited), // read, edited, then written over: an edit, never "created"
-            ("main", "nuevo.md", Change::Created),
-        ]);
-    }
-
-    #[test]
-    fn a_file_written_and_never_read_is_new_and_the_tools_that_name_a_folder_are_ignored() {
-        let roots = roots();
-        let found = touched(&roots, ["Write · d:/work/albi/n.md\nEdit · d:/work/albi/n.md\nGlob · d:/work/albi/src\nBash"]);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].change, Change::Created, "edited after being created is still new");
-    }
-
-    #[test]
-    fn the_list_is_bounded() {
-        let roots = roots();
-        let lines: Vec<String> = (0..MAX_TOUCHED_FILES + 50).map(|n| format!("Read · d:/work/albi/f{n}.md")).collect();
-        let found = touched(&roots, lines.iter().map(String::as_str));
-        assert_eq!(found.len(), MAX_TOUCHED_FILES);
-        assert_eq!(found[0].path, format!("f{}.md", MAX_TOUCHED_FILES + 49), "the newest are kept");
     }
 
     fn opened(dir: &Path, name: &str, bytes: &[u8]) -> (PathBuf, String) {

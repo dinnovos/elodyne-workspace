@@ -112,7 +112,7 @@ want (rename, drag) stay off. `react-arborist` is built around editing the tree,
 | Folder | Gone since it was listed | "La carpeta ya no está"; the refresh button re-reads |
 | Filter | No match | "Ningún nombre coincide con «…»" and "Limpiar filtro" |
 
-## Removal of the touched-files feature (step 4)
+## Removal of the touched-files feature (done with step 2)
 
 Server: `GET …/conversations/{session}/touched-files` and its route, `touched`, `change_of`, `locate`,
 `is_absolute_text` and their tests in `project_files.rs`. Interface: `useTouchedFiles.ts`, `fetchTouchedFiles`,
