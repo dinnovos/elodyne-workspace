@@ -187,6 +187,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/conversations/{session}/messages/search", get(conversations::search_messages))
         .route("/api/v1/projects/{id}/conversations/{session}/messages/{seq}/images/{n}", get(conversations::message_image))
         .route("/api/v1/projects/{id}/files", get(files::read_file).put(files::save_file).layer(DefaultBodyLimit::max(file_limit)))
+        .route("/api/v1/projects/{id}/tree", get(files::list_tree))
         .route("/api/v1/projects/{id}/conversations/{session}/touched-files", get(files::touched_files))
         // MCP endpoint for agents (Streamable HTTP)
         .route("/mcp", post(mcp_http::post).get(mcp_http::not_allowed).delete(mcp_http::not_allowed)

@@ -11,6 +11,13 @@
 // whole or not at all. Nothing is ever created, deleted or renamed here, and nothing calls this on its own:
 // there is no MCP tool, hook or background task that reaches it. Answers `{ "hash": <of what was written> }`.
 //
+// GET /api/v1/projects/{id}/tree?root=<folder id>&path=<folder inside it, empty for the folder itself>
+//
+// The explorer's tree, one folder at a time: its direct children (name, folder or file, size, whether the viewer
+// shows it and whether the manual save accepts it), folders first and then in natural order, at most
+// `ELODYNE_MAX_TREE_ENTRIES` (`truncated` says when there were more). Same path rules as the read; hidden folders
+// (a name starting with a dot, `node_modules`, `target`…) and links that leave the folder are not listed. Read only.
+//
 // GET /api/v1/projects/{id}/conversations/{session}/touched-files
 //
 // The files of the project's folders a conversation read, edited or created, taken from Elodyne's copy of it.
@@ -22,7 +29,7 @@ use axum::Json;
 use elodyne_memory::ProjectRoot;
 use serde::{Deserialize, Serialize};
 
-use crate::project_files::{is_hash, resolve, save, touched, type_of, Change, FileProblem, ServedFile};
+use crate::project_files::{is_hash, list_dir, resolve, save, touched, type_of, Change, FileProblem, ServedFile};
 use crate::routes::conversations::{conversation_file, refresh_copy};
 use crate::routes::history::{error, internal, memory_error};
 use crate::state::AppState;
@@ -41,11 +48,11 @@ fn status_of(problem: &FileProblem) -> StatusCode {
         FileProblem::BadPath => StatusCode::BAD_REQUEST,
         FileProblem::Outside => StatusCode::FORBIDDEN,
         FileProblem::Missing => StatusCode::NOT_FOUND,
-        FileProblem::NotAFile => StatusCode::UNPROCESSABLE_ENTITY,
+        FileProblem::NotAFile | FileProblem::NotAFolder => StatusCode::UNPROCESSABLE_ENTITY,
         FileProblem::UnsupportedKind | FileProblem::NotReadable | FileProblem::NotEditable => StatusCode::UNSUPPORTED_MEDIA_TYPE,
         FileProblem::Changed => StatusCode::CONFLICT,
         FileProblem::ReadOnly => StatusCode::LOCKED,
-        FileProblem::WriteFailed => StatusCode::INTERNAL_SERVER_ERROR,
+        FileProblem::WriteFailed | FileProblem::FolderUnreadable => StatusCode::INTERNAL_SERVER_ERROR,
         FileProblem::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
     }
 }
@@ -93,6 +100,32 @@ pub async fn read_file(State(state): State<AppState>, Path(project_id): Path<Str
     match crate::project_files::read(&real, state.project_files.max_bytes()).await {
         Ok(file) => served(file),
         Err(problem) => error(status_of(&problem), &problem),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TreeQuery {
+    /// The id of one of the project's folders.
+    pub root: String,
+    /// The folder inside it; empty (or absent) is the folder itself.
+    #[serde(default)]
+    pub path: String,
+}
+
+pub async fn list_tree(State(state): State<AppState>, Path(project_id): Path<String>, Query(query): Query<TreeQuery>) -> Response {
+    let roots = match roots_of(&state, &project_id).await {
+        Ok(roots) => roots,
+        Err(response) => return response,
+    };
+    let Some(root) = roots.iter().find(|r| r.id == query.root) else {
+        return error(StatusCode::NOT_FOUND, &"esa carpeta no es una de las del proyecto");
+    };
+    let (folder, relative, max) = (root.path.clone(), query.path, state.project_files.max_tree_entries());
+    match tokio::task::spawn_blocking(move || list_dir(std::path::Path::new(&folder), &relative, max)).await {
+        Ok(Ok(listing)) => Json(listing).into_response(),
+        Ok(Err(problem)) => error(status_of(&problem), &problem),
+        Err(e) => internal(&e),
     }
 }
 
@@ -285,6 +318,73 @@ mod tests {
         let query = FileQuery { root: "main".into(), path: "a.md".into() };
         let response = read_file(State(w.state.clone()), Path("no-existe".into()), Query(query)).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    async fn tree(w: &World, root: &str, path: &str) -> (StatusCode, serde_json::Value) {
+        let query = TreeQuery { root: root.into(), path: path.into() };
+        let response = list_tree(State(w.state.clone()), Path(w.project.clone()), Query(query)).await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    #[tokio::test]
+    async fn the_tree_lists_one_folder_at_a_time_in_either_kind_of_folder() {
+        let w = world().await;
+        std::fs::create_dir_all(w.code.join("docs")).unwrap();
+        std::fs::create_dir_all(w.code.join(".git")).unwrap();
+        std::fs::write(w.code.join("docs").join("plan.md"), "# x").unwrap();
+        std::fs::write(w.code.join("README.md"), "# x").unwrap();
+        let (status, body) = tree(&w, "main", "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["truncated"], false);
+        assert_eq!(
+            body["entries"],
+            serde_json::json!([
+                { "name": "docs", "kind": "dir", "size": 0, "viewable": false, "editable": false },
+                { "name": "README.md", "kind": "file", "size": 3, "viewable": true, "editable": true },
+            ])
+        );
+        let (_, inner) = tree(&w, "main", "docs").await;
+        assert_eq!(inner["entries"][0]["name"], "plan.md");
+        let notes = w.state.projects.get(&w.project).await.unwrap().unwrap().roots.into_iter().find(|r| r.id == "notas").unwrap();
+        std::fs::write(std::path::Path::new(&notes.path).join("lunes.md"), "hola").unwrap();
+        assert_eq!(tree(&w, "notas", "").await.1["entries"][0]["name"], "lunes.md");
+        let text = serde_json::to_string(&body).unwrap();
+        assert!(!text.contains(&w.code.to_string_lossy().into_owned()), "no path of the machine in the answer");
+    }
+
+    #[tokio::test]
+    async fn the_tree_refuses_what_is_not_a_folder_of_the_project() {
+        let w = world().await;
+        let outside = w.code.parent().unwrap().join("secreto");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(w.code.join("ok.md"), "ok").unwrap();
+        let abs = outside.to_string_lossy().into_owned();
+        for (root, path, want) in [
+            ("main".to_string(), "..".to_string(), StatusCode::BAD_REQUEST),
+            ("main".to_string(), "../secreto".to_string(), StatusCode::BAD_REQUEST),
+            ("main".to_string(), abs.clone(), StatusCode::BAD_REQUEST),
+            ("main".to_string(), "\\\\servidor\\x".to_string(), StatusCode::BAD_REQUEST),
+            ("main".to_string(), "con".to_string(), StatusCode::BAD_REQUEST),
+            ("main".to_string(), ".git".to_string(), StatusCode::BAD_REQUEST),
+            ("main".to_string(), "no-esta".to_string(), StatusCode::NOT_FOUND),
+            ("main".to_string(), "ok.md".to_string(), StatusCode::UNPROCESSABLE_ENTITY),
+            ("no-es-una-carpeta".to_string(), String::new(), StatusCode::NOT_FOUND),
+            (abs.clone(), String::new(), StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(tree(&w, &root, &path).await.0, want, "{root} {path}");
+        }
+        let query = TreeQuery { root: "main".into(), path: String::new() };
+        let response = list_tree(State(w.state.clone()), Path("no-existe".into()), Query(query)).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn the_tree_query_takes_no_path_to_mean_the_folder_itself() {
+        let parsed: TreeQuery = serde_json::from_str(r#"{ "root": "main" }"#).unwrap();
+        assert_eq!(parsed.path, "");
+        assert!(serde_json::from_str::<TreeQuery>(r#"{ "root": "main", "extra": 1 }"#).is_err());
     }
 
     #[test]

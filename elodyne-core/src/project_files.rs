@@ -5,7 +5,7 @@
 //! anything is opened, and the file is then resolved with links followed and must still be inside the folder.
 //! Only types the viewer can show are served (Markdown and text, pictures, PDF) and each is checked by what it
 //! holds, not by its name. Also here: which of those files a conversation touched, taken from the actions of
-//! Elodyne's own copy of it.
+//! Elodyne's own copy of it. Also the explorer's listing of one folder (`list_dir`), under the same path rules.
 //!
 //! The one write: `save` replaces the text of a file that already exists, only when the person asks, and only if
 //! the file is still what they opened (its hash). It is written whole or not at all (a temporary file beside it,
@@ -28,6 +28,16 @@ use crate::sources::{hex, RESERVED_WINDOWS};
 pub const MAX_BYTES_VAR: &str = "ELODYNE_MAX_FILE_BYTES";
 const DEFAULT_MAX_BYTES: usize = 10 * 1024 * 1024;
 const MAX_RELATIVE_PATH_CHARS: usize = 1024;
+pub const MAX_TREE_ENTRIES_VAR: &str = "ELODYNE_MAX_TREE_ENTRIES";
+const DEFAULT_MAX_TREE_ENTRIES: usize = 2_000;
+/// A folder is scanned for at most this many times the entries it answers with, so a folder of millions of files
+/// cannot hold a request: past it the answer is marked as cut.
+const TREE_SCAN_FACTOR: usize = 10;
+/// Generated or vendored folders the tree never lists, at any depth (a folder whose name starts with a dot is hidden too).
+const TREE_HIDDEN_DIRS: [&str; 6] = ["node_modules", "target", "dist", "bin", "obj", "__pycache__"];
+/// `FILE_ATTRIBUTE_REPARSE_POINT`: a Windows link or junction, which `is_symlink` does not always say.
+#[cfg(windows)]
+const WINDOWS_REPARSE_POINT: u32 = 0x400;
 /// Files a list of what a conversation touched answers with (the most recent ones).
 pub const MAX_TOUCHED_FILES: usize = 200;
 const TEXT_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
@@ -82,6 +92,10 @@ pub enum FileProblem {
     ReadOnly,
     /// The disk refused the write (details go to the log, never to the caller).
     WriteFailed,
+    /// The path names a file where a folder was asked for.
+    NotAFolder,
+    /// The folder could not be listed (details go to the log, never to the caller).
+    FolderUnreadable,
 }
 
 impl std::fmt::Display for FileProblem {
@@ -98,6 +112,8 @@ impl std::fmt::Display for FileProblem {
             Self::Changed => write!(f, "el archivo cambió en el disco desde que lo abriste: no se guardó nada"),
             Self::ReadOnly => write!(f, "el archivo es de solo lectura: no se guardó nada"),
             Self::WriteFailed => write!(f, "no se pudo escribir el archivo (permisos, disco lleno o abierto en otro programa): no se guardó nada"),
+            Self::NotAFolder => write!(f, "eso no es una carpeta"),
+            Self::FolderUnreadable => write!(f, "no se pudo leer la carpeta (permisos o ya no está)"),
         }
     }
 }
@@ -123,20 +139,30 @@ pub fn is_hash(text: &str) -> bool {
 
 #[derive(Debug, Clone)]
 pub struct ProjectFiles {
-    max_bytes: usize,
+    max_bytes:        usize,
+    max_tree_entries: usize,
 }
 
 impl ProjectFiles {
     pub fn from_env() -> Self {
-        Self::new(positive_from_env(MAX_BYTES_VAR, DEFAULT_MAX_BYTES))
+        Self {
+            max_bytes:        positive_from_env(MAX_BYTES_VAR, DEFAULT_MAX_BYTES),
+            max_tree_entries: positive_from_env(MAX_TREE_ENTRIES_VAR, DEFAULT_MAX_TREE_ENTRIES),
+        }
     }
 
+    #[cfg(test)]
     pub fn new(max_bytes: usize) -> Self {
-        Self { max_bytes }
+        Self { max_bytes, max_tree_entries: DEFAULT_MAX_TREE_ENTRIES }
     }
 
     pub fn max_bytes(&self) -> usize {
         self.max_bytes
+    }
+
+    /// Entries one folder of the tree answers with.
+    pub fn max_tree_entries(&self) -> usize {
+        self.max_tree_entries
     }
 }
 
@@ -181,6 +207,168 @@ pub fn resolve(root: &Path, relative: &str) -> Result<PathBuf, FileProblem> {
     } else {
         Err(FileProblem::Outside)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TreeKind {
+    Dir,
+    File,
+}
+
+/// One child of a folder, as the explorer's tree shows it. Never carries a path of the machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TreeEntry {
+    pub name:     String,
+    pub kind:     TreeKind,
+    /// Bytes; 0 for a folder.
+    pub size:     u64,
+    /// The viewer can show its type.
+    pub viewable: bool,
+    /// The manual save accepts its type.
+    pub editable: bool,
+}
+
+/// The direct children of a folder, folders first and then names in natural order.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct TreeListing {
+    pub entries:   Vec<TreeEntry>,
+    /// There were more entries than were listed.
+    pub truncated: bool,
+}
+
+/// Folders the tree does not show: generated or vendored ones, and any whose name starts with a dot.
+fn is_hidden_dir(name: &str) -> bool {
+    name.starts_with('.') || TREE_HIDDEN_DIRS.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// Whether the entry is a link of any kind (a Windows junction included), which may lead out of the folder.
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & WINDOWS_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
+/// Compares names the way a person sorts them: ignoring case, and a run of digits by its value (`a2` before `a10`).
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn digits(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+        let mut run = String::new();
+        while let Some(c) = chars.next_if(char::is_ascii_digit) {
+            run.push(c);
+        }
+        run
+    }
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            // Same up to case and zeros: the exact text decides, so the order is always the same.
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
+                let (dx, dy) = (digits(&mut x), digits(&mut y));
+                let (tx, ty) = (dx.trim_start_matches('0'), dy.trim_start_matches('0'));
+                let order = tx.len().cmp(&ty.len()).then_with(|| tx.cmp(ty));
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(p), Some(q)) => {
+                x.next();
+                y.next();
+                let order = p.to_lowercase().cmp(q.to_lowercase());
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
+    }
+}
+
+/// The folder at `relative` inside `root` (empty or `.` is the root itself), links followed, if it is still inside it.
+pub fn resolve_folder(root: &Path, relative: &str) -> Result<PathBuf, FileProblem> {
+    let root_real = std::fs::canonicalize(root).map_err(|_| FileProblem::Missing)?;
+    let trimmed = relative.trim();
+    if trimmed.is_empty() || trimmed == "." {
+        return Ok(root_real);
+    }
+    // The tree never shows a hidden folder, so it does not open one asked for by hand either.
+    let clean = clean_relative(relative)?;
+    if clean.components().any(|part| part.as_os_str().to_str().is_none_or(is_hidden_dir)) {
+        return Err(FileProblem::BadPath);
+    }
+    resolve(&root_real, relative)
+}
+
+/// The direct children of the folder at `relative` inside `root`: at most `max_entries`, no hidden folder, no
+/// link that leaves `root`, no name that could not be opened afterwards.
+pub fn list_dir(root: &Path, relative: &str, max_entries: usize) -> Result<TreeListing, FileProblem> {
+    let root_real = std::fs::canonicalize(root).map_err(|_| FileProblem::Missing)?;
+    let folder = resolve_folder(&root_real, relative)?;
+    if !std::fs::metadata(&folder).map_err(|_| FileProblem::Missing)?.is_dir() {
+        return Err(FileProblem::NotAFolder);
+    }
+    let reading = std::fs::read_dir(&folder).map_err(|e| {
+        tracing::warn!(error = %e, "could not list a folder of the explorer");
+        FileProblem::FolderUnreadable
+    })?;
+
+    let scan_limit = max_entries.saturating_mul(TREE_SCAN_FACTOR);
+    let (mut entries, mut scanned, mut cut) = (Vec::new(), 0usize, false);
+    for item in reading {
+        scanned += 1;
+        if scanned > scan_limit {
+            cut = true;
+            break;
+        }
+        let Ok(entry) = item else { continue };
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
+        // A name `read` would refuse is not offered: the row could not be opened.
+        if clean_relative(&name).is_err() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        let meta = if is_link(&meta) {
+            let Ok(real) = std::fs::canonicalize(entry.path()) else { continue };
+            if !real.starts_with(&root_real) {
+                continue;
+            }
+            let Ok(followed) = std::fs::metadata(&real) else { continue };
+            followed
+        } else {
+            meta
+        };
+        let kind = if meta.is_dir() {
+            if is_hidden_dir(&name) {
+                continue;
+            }
+            TreeKind::Dir
+        } else if meta.is_file() {
+            TreeKind::File
+        } else {
+            continue;
+        };
+        let file_type = type_of(Path::new(&name));
+        entries.push(TreeEntry {
+            kind,
+            size: if kind == TreeKind::File { meta.len() } else { 0 },
+            viewable: kind == TreeKind::File && file_type.is_some(),
+            editable: kind == TreeKind::File && file_type == Some(FileType::Text),
+            name,
+        });
+    }
+    entries.sort_by(|a, b| {
+        (a.kind == TreeKind::File).cmp(&(b.kind == TreeKind::File)).then_with(|| natural_cmp(&a.name, &b.name))
+    });
+    let truncated = cut || entries.len() > max_entries;
+    entries.truncate(max_entries);
+    Ok(TreeListing { entries, truncated })
 }
 
 /// The file at `path` (already resolved), if it is a regular file of a type the viewer shows, small enough,
@@ -631,5 +819,134 @@ mod tests {
         for bad in ["", "abc", &"g".repeat(64), &"A".repeat(64), &"a".repeat(65)] {
             assert!(!is_hash(bad), "{bad}");
         }
+    }
+
+    fn names(listing: &TreeListing) -> Vec<&str> {
+        listing.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_folder_lists_its_direct_children_folders_first_and_in_natural_order() {
+        let dir = scratch();
+        for folder in ["src", "Docs", "app10", "app2"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        std::fs::write(dir.path().join("src").join("deep.md"), "x").unwrap();
+        for name in ["zeta.md", "Alfa.txt", "nota10.md", "nota2.md", "nota02.md", "main.rs", "foto.png"] {
+            file(dir.path(), name, b"x");
+        }
+        let listing = list_dir(dir.path(), "", 100).unwrap();
+        assert_eq!(
+            names(&listing),
+            ["app2", "app10", "Docs", "src", "Alfa.txt", "foto.png", "main.rs", "nota02.md", "nota2.md", "nota10.md", "zeta.md"],
+            "folders first, case ignored, digits by value, and nothing from inside a folder"
+        );
+        assert!(!listing.truncated);
+        let by_name = |n: &str| listing.entries.iter().find(|e| e.name == n).unwrap().clone();
+        assert_eq!(by_name("src").kind, TreeKind::Dir);
+        assert_eq!((by_name("src").size, by_name("src").viewable, by_name("src").editable), (0, false, false));
+        assert_eq!((by_name("Alfa.txt").viewable, by_name("Alfa.txt").editable), (true, true));
+        assert_eq!((by_name("foto.png").viewable, by_name("foto.png").editable), (true, false));
+        assert_eq!((by_name("main.rs").viewable, by_name("main.rs").editable, by_name("main.rs").size), (false, false, 1));
+        assert_eq!(names(&list_dir(dir.path(), "src", 100).unwrap()), ["deep.md"]);
+        assert_eq!(list_dir(dir.path(), ".", 100).unwrap(), listing, "a dot is the folder itself");
+    }
+
+    #[test]
+    fn generated_and_dot_folders_are_not_listed_at_any_depth_nor_opened_by_hand() {
+        let dir = scratch();
+        for folder in [".git", ".vscode", ".claude", "node_modules", "Target", "dist", "bin", "obj", "__pycache__", "src", "src/.cache", "src/node_modules"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        file(dir.path(), ".gitignore", b"x");
+        file(dir.path(), ".hidden-folder-is-only-for-folders.md", b"x");
+        assert_eq!(names(&list_dir(dir.path(), "", 100).unwrap()), ["src", ".gitignore", ".hidden-folder-is-only-for-folders.md"]);
+        assert_eq!(names(&list_dir(dir.path(), "src", 100).unwrap()), Vec::<&str>::new());
+        for hidden in [".git", ".vscode", "node_modules", "src/.cache", "src/node_modules", "TARGET"] {
+            assert_eq!(list_dir(dir.path(), hidden, 100), Err(FileProblem::BadPath), "{hidden}");
+        }
+    }
+
+    #[test]
+    fn a_path_that_is_not_a_folder_inside_the_root_is_refused() {
+        let dir = scratch();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        file(dir.path(), "a.md", b"x");
+        for bad in ["..", "../x", "src/..", "/etc", "\\\\servidor\\x", "C:\\x", "con", "src/aux", "a:b", "x\0y", "src/", &"a/".repeat(MAX_RELATIVE_PATH_CHARS)] {
+            if bad == "src/" {
+                assert!(list_dir(dir.path(), bad, 100).is_ok(), "a trailing slash is the same folder");
+            } else {
+                assert_eq!(list_dir(dir.path(), bad, 100), Err(FileProblem::BadPath), "{bad:?}");
+            }
+        }
+        assert_eq!(list_dir(dir.path(), "no-hay", 100), Err(FileProblem::Missing));
+        assert_eq!(list_dir(dir.path(), "a.md", 100), Err(FileProblem::NotAFolder));
+        assert_eq!(list_dir(&dir.path().join("no-hay"), "", 100), Err(FileProblem::Missing), "the folder itself is gone");
+    }
+
+    #[test]
+    fn a_link_leaving_the_root_is_not_listed_nor_opened_and_one_staying_inside_is() {
+        let dir = scratch();
+        let (root, elsewhere) = (dir.path().join("proyecto"), dir.path().join("fuera"));
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        file(&elsewhere, "secreto.md", b"nadie debe verlo");
+        file(&root, "ok.md", b"x");
+        let leaving_folder = link(&elsewhere, &root.join("sale"));
+        let leaving_file = link(&elsewhere.join("secreto.md"), &root.join("sale.md"));
+        let staying = link(&root.join("real"), &root.join("queda"));
+        if !leaving_folder && !leaving_file && !staying {
+            eprintln!("this machine cannot make links: the case is not exercised");
+            return;
+        }
+        let listing = names(&list_dir(&root, "", 100).unwrap()).into_iter().map(str::to_owned).collect::<Vec<_>>();
+        assert!(!listing.contains(&"sale".to_string()) && !listing.contains(&"sale.md".to_string()), "{listing:?}");
+        if staying {
+            assert!(listing.contains(&"queda".to_string()), "{listing:?}");
+        }
+        if leaving_folder {
+            assert!(matches!(list_dir(&root, "sale", 100), Err(FileProblem::Outside)), "asked for by hand");
+        }
+    }
+
+    #[test]
+    fn a_folder_over_the_cap_answers_the_first_entries_and_says_so() {
+        let dir = scratch();
+        for n in 1..=5 {
+            file(dir.path(), &format!("f{n}.md"), b"x");
+        }
+        let listing = list_dir(dir.path(), "", 3).unwrap();
+        assert_eq!((names(&listing), listing.truncated), (vec!["f1.md", "f2.md", "f3.md"], true));
+        let exact = list_dir(dir.path(), "", 5).unwrap();
+        assert_eq!((exact.entries.len(), exact.truncated), (5, false), "the limit itself is allowed");
+        // A folder far past the cap is not read to its end.
+        for n in 6..=40 {
+            file(dir.path(), &format!("f{n}.md"), b"x");
+        }
+        let scanned = list_dir(dir.path(), "", 3).unwrap();
+        assert!(scanned.truncated && scanned.entries.len() == 3);
+    }
+
+    #[test]
+    fn a_name_that_could_not_be_opened_afterwards_is_not_offered() {
+        let dir = scratch();
+        file(dir.path(), "bien.md", b"x");
+        // Not creatable on Windows: this only has something to prove where the file system allows the name.
+        let odd = dir.path().join("a?b.md");
+        if std::fs::write(&odd, b"x").is_ok() {
+            assert_eq!(names(&list_dir(dir.path(), "", 100).unwrap()), ["bien.md"]);
+        }
+    }
+
+    #[test]
+    fn names_sort_the_way_a_person_expects() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        assert_eq!(natural_cmp("a2", "a10"), Less);
+        assert_eq!(natural_cmp("A", "b"), Less);
+        assert_eq!(natural_cmp("b", "A"), Greater);
+        assert_eq!(natural_cmp("file", "file1"), Less);
+        assert_eq!(natural_cmp("x007", "x7"), Less, "equal by value: the exact text decides, always the same way");
+        assert_eq!(natural_cmp("same", "same"), Equal);
+        assert_eq!(natural_cmp("a99999999999999999999999", "a100000000000000000000000"), Less, "longer than any integer");
     }
 }
