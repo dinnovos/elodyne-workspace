@@ -1,16 +1,99 @@
+#[cfg(not(dev))]
+mod core_lifecycle;
 mod dropped_text;
 mod open_folder;
 
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, RunEvent, WindowEvent,
+    AppHandle, Manager, RunEvent, WindowEvent,
 };
 #[cfg(not(dev))]
-use tauri_plugin_shell::ShellExt;
+use tauri_plugin_shell::{process::CommandEvent, ShellExt};
 
+/// The window starts hidden and the page shows it once it has loaded. If the page never does
+/// (it failed or hung), the shell shows it anyway after this long.
+const WINDOW_REVEAL_FALLBACK: Duration = Duration::from_secs(8);
+
+/// Id of the tray icon, so it can be taken off the taskbar explicitly when the app exits.
+const TRAY_ID: &str = "main-tray";
+
+#[cfg_attr(dev, allow(dead_code))]
 struct CoreProcess(Mutex<Option<tauri_plugin_shell::process::CommandChild>>);
+
+/// Brings the main window back: from the tray, from a second launch, or as the fallback above.
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Launches the bundled sidecar (replacing one an earlier run left behind) and keeps its handle
+/// so it can be stopped on exit. A failure is logged, not fatal: the page says the server is down.
+#[cfg(not(dev))]
+fn start_core(app: &AppHandle) {
+    let port = core_lifecycle::port();
+    if let Err(reason) = core_lifecycle::free_port(port) {
+        eprintln!("[elodyne] {reason}");
+        return;
+    }
+    let spawned = app
+        .shell()
+        .sidecar("elodyne-core")
+        .map_err(|e| e.to_string())
+        .and_then(|command| command.spawn().map_err(|e| e.to_string()));
+    let (mut events, child) = match spawned {
+        Ok(pair) => pair,
+        Err(reason) => {
+            eprintln!("[elodyne] could not launch elodyne-core: {reason}");
+            return;
+        }
+    };
+    match app.state::<CoreProcess>().0.lock() {
+        Ok(mut slot) => *slot = Some(child),
+        Err(poisoned) => *poisoned.into_inner() = Some(child),
+    }
+
+    // Keep reading the sidecar's output: an unread pipe would eventually block it, and a
+    // premature end is worth a line in the log.
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = events.recv().await {
+            match event {
+                CommandEvent::Stderr(line) => eprintln!("[elodyne-core] {}", String::from_utf8_lossy(&line).trim_end()),
+                CommandEvent::Error(reason) => eprintln!("[elodyne-core] error: {reason}"),
+                CommandEvent::Terminated(payload) => {
+                    eprintln!("[elodyne-core] exited (code {:?}, signal {:?})", payload.code, payload.signal);
+                }
+                _ => {}
+            }
+        }
+    });
+
+    std::thread::spawn(move || {
+        if !core_lifecycle::wait_ready(port, core_lifecycle::READY_TIMEOUT) {
+            eprintln!("[elodyne] elodyne-core did not answer on port {port} in time");
+        }
+    });
+}
+
+/// Stops the sidecar: asks it to end the terminals and exit, then kills it if it did not.
+#[cfg(not(dev))]
+fn stop_core(app: &AppHandle) {
+    let child = match app.state::<CoreProcess>().0.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    };
+    let Some(child) = child else { return };
+    if !core_lifecycle::request_stop(core_lifecycle::port(), core_lifecycle::EXIT_STOP_TIMEOUT) {
+        eprintln!("[elodyne] elodyne-core did not stop by itself; killing it");
+    }
+    // Ends the process if it is still there; an error only means it already exited.
+    let _ = child.kill();
+}
 
 #[tauri::command]
 fn save_layout(app: tauri::AppHandle, layout: String) -> Result<(), String> {
@@ -81,6 +164,9 @@ fn open_folder(path: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Registered first: a second launch must stop here and bring the first window back,
+        // not start another sidecar and tray icon.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main_window(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -96,11 +182,7 @@ pub fn run() {
             // In release builds, launch the bundled elodyne-core sidecar.
             // In dev mode, start it manually: cargo run -p elodyne-core
             #[cfg(not(dev))]
-            {
-                let sidecar = app.shell().sidecar("elodyne-core")?;
-                let (_, child) = sidecar.spawn()?;
-                *app.state::<CoreProcess>().0.lock().unwrap() = Some(child);
-            }
+            start_core(app.handle());
 
             #[cfg(dev)]
             eprintln!("[elodyne] Dev mode: start elodyne-core on port 3335 manually");
@@ -109,23 +191,15 @@ pub fn run() {
             let show = MenuItem::with_id(app, "show", "Mostrar", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
 
-            TrayIconBuilder::new()
+            TrayIconBuilder::with_id(TRAY_ID)
+                .tooltip("Elodyne Workspace")
                 .menu(&menu)
+                // Left click opens the window (handled below); the menu is for the right click.
+                .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "quit" => {
-                        if let Some(child) =
-                            app.state::<CoreProcess>().0.lock().unwrap().take()
-                        {
-                            let _ = child.kill();
-                        }
-                        app.exit(0);
-                    }
-                    "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
-                    }
+                    // The sidecar is stopped by the `RunEvent::Exit` handler below.
+                    "quit" => app.exit(0),
+                    "show" => show_main_window(app),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -135,14 +209,22 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let app = tray.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
-                        }
+                        show_main_window(tray.app_handle());
                     }
                 })
                 .build(app)?;
+
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(WINDOW_REVEAL_FALLBACK);
+                let hidden = handle
+                    .get_webview_window("main")
+                    .is_some_and(|window| !window.is_visible().unwrap_or(true));
+                if hidden {
+                    eprintln!("[elodyne] the page did not show the window in time; showing it");
+                    show_main_window(&handle);
+                }
+            });
 
             Ok(())
         })
@@ -154,9 +236,20 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error building tauri app")
-        .run(|_app, event| {
-            if let RunEvent::ExitRequested { api, .. } = event {
-                api.prevent_exit();
+        .run(|app, event| match event {
+            // Closing the last window (no exit code) only hides it: the app lives in the tray.
+            // An exit asked for on purpose (tray "Salir", an update's restart) goes through.
+            RunEvent::ExitRequested { code, api, .. } => {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
             }
+            RunEvent::Exit => {
+                // Windows keeps a dead process's icon in the tray until the pointer passes over it.
+                let _ = app.remove_tray_by_id(TRAY_ID);
+                #[cfg(not(dev))]
+                stop_core(app);
+            }
+            _ => {}
         });
 }

@@ -29,7 +29,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -131,6 +131,12 @@ impl Session {
 
 static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<Session>>>> = LazyLock::new(Default::default);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+/// Sessions whose `drive` task has not finished its cleanup (including the kill of the shell's
+/// process tree). `close_all_sessions` waits for it to reach zero.
+static LIVE_DRIVES: AtomicUsize = AtomicUsize::new(0);
+/// How long a server shutdown waits for the shells and their children to be killed.
+const CLOSE_ALL_TIMEOUT: Duration = Duration::from_secs(3);
+const CLOSE_ALL_POLL: Duration = Duration::from_millis(50);
 
 pub(crate) fn valid_key(key: &str) -> bool {
     !key.is_empty()
@@ -271,6 +277,7 @@ fn start_session(key: &str, working_dir: Option<PathBuf>) -> anyhow::Result<Arc<
         }),
         conversations: Mutex::new(Vec::new()),
     });
+    LIVE_DRIVES.fetch_add(1, Ordering::SeqCst);
     tokio::spawn(drive(key.to_string(), Arc::clone(&session), pair.master, pair.slave, child_pid, out_rx, exit_rx, control_rx));
     Ok(session)
 }
@@ -349,6 +356,7 @@ async fn drive(
         kill_tree(pid);
     }
     tracing::info!(session = %key, "terminal session ended");
+    LIVE_DRIVES.fetch_sub(1, Ordering::SeqCst);
 }
 
 // ---------------------------------------------------------------------------
@@ -526,6 +534,29 @@ pub async fn close_session(Path(key): Path<String>) -> StatusCode {
         let _ = session.control.send(Control::Close).await;
     }
     StatusCode::NO_CONTENT
+}
+
+/// Ends every shell and everything it started, then waits (up to `CLOSE_ALL_TIMEOUT`) for the
+/// kills to be done. Called when the server stops, so no Claude Code or shell outlives it.
+pub async fn close_all_sessions() {
+    let sessions: Vec<Arc<Session>> = SESSIONS
+        .lock()
+        .map(|map| map.values().cloned().collect())
+        .unwrap_or_default();
+    for session in &sessions {
+        let _ = session.control.send(Control::Close).await;
+    }
+    let deadline = Instant::now() + CLOSE_ALL_TIMEOUT;
+    while LIVE_DRIVES.load(Ordering::SeqCst) > 0 {
+        if Instant::now() >= deadline {
+            tracing::warn!(
+                pending = LIVE_DRIVES.load(Ordering::SeqCst),
+                "terminal sessions still closing at shutdown"
+            );
+            return;
+        }
+        tokio::time::sleep(CLOSE_ALL_POLL).await;
+    }
 }
 
 // ---------------------------------------------------------------------------

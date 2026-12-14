@@ -1,14 +1,23 @@
-// Admin endpoints — development/debug only.
+// Admin endpoints.
 //
+//   POST /api/v1/admin/shutdown — stop the server: ends every terminal (shell and children), drains
+//                                 and exits. The desktop app calls it when it quits, or to replace
+//                                 a sidecar a previous run left behind. Loopback and Origin guards
+//                                 apply like everywhere else; it carries no data.
+//
+//   The reset below is development/debug only.
 //   POST /api/v1/admin/reset   — wipe all user data from every table. Needs the body
 //                                {"confirm": "reset"}: one request with nothing in it must never
 //                                be enough to delete everything (a script, a stray call).
+
+use std::sync::LazyLock;
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::watch;
 
 use crate::state::AppState;
 
@@ -26,6 +35,22 @@ const TABLES: &[&str] = &[
     "transcript_state",
     "project",
 ];
+
+/// Flips to `true` once a stop was asked for; `main` waits on it next to Ctrl+C.
+static SHUTDOWN: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::channel(false).0);
+
+/// Resolves when `POST /api/v1/admin/shutdown` was called (immediately if it already was).
+pub async fn shutdown_requested() {
+    let mut rx = SHUTDOWN.subscribe();
+    let _ = rx.wait_for(|requested| *requested).await;
+}
+
+/// POST /api/v1/admin/shutdown — answers 202 and stops the server right after.
+pub async fn shutdown() -> StatusCode {
+    tracing::info!("shutdown requested over HTTP");
+    SHUTDOWN.send_replace(true);
+    StatusCode::ACCEPTED
+}
 
 /// What the caller must say to wipe the data.
 const CONFIRMATION: &str = "reset";

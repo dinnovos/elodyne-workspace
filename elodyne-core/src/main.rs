@@ -9,6 +9,7 @@
 //   GET  /api/v1/terminal/ws               Terminal PTY WebSocket (sessions outlive the widget)
 //   POST /mcp                              MCP endpoint (Streamable HTTP)
 //   GET  /api/v1/health                    health check
+//   POST /api/v1/admin/shutdown            stop the server (ends the terminals first)
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -38,6 +39,10 @@ use state::AppState;
 
 /// How often the files kept for the terminals are checked against their age and total size.
 const ATTACHMENT_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
+/// After a stop is asked for, how long the server waits for terminals to end and connections to
+/// drain before it exits regardless.
+const SHUTDOWN_FORCE_AFTER: std::time::Duration = std::time::Duration::from_secs(8);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -189,6 +194,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/claude/connect",                  post(claude_integration::connect))
         // Admin / dev tools
         .route("/api/v1/admin/reset",                     post(admin::reset))
+        .route("/api/v1/admin/shutdown",                  post(admin::shutdown))
         // MCP REST (debug)
         .route("/api/v1/mcp/tools",                       get(mcp::list_tools))
         .route("/api/v1/mcp/call",                        post(mcp::call_tool).layer(DefaultBodyLimit::max(256 * 1024)))
@@ -205,14 +211,34 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(addr = %addr, "listening");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            tokio::signal::ctrl_c().await.ok();
-            tracing::info!("shutdown signal received, draining connections…");
-        })
-        .await?;
+    let serve = axum::serve(listener, app).with_graceful_shutdown(async {
+        stop_signal().await;
+        tracing::info!("shutdown signal received, ending terminals and draining connections…");
+        terminal::close_all_sessions().await;
+    });
 
+    // Open WebSockets never end by themselves: past the grace period the server stops anyway.
+    tokio::select! {
+        result = serve => result?,
+        () = async {
+            stop_signal().await;
+            tokio::time::sleep(SHUTDOWN_FORCE_AFTER).await;
+        } => {
+            tracing::warn!("connections did not drain in time, exiting");
+            std::process::exit(0);
+        }
+    }
+
+    tracing::info!("elodyne-core stopped");
     Ok(())
+}
+
+/// Ctrl+C or `POST /api/v1/admin/shutdown`, whichever comes first.
+async fn stop_signal() {
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        () = admin::shutdown_requested() => {}
+    }
 }
 
 async fn health() -> axum::response::Json<serde_json::Value> {
