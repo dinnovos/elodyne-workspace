@@ -5,6 +5,7 @@ import { useClickOutside } from "../hooks/useClickOutside";
 import { setSfxEnabled, isSfxEnabled } from "../hooks/sfx";
 import { LayoutPicker } from "./LayoutPicker";
 import { CanvasTabs } from "./CanvasTabs";
+import { WidgetButtons } from "./WidgetButtons";
 import "./QuickBar.css";
 
 // ---------------------------------------------------------------------------
@@ -155,6 +156,10 @@ export function QuickBar() {
               <rect x="9" y="9" width="6" height="6" rx="1.2"/>
             </svg>
           </button>
+
+          <div className="qb-separator" />
+
+          <WidgetButtons />
 
           <div className="qb-separator" />
 

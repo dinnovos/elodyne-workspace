@@ -1,16 +1,25 @@
 import { registry }         from "../canvas/registry/registry";
 import { useDesktopStore }  from "../canvas/layout/store";
+import { desktopKind }      from "../canvas/layout/desktopKind";
 import { sfx }              from "../hooks/sfx";
 
-export function useDock(onAdded: () => void) {
+/**
+ * What the bottom bar needs to launch widgets on the desktop that is showing: the ones that
+ * belong on this kind of desktop, how many of each are open, and the action itself. A
+ * singleton that is already open is brought to the front instead of being created again.
+ */
+export function useWidgetLauncher() {
   const { addWidget, widgets, bringToFront, setMinimized, canvases, activeCanvasId } = useDesktopStore();
 
   const activeCanvas   = canvases.find(c => c.id === activeCanvasId);
   const backgroundType = activeCanvas?.backgroundWidget?.type;
+  const kind           = activeCanvas ? desktopKind(activeCanvas) : "main";
+  const offered        = registry.list().filter(def => !def.hidden && def.desktops.includes(kind));
 
-  const openTypes = new Set(widgets.map(w => w.type));
+  const openCounts = new Map<string, number>();
+  for (const w of widgets) openCounts.set(w.type, (openCounts.get(w.type) ?? 0) + 1);
 
-  function addWidgetByType(type: string) {
+  function launch(type: string) {
     if (backgroundType === type) return;
 
     const def = registry.get(type);
@@ -22,7 +31,6 @@ export function useDock(onAdded: () => void) {
         bringToFront(existing.id);
         if (existing.minimized) setMinimized(existing.id, false);
         sfx.open();
-        onAdded();
         return;
       }
     }
@@ -33,8 +41,7 @@ export function useDock(onAdded: () => void) {
     const config = def.initConfig?.() ?? {};
     sfx.open();
     addWidget(type, [Math.round(x), Math.round(y)], def.defaultSize, config);
-    onAdded();
   }
 
-  return { addWidgetByType, openTypes, widgets: registry.list(), backgroundType };
+  return { launch, offered, openCounts, backgroundType };
 }

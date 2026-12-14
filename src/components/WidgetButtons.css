@@ -1,0 +1,89 @@
+/* ── Widget buttons in the bottom bar ─────────────────────────────────────── */
+
+.wb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wb-btn {
+  position: relative;
+  color: var(--text-secondary);
+}
+
+.wb-btn:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.12);
+}
+
+.wb-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.wb-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.wb-icon {
+  width: 17px;
+  height: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wb-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* A dot under the icon says one of this widget is already open on this desktop. */
+.wb-btn--open::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 4px var(--accent-glow);
+}
+
+.wb-more {
+  font-size: 16px;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-btn:hover:not(:disabled) { transform: none; }
+}
+
+/* ── Overflow menu (the menu itself borrows the desktop menu's look: .ct-context-menu) ─ */
+
+.wb-menu-icon {
+  width: 14px;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.wb-menu-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.wb-menu-open {
+  margin-left: auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}

@@ -5,7 +5,6 @@ import { useDesktopStore }       from "../layout/store";
 import { Background }            from "./Background";
 import { WidgetHost }            from "./WidgetHost";
 import { BackgroundWidgetHost }  from "./BackgroundWidgetHost";
-import { Dock }                  from "../../components/Dock";
 import { QuickBar }              from "../../components/QuickBar";
 import { TitleBar }              from "../../components/TitleBar";
 import { useBackground }         from "../../hooks/useBackground";
@@ -72,7 +71,6 @@ export function CanvasRoot() {
         ))}
       </div>
       <QuickBar />
-      <Dock />
     </div>
   );
 }

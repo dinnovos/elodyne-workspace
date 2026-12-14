@@ -176,7 +176,7 @@ The persistent bar at the bottom of the canvas:
 | **Layout picker** | Apply a layout template or minimize/restore all |
 | **Settings** | Theme picker, opacity slider, SFX toggle |
 
-The **Dock** button adds a widget to the current desktop.
+The **widget buttons** next to the tabs add a widget to the current desktop with one click (a singleton that is open is brought forward instead). Each desktop kind (main, free, project) offers only the widgets that belong on it; what does not fit goes behind **⋯**.
 
 ---
 
@@ -514,7 +514,7 @@ src/                      — React + Vite frontend
     layout/               — Zustand store, layout templates, persistence
     registry/             — Widget type registry
     renderer/             — Backgrounds, world renderer
-  components/             — Desktop tabs, new-project dialog, onboarding, dock, toast
+  components/             — Desktop tabs, new-project dialog, onboarding, the bottom bar (widget buttons, tabs), toast
   hooks/                  — Theme, opacity, SFX, click-outside, toast
   widgets/                — terminal, history, review (Por revisar), conversations, projects (hub for the main desktop), note, settings
 

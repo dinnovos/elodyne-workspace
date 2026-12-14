@@ -10,7 +10,6 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  margin-right: 40px;
 }
 
 /* ── Menu anchor — wraps the pill + the floating menu ─────────────────────── */
@@ -26,7 +25,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: min(620px, calc(100vw - 120px));
+  /* BAR_MAX_WIDTH and BAR_SIDE_MARGIN in widgetBarFit.ts: they decide how many widget buttons fit. */
+  max-width: min(760px, calc(100vw - 120px));
   overflow: hidden;
   background: var(--bg-raised);
   border: 1px solid var(--border-default);

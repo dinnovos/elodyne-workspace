@@ -98,7 +98,7 @@ export function initViewport(
   const onPointerDown = (e: PointerEvent): void => {
     const target   = e.target as Element;
     const onWidget = !!target.closest(".ed-widget");
-    const onUI     = !!target.closest(".dock, .canvas-controls, .app-titlebar");
+    const onUI     = !!target.closest(".quickbar, .canvas-controls, .app-titlebar");
     const shouldPan =
       e.button === 1 ||
       (e.button === 0 && spaceDown) ||
@@ -136,7 +136,7 @@ export function initViewport(
   const onDblClick = (e: MouseEvent): void => {
     const target   = e.target as Element;
     const onWidget = !!target.closest(".ed-widget");
-    const onUI     = !!target.closest(".dock, .canvas-controls, .app-titlebar");
+    const onUI     = !!target.closest(".quickbar, .canvas-controls, .app-titlebar");
     if (onWidget || onUI || zoom === 1) return;
     const rect = stage.getBoundingClientRect();
     x    = (e.clientX - rect.left) - (e.clientX - rect.left - x) / zoom;
