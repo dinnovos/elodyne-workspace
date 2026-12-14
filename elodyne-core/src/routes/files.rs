@@ -4,6 +4,13 @@
 // The request names a folder by its id and a path inside it; it never carries a path of the machine. Read only.
 // Rules and their reasons: `project_files.rs`.
 //
+// PUT /api/v1/projects/{id}/files?root=<folder id>&path=<path inside it>&base=<hash the file had when opened>
+//
+// The person's manual save: the body is the whole new text of a file that already exists. Same path rules as the
+// read; only `.md`, `.markdown` and `.txt`; refused (409) when the file is no longer what was opened; written
+// whole or not at all. Nothing is ever created, deleted or renamed here, and nothing calls this on its own:
+// there is no MCP tool, hook or background task that reaches it. Answers `{ "hash": <of what was written> }`.
+//
 // GET /api/v1/projects/{id}/conversations/{session}/touched-files
 //
 // The files of the project's folders a conversation read, edited or created, taken from Elodyne's copy of it.
@@ -15,7 +22,7 @@ use axum::Json;
 use elodyne_memory::ProjectRoot;
 use serde::{Deserialize, Serialize};
 
-use crate::project_files::{resolve, touched, type_of, Change, FileProblem, ServedFile};
+use crate::project_files::{is_hash, resolve, save, touched, type_of, Change, FileProblem, ServedFile};
 use crate::routes::conversations::{conversation_file, refresh_copy};
 use crate::routes::history::{error, internal, memory_error};
 use crate::state::AppState;
@@ -35,7 +42,10 @@ fn status_of(problem: &FileProblem) -> StatusCode {
         FileProblem::Outside => StatusCode::FORBIDDEN,
         FileProblem::Missing => StatusCode::NOT_FOUND,
         FileProblem::NotAFile => StatusCode::UNPROCESSABLE_ENTITY,
-        FileProblem::UnsupportedKind | FileProblem::NotReadable => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        FileProblem::UnsupportedKind | FileProblem::NotReadable | FileProblem::NotEditable => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        FileProblem::Changed => StatusCode::CONFLICT,
+        FileProblem::ReadOnly => StatusCode::LOCKED,
+        FileProblem::WriteFailed => StatusCode::INTERNAL_SERVER_ERROR,
         FileProblem::TooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
     }
 }
@@ -49,16 +59,18 @@ async fn roots_of(state: &AppState, project_id: &str) -> Result<Vec<ProjectRoot>
 }
 
 fn served(file: ServedFile) -> Response {
+    let etag = format!("\"{}\"", file.hash);
     (
         [
-            (header::CONTENT_TYPE, file.mime),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::ETAG, etag),
+            (header::CONTENT_TYPE, file.mime.to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
             // What is open may change under the viewer.
-            (header::CACHE_CONTROL, "no-store"),
+            (header::CACHE_CONTROL, "no-store".to_string()),
             // Whatever it holds, a page showing it directly can run nothing.
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox".to_string()),
             // A page of another site cannot show it even though the request needs no origin to be sent.
-            (HeaderName::from_static("cross-origin-resource-policy"), "same-site"),
+            (HeaderName::from_static("cross-origin-resource-policy"), "same-site".to_string()),
         ],
         file.bytes,
     ).into_response()
@@ -81,6 +93,46 @@ pub async fn read_file(State(state): State<AppState>, Path(project_id): Path<Str
     match crate::project_files::read(&real, state.project_files.max_bytes()).await {
         Ok(file) => served(file),
         Err(problem) => error(status_of(&problem), &problem),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveQuery {
+    pub root: String,
+    pub path: String,
+    /// The hash the file had when the person opened it (the read's `ETag`).
+    pub base: String,
+}
+
+pub async fn save_file(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Query(query): Query<SaveQuery>,
+    text: String,
+) -> Response {
+    let roots = match roots_of(&state, &project_id).await {
+        Ok(roots) => roots,
+        Err(response) => return response,
+    };
+    let Some(root) = roots.iter().find(|r| r.id == query.root) else {
+        return error(StatusCode::NOT_FOUND, &"esa carpeta no es una de las del proyecto");
+    };
+    if !is_hash(&query.base) {
+        return error(StatusCode::BAD_REQUEST, &"falta el resumen (hash) del archivo que abriste");
+    }
+    let (folder, relative, base, max) = (root.path.clone(), query.path.clone(), query.base, state.project_files.max_bytes());
+    let outcome = tokio::task::spawn_blocking(move || {
+        let real = resolve(std::path::Path::new(&folder), &relative)?;
+        save(&real, &text, &base, max)
+    }).await;
+    match outcome {
+        Ok(Ok(hash)) => {
+            tracing::info!(root = %query.root, path = %query.path, "a file was saved by hand");
+            Json(serde_json::json!({ "hash": hash })).into_response()
+        }
+        Ok(Err(problem)) => error(status_of(&problem), &problem),
+        Err(e) => internal(&e),
     }
 }
 
@@ -254,5 +306,112 @@ mod tests {
             ("main.rs", Change::Edited, true, false),
             ("vive.md", Change::Read, true, true),
         ]);
+    }
+
+    async fn put(w: &World, root: &str, path: &str, base: &str, text: &str) -> (StatusCode, serde_json::Value) {
+        let query = SaveQuery { root: root.into(), path: path.into(), base: base.into() };
+        let response = save_file(State(w.state.clone()), Path(w.project.clone()), Query(query), text.to_string()).await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    fn hash_on_disk(path: &std::path::Path) -> String {
+        crate::project_files::hash_of(&std::fs::read(path).unwrap())
+    }
+
+    fn names_in(folder: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[tokio::test]
+    async fn a_read_tells_the_hash_and_a_save_that_starts_from_it_replaces_the_text_in_either_kind_of_folder() {
+        let w = world().await;
+        let notes = w.state.projects.get(&w.project).await.unwrap().unwrap().roots.into_iter().find(|r| r.id == "notas").unwrap();
+        let notes = std::path::PathBuf::from(&notes.path);
+        for (root, folder) in [("main", w.code.clone()), ("notas", notes)] {
+            let file = folder.join("plan.md");
+            std::fs::write(&file, "# viejo").unwrap();
+            let (status, headers, _) = ask(&w, root, "plan.md").await;
+            assert_eq!(status, StatusCode::OK);
+            let etag = headers[header::ETAG].to_str().unwrap().trim_matches('"').to_string();
+            assert_eq!(etag, hash_on_disk(&file));
+
+            let (status, answer) = put(&w, root, "plan.md", &etag, "# nuevo\n\nañadido").await;
+            assert_eq!(status, StatusCode::OK, "{root}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "# nuevo\n\nañadido");
+            assert_eq!(answer["hash"], hash_on_disk(&file), "the answer is what the next save starts from");
+            assert_eq!(names_in(&folder), ["plan.md"], "no temporary file is left");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_of_a_file_that_changed_is_refused_and_writes_nothing() {
+        let w = world().await;
+        let file = w.code.join("plan.md");
+        std::fs::write(&file, "# lo que abrí").unwrap();
+        let opened = hash_on_disk(&file);
+        std::fs::write(&file, "# lo que Claude cambió").unwrap();
+        let (status, _) = put(&w, "main", "plan.md", &opened, "# lo mío").await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# lo que Claude cambió");
+        assert_eq!(names_in(&w.code), ["plan.md"]);
+        assert_eq!(put(&w, "main", "plan.md", "no-es-un-hash", "x").await.0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn only_an_existing_text_file_inside_the_folders_can_be_saved() {
+        let w = world().await;
+        let outside = w.code.parent().unwrap().join("fuera.md");
+        std::fs::write(&outside, "fuera").unwrap();
+        std::fs::write(w.code.join("main.rs"), "fn main() {}").unwrap();
+        std::fs::write(w.code.join("foto.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(w.code.join("ok.md"), "ok").unwrap();
+        let any = hash_on_disk(&w.code.join("ok.md"));
+        let abs = outside.to_string_lossy().into_owned();
+        for (root, path, want) in [
+            ("main", "nuevo.md".to_string(), StatusCode::NOT_FOUND),
+            ("main", "../fuera.md".to_string(), StatusCode::BAD_REQUEST),
+            ("main", abs.clone(), StatusCode::BAD_REQUEST),
+            ("main", "con.md".to_string(), StatusCode::BAD_REQUEST),
+            ("main", "main.rs".to_string(), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            ("main", "foto.png".to_string(), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            ("no-es-una-carpeta", "ok.md".to_string(), StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(put(&w, root, &path, &any, "tomado").await.0, want, "{root} {path}");
+        }
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "fuera");
+        assert_eq!(std::fs::read_to_string(w.code.join("main.rs")).unwrap(), "fn main() {}");
+        assert_eq!(names_in(&w.code), ["foto.png", "main.rs", "ok.md"], "nothing was created");
+    }
+
+    #[tokio::test]
+    async fn a_read_only_file_is_refused_with_its_reason() {
+        let w = world().await;
+        let file = w.code.join("bloqueado.md");
+        std::fs::write(&file, "x").unwrap();
+        let hash = hash_on_disk(&file);
+        let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&file, permissions.clone()).unwrap();
+        let (status, _) = put(&w, "main", "bloqueado.md", &hash, "y").await;
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&file, permissions).unwrap();
+        assert_eq!(status, StatusCode::LOCKED);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "x");
+    }
+
+    #[test]
+    fn no_tool_an_agent_can_call_writes_a_project_file() {
+        let list = crate::routes::mcp::tools_list_value();
+        let mut names: Vec<_> = list["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, [
+            "catalog_add", "catalog_list", "commit_list", "entity_delete", "entity_find", "entity_get", "entity_link",
+            "entity_save", "project_list", "project_save", "review_list", "review_resolve",
+        ], "a new tool must be looked at: none of them may reach the manual save of project files");
     }
 }

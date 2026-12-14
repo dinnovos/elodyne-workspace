@@ -125,11 +125,14 @@ async fn main() -> anyhow::Result<()> {
     let cors = CorsLayer::new()
         .allow_origin(local_only::allowed_origins().iter().filter_map(|o| HeaderValue::from_str(o).ok()).collect::<Vec<_>>())
         .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE, Method::PUT, Method::OPTIONS])
-        .allow_headers(tower_http::cors::Any);
+        .allow_headers(tower_http::cors::Any)
+        // The page reads a file's hash from this header to say what a save started from.
+        .expose_headers([axum::http::header::ETAG]);
 
     // Old attachments are swept off the startup path; the upload route takes bodies up to the size limit.
     let attachment_limit = state.attachments.max_bytes();
     let source_limit = state.sources.max_bytes();
+    let file_limit = state.project_files.max_bytes();
     tokio::spawn({
         let attachments = state.attachments.clone();
         async move {
@@ -183,7 +186,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/conversations/{session}/messages", get(conversations::messages))
         .route("/api/v1/projects/{id}/conversations/{session}/messages/search", get(conversations::search_messages))
         .route("/api/v1/projects/{id}/conversations/{session}/messages/{seq}/images/{n}", get(conversations::message_image))
-        .route("/api/v1/projects/{id}/files", get(files::read_file))
+        .route("/api/v1/projects/{id}/files", get(files::read_file).put(files::save_file).layer(DefaultBodyLimit::max(file_limit)))
         .route("/api/v1/projects/{id}/conversations/{session}/touched-files", get(files::touched_files))
         // MCP endpoint for agents (Streamable HTTP)
         .route("/mcp", post(mcp_http::post).get(mcp_http::not_allowed).delete(mcp_http::not_allowed)

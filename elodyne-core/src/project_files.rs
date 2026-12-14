@@ -1,4 +1,4 @@
-//! Reading a file of a project's folders, for the Agente widget's viewer. Read only.
+//! Reading a file of a project's folders, for the Agente widget's viewer, and saving one by hand.
 //!
 //! The request names a folder of the project (its id) and a path *inside* it, never a path of the machine: an
 //! absolute path, a `..`, a drive, a network path, a Windows device name and an NTFS stream are refused before
@@ -6,17 +6,24 @@
 //! Only types the viewer can show are served (Markdown and text, pictures, PDF) and each is checked by what it
 //! holds, not by its name. Also here: which of those files a conversation touched, taken from the actions of
 //! Elodyne's own copy of it.
+//!
+//! The one write: `save` replaces the text of a file that already exists, only when the person asks, and only if
+//! the file is still what they opened (its hash). It is written whole or not at all (a temporary file beside it,
+//! then a rename), and nothing here can create, delete, rename or write any other kind of file.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use elodyne_memory::project_roots::path_contains;
 use elodyne_memory::{ProjectRoot, RootRole};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 
 use crate::attachments::{positive_from_env, ImageKind};
-use crate::sources::RESERVED_WINDOWS;
+use crate::sources::{hex, RESERVED_WINDOWS};
 
 pub const MAX_BYTES_VAR: &str = "ELODYNE_MAX_FILE_BYTES";
 const DEFAULT_MAX_BYTES: usize = 10 * 1024 * 1024;
@@ -67,6 +74,14 @@ pub enum FileProblem {
     TooLarge { max: usize },
     /// What is inside does not match what its name says (or it is not UTF-8 text).
     NotReadable,
+    /// Only text files are saved, not pictures or PDF.
+    NotEditable,
+    /// The file is not what was opened: it changed on disk since.
+    Changed,
+    /// The file is marked read only.
+    ReadOnly,
+    /// The disk refused the write (details go to the log, never to the caller).
+    WriteFailed,
 }
 
 impl std::fmt::Display for FileProblem {
@@ -79,6 +94,10 @@ impl std::fmt::Display for FileProblem {
             Self::UnsupportedKind => write!(f, "este tipo de archivo todavía no se puede mostrar"),
             Self::TooLarge { max } => write!(f, "el archivo pesa más de {} MB", max.div_ceil(1024 * 1024)),
             Self::NotReadable => write!(f, "el archivo no se puede leer como lo que dice ser (los textos deben ser UTF-8)"),
+            Self::NotEditable => write!(f, "solo se pueden guardar archivos de texto (.md, .markdown, .txt)"),
+            Self::Changed => write!(f, "el archivo cambió en el disco desde que lo abriste: no se guardó nada"),
+            Self::ReadOnly => write!(f, "el archivo es de solo lectura: no se guardó nada"),
+            Self::WriteFailed => write!(f, "no se pudo escribir el archivo (permisos, disco lleno o abierto en otro programa): no se guardó nada"),
         }
     }
 }
@@ -88,6 +107,18 @@ impl std::fmt::Display for FileProblem {
 pub struct ServedFile {
     pub mime:  &'static str,
     pub bytes: Vec<u8>,
+    /// SHA-256 (hex) of the file as it is on disk, which is what a save must say it started from.
+    pub hash:  String,
+}
+
+/// SHA-256 of a file's bytes, in hex.
+pub fn hash_of(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+/// Whether a text is a hash `hash_of` made.
+pub fn is_hash(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[derive(Debug, Clone)]
@@ -170,24 +201,102 @@ pub async fn read(path: &Path, max_bytes: usize) -> Result<ServedFile, FileProbl
     if bytes.len() > max_bytes {
         return Err(FileProblem::TooLarge { max: max_bytes });
     }
+    let hash = hash_of(&bytes);
     match kind {
         FileType::Text => {
             let text = bytes.strip_prefix(&UTF8_BOM).unwrap_or(&bytes);
             std::str::from_utf8(text).map_err(|_| FileProblem::NotReadable)?;
-            Ok(ServedFile { mime: "text/plain; charset=utf-8", bytes: text.to_vec() })
+            Ok(ServedFile { mime: "text/plain; charset=utf-8", bytes: text.to_vec(), hash })
         }
         FileType::Image => {
             let image = ImageKind::sniff(&bytes).ok_or(FileProblem::NotReadable)?;
-            Ok(ServedFile { mime: image.mime(), bytes })
+            Ok(ServedFile { mime: image.mime(), bytes, hash })
         }
         FileType::Pdf => {
             if bytes.starts_with(PDF_MAGIC) {
-                Ok(ServedFile { mime: "application/pdf", bytes })
+                Ok(ServedFile { mime: "application/pdf", bytes, hash })
             } else {
                 Err(FileProblem::NotReadable)
             }
         }
     }
+}
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Replaces the text of the existing text file at `real` (already resolved inside a folder) with `text`, if it
+/// still hashes to `base`. Answers the hash of what was written. See the module's note for what this never does.
+pub fn save(real: &Path, text: &str, base: &str, max_bytes: usize) -> Result<String, FileProblem> {
+    save_with(real, text, base, max_bytes, || ())
+}
+
+/// `save`, with something that runs after the new text is on disk beside the file and before it takes the
+/// file's place (a test changes the file there, as another program could).
+fn save_with(real: &Path, text: &str, base: &str, max_bytes: usize, before_swap: impl FnOnce()) -> Result<String, FileProblem> {
+    if type_of(real) != Some(FileType::Text) {
+        return Err(FileProblem::NotEditable);
+    }
+    if text.contains('\0') {
+        return Err(FileProblem::NotReadable);
+    }
+    if text.len() > max_bytes {
+        return Err(FileProblem::TooLarge { max: max_bytes });
+    }
+    let described = std::fs::symlink_metadata(real).map_err(|_| FileProblem::Missing)?;
+    if described.file_type().is_symlink() || !described.is_file() {
+        return Err(FileProblem::NotAFile);
+    }
+    if described.permissions().readonly() {
+        return Err(FileProblem::ReadOnly);
+    }
+    if described.len() > max_bytes as u64 + UTF8_BOM.len() as u64 {
+        return Err(FileProblem::TooLarge { max: max_bytes });
+    }
+    let current = std::fs::read(real).map_err(|_| FileProblem::Missing)?;
+    if hash_of(&current) != base {
+        return Err(FileProblem::Changed);
+    }
+    let mut bytes = Vec::with_capacity(text.len() + UTF8_BOM.len());
+    if current.starts_with(&UTF8_BOM) {
+        bytes.extend_from_slice(&UTF8_BOM);
+    }
+    bytes.extend_from_slice(text.as_bytes());
+
+    let folder = real.parent().ok_or(FileProblem::NotAFile)?;
+    let temp = folder.join(format!(".elodyne-save-{}-{}.tmp", std::process::id(), TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let result = write_new(&temp, &bytes)
+        .map_err(|e| { tracing::warn!(error = %e, "could not write the temporary file of a save"); FileProblem::WriteFailed })
+        .and_then(|()| {
+            before_swap();
+            // Once more, as late as possible: whatever changed the file meanwhile is not overwritten.
+            match std::fs::read(real) {
+                Ok(now) if hash_of(&now) == base => Ok(()),
+                Ok(_) => Err(FileProblem::Changed),
+                Err(_) => Err(FileProblem::Missing),
+            }
+        })
+        .and_then(|()| {
+            std::fs::rename(&temp, real)
+                .map_err(|e| { tracing::warn!(error = %e, "could not put a saved file in place"); FileProblem::WriteFailed })
+        });
+    match result {
+        Ok(()) => Ok(hash_of(&bytes)),
+        Err(problem) => {
+            if let Err(e) = std::fs::remove_file(&temp) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(error = %e, "could not remove the temporary file of a save that failed");
+                }
+            }
+            Err(problem)
+        }
+    }
+}
+
+/// Writes `bytes` to a file that must not exist yet, and makes sure they reached the disk.
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// What a conversation did to a file; the later ones are the stronger.
@@ -443,5 +552,84 @@ mod tests {
         let found = touched(&roots, lines.iter().map(String::as_str));
         assert_eq!(found.len(), MAX_TOUCHED_FILES);
         assert_eq!(found[0].path, format!("f{}.md", MAX_TOUCHED_FILES + 49), "the newest are kept");
+    }
+
+    fn opened(dir: &Path, name: &str, bytes: &[u8]) -> (PathBuf, String) {
+        let path = file(dir, name, bytes);
+        (path, hash_of(bytes))
+    }
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".tmp")).collect()
+    }
+
+    #[test]
+    fn a_save_writes_exactly_the_text_given_and_answers_the_hash_of_it() {
+        let dir = scratch();
+        let (path, base) = opened(dir.path(), "a.md", b"viejo");
+        let text = "# nuevo\r\nlinea con CRLF\n\nñandú";
+        let hash = save(&path, text, &base, 1024).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes(), "not a byte more or less: the line endings are the editor's");
+        assert_eq!(hash, hash_of(text.as_bytes()));
+        assert!(leftovers(dir.path()).is_empty());
+        assert!(save(&path, "otra vez", &hash, 1024).is_ok(), "the answered hash is what the next save starts from");
+    }
+
+    #[test]
+    fn a_file_that_began_with_a_mark_keeps_it() {
+        let dir = scratch();
+        let with_mark = [&UTF8_BOM[..], b"hola"].concat();
+        let (path, base) = opened(dir.path(), "a.txt", &with_mark);
+        save(&path, "adiós", &base, 1024).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [&UTF8_BOM[..], "adiós".as_bytes()].concat());
+        let (plain, base) = opened(dir.path(), "b.txt", b"hola");
+        save(&plain, "adiós", &base, 1024).unwrap();
+        assert_eq!(std::fs::read(&plain).unwrap(), "adiós".as_bytes(), "a mark is not added to a file that had none");
+    }
+
+    #[test]
+    fn a_file_that_changed_since_it_was_opened_is_left_as_it_is() {
+        let dir = scratch();
+        let (path, base) = opened(dir.path(), "a.md", b"lo que abri");
+        std::fs::write(&path, "lo de otro").unwrap();
+        assert_eq!(save(&path, "lo mio", &base, 1024), Err(FileProblem::Changed));
+        assert_eq!(std::fs::read(&path).unwrap(), b"lo de otro");
+        assert!(leftovers(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_change_between_the_check_and_the_swap_is_caught_and_the_other_programs_text_stays() {
+        let dir = scratch();
+        let (path, base) = opened(dir.path(), "a.md", b"lo que abri");
+        let result = save_with(&path, "lo mio", &base, 1024, || std::fs::write(&path, "llego a mitad").unwrap());
+        assert_eq!(result, Err(FileProblem::Changed));
+        assert_eq!(std::fs::read(&path).unwrap(), b"llego a mitad");
+        assert!(leftovers(dir.path()).is_empty(), "the temporary file goes too");
+    }
+
+    #[test]
+    fn what_cannot_be_saved_is_refused_before_anything_is_written() {
+        let dir = scratch();
+        let (png, base) = opened(dir.path(), "a.png", PNG);
+        assert_eq!(save(&png, "x", &base, 1024), Err(FileProblem::NotEditable));
+        let (rs, base) = opened(dir.path(), "a.rs", b"fn main() {}");
+        assert_eq!(save(&rs, "x", &base, 1024), Err(FileProblem::NotEditable));
+        let (md, base) = opened(dir.path(), "a.md", b"ok");
+        assert_eq!(save(&md, "con\0nulo", &base, 1024), Err(FileProblem::NotReadable));
+        assert_eq!(save(&md, &"a".repeat(1025), &base, 1024), Err(FileProblem::TooLarge { max: 1024 }));
+        assert_eq!(save(&dir.path().join("no-hay.md"), "x", &base, 1024), Err(FileProblem::Missing));
+        std::fs::create_dir(dir.path().join("carpeta.md")).unwrap();
+        assert_eq!(save(&dir.path().join("carpeta.md"), "x", &base, 1024), Err(FileProblem::NotAFile));
+        assert_eq!(std::fs::read(&md).unwrap(), b"ok");
+        assert!(!dir.path().join("no-hay.md").exists(), "a save never creates a file");
+        assert!(leftovers(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_hash_is_64_lowercase_hex_digits() {
+        assert!(is_hash(&hash_of(b"x")));
+        for bad in ["", "abc", &"g".repeat(64), &"A".repeat(64), &"a".repeat(65)] {
+            assert!(!is_hash(bad), "{bad}");
+        }
     }
 }

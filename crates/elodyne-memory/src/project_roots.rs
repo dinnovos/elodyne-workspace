@@ -7,8 +7,10 @@
 // backward compatibility.
 //
 // This module holds the pure validation rules (no database access) so they can be tested
-// in isolation. Elodyne never writes into the primary root; it writes into a `documents` root only when
-// the person drops a text file there from the Sources widget (see `elodyne-core/src/sources.rs`).
+// in isolation. Elodyne writes into a project's folders in two cases only, both started by the person's hand:
+// a text file dropped on the Sources widget is copied into a `documents` root (`elodyne-core/src/sources.rs`), and
+// an existing `.md`/`.markdown`/`.txt` file of any root, primary included, is saved from the viewer
+// (`elodyne-core/src/project_files.rs`, `save`). Never in the background, never for an agent.
 
 use std::path::Path;
 

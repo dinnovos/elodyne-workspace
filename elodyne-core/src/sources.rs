@@ -181,7 +181,7 @@ async fn write_all(file: &mut tokio::fs::File, bytes: &[u8]) -> std::io::Result<
     file.sync_all().await
 }
 
-fn hex(digest: &[u8]) -> String {
+pub(crate) fn hex(digest: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
