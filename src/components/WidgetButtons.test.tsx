@@ -42,7 +42,7 @@ describe("which buttons each desktop shows", () => {
   it("the main desktop: the hub first, then the general widgets, none of the project's", () => {
     setDesktops(MAIN_CANVAS_ID);
     render(<WidgetButtons />);
-    expect(labels()).toEqual(["Proyectos", "Terminal", "Nota", "Ajustes"]);
+    expect(labels()).toEqual(["Proyectos", "Agente", "Terminal", "Nota", "Ajustes"]);
   });
 
   it("a project desktop: the project's widgets and no hub, no settings", () => {
@@ -51,8 +51,8 @@ describe("which buttons each desktop shows", () => {
     const shown = labels();
     expect(shown).not.toContain("Proyectos");
     expect(shown).not.toContain("Ajustes");
-    expect(shown).toEqual(expect.arrayContaining(["Terminal", "Nota"]));
-    expect(shown).toHaveLength(6);
+    expect(shown).toEqual(expect.arrayContaining(["Agente", "Terminal", "Nota"]));
+    expect(shown).toHaveLength(7);
   });
 
   it("a free desktop: only the general ones", () => {
@@ -84,8 +84,8 @@ describe("launching", () => {
   it("a widget that can be repeated opens another one each time", () => {
     setDesktops(PROJECT_ID);
     render(<WidgetButtons />);
-    fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
-    fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agente" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agente" }));
     expect(widgetTypes()).toEqual(["terminal", "terminal"]);
   });
 
@@ -136,12 +136,12 @@ describe("when they do not fit", () => {
     render(<WidgetButtons />);
     const direct = labels();
     expect(direct).toContain("Más widgets");
-    expect(direct.length).toBeLessThan(7);
+    expect(direct.length).toBeLessThan(8);
 
     fireEvent.click(screen.getByRole("button", { name: "Más widgets" }));
     const menu = screen.getByRole("menu");
     const items = within(menu).getAllByRole("menuitem");
-    expect(items.length + direct.length - 1).toBe(6);
+    expect(items.length + direct.length - 1).toBe(7);
 
     fireEvent.click(items[0]);
     expect(useDesktopStore.getState().widgets).toHaveLength(1);

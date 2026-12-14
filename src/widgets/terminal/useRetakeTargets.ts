@@ -16,5 +16,5 @@ export function useRetakeTargets(projectId: string | null): RetakeTarget[] {
   const desktopProjectId = useDesktopStore(s => s.canvases.find(c => c.id === s.activeCanvasId)?.projectId ?? null);
   if (!projectId) return [];
   const mine = widgets.filter(w => w.type === "terminal" && (projectFrom(w.config) ?? desktopProjectId) === projectId && hasTerminalTyper(w.id));
-  return mine.map((w, i) => ({ id: w.id, label: mine.length === 1 ? "Terminal" : `Terminal ${i + 1}` }));
+  return mine.map((w, i) => ({ id: w.id, label: mine.length === 1 ? "Agente" : `Agente ${i + 1}` }));
 }

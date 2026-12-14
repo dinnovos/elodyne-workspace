@@ -35,7 +35,15 @@ const NOTE_HALF_W = 140;
 const NOTE_W      = 280;
 const NOTE_H      = 200;
 
-export function TerminalWidget({ id, config }: WidgetProps) {
+interface TerminalWidgetProps extends WidgetProps {
+  /**
+   * Only the shell: no conversation panel, no memory search, no notices about what was saved and
+   * nothing asked on close. The "Terminal" widget; the "Agente" widget leaves it off.
+   */
+  plain?: boolean;
+}
+
+export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const bodyRef      = useRef<HTMLDivElement>(null);
   const addWidget    = useDesktopStore(s => s.addWidget);
@@ -64,10 +72,10 @@ export function TerminalWidget({ id, config }: WidgetProps) {
     [typeText, entityDrag.begin],
   );
   // Other widgets (History) can type at this prompt while it is on screen.
-  useEffect(() => registerTerminalTyper(id, typeText), [id, typeText]);
+  useEffect(() => (plain ? undefined : registerTerminalTyper(id, typeText)), [id, typeText, plain]);
   const projectFolder = useProjectFolder(projectId);
   const attachments = useAttachments(id, containerRef, typeText, status === "connected");
-  const conversation = useTerminalConversation(id);
+  const conversation = useTerminalConversation(id, !plain);
   // Open by default once there is a conversation to show; a choice of the person wins afterwards.
   const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
   const panelOpen = conversation !== null && (panelChoice ?? true);
@@ -78,7 +86,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
   const saved = useConversationItems(conversation?.entity_id ?? null, true);
   const summary = useMemo(() => summarize(saved.items ?? [], e => e.status), [saved.items]);
   const news = useNewSaved(saved.items, conversation?.entity_id ?? null);
-  useEffect(() => registerCloseGuard(id, () => closingNote(summary)), [id, summary]);
+  useEffect(() => (plain ? undefined : registerCloseGuard(id, () => closingNote(summary))), [id, summary, plain]);
 
   return (
     <div className="tw-root" ref={attachments.rootRef} {...{ [TERMINAL_KEY_ATTRIBUTE]: id }}>
@@ -102,7 +110,7 @@ export function TerminalWidget({ id, config }: WidgetProps) {
             {summary.open > 0 && <span className="tw-panel-count" aria-label={`${summary.open} abiertos`}>{summary.open}</span>}
           </button>
         )}
-        {projectId && (
+        {projectId && !plain && (
           <button
             type="button"
             className="tw-clip-btn"

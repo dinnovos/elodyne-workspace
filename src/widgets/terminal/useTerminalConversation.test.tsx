@@ -31,6 +31,16 @@ describe("the conversation of a terminal", () => {
     expect(result.current).toBeNull();
   });
 
+  it("a plain terminal never asks and never shows a conversation", async () => {
+    get.mockResolvedValue({ items: [first] });
+    const { result } = renderHook(() => useTerminalConversation("w1", false));
+    await flush();
+    emitChange("terminal");
+    await flush();
+    expect(get).not.toHaveBeenCalled();
+    expect(result.current).toBeNull();
+  });
+
   it("shows the newest one, and the next when the server says the terminal learned another", async () => {
     get.mockResolvedValueOnce({ items: [first] });
     const { result } = renderHook(() => useTerminalConversation("w1"));

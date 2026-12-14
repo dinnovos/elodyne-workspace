@@ -28,10 +28,11 @@ export function fetchTerminalConversations(terminalId: string): Promise<Terminal
 }
 
 /** The newest conversation of the terminal, or null while none has started. */
-export function useTerminalConversation(terminalId: string): TerminalConversation | null {
+export function useTerminalConversation(terminalId: string, enabled = true): TerminalConversation | null {
   const [current, setCurrent] = useState<TerminalConversation | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     let sequence = 0;
     const load = () => {
@@ -50,7 +51,7 @@ export function useTerminalConversation(terminalId: string): TerminalConversatio
       alive = false;
       window.removeEventListener("elodyne:data-changed", onChange);
     };
-  }, [terminalId]);
+  }, [terminalId, enabled]);
 
-  return current;
+  return enabled ? current : null;
 }

@@ -169,8 +169,8 @@ describe("taking an item up in a terminal", () => {
     fireEvent.click(screen.getByRole("button", { name: /Retomar en Claude/ }));
     expect(one).not.toHaveBeenCalled();
     screen.getByRole("group", { name: "Elegir terminal" });
-    expect(screen.queryByRole("button", { name: "Terminal 3" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Terminal 2" }));
+    expect(screen.queryByRole("button", { name: "Agente 3" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Agente 2" }));
     expect(two).toHaveBeenCalledTimes(1);
     expect(one).not.toHaveBeenCalled();
     expect(other).not.toHaveBeenCalled();

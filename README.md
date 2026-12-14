@@ -104,7 +104,8 @@ themes (dark, light, jarvis) and the backgrounds are chosen in Settings.
 
 | Widget | Label | Description |
 |--------|-------|-------------|
-| `terminal` | Terminal | Interactive shell (xterm.js + pty via Rust). On a project desktop it opens in the project's folder |
+| `terminal` | Agente | The agent's seat: an interactive shell (xterm.js + pty via Rust) in the project's folder, with the side panel of what its conversation left in the memory. Main and project desktops |
+| `shell` | Terminal | Only the shell, same engine, no side panel and nothing about conversations. Every kind of desktop |
 | `note` | Nota | Freeform markdown note with autosave indicator |
 | `settings` | Ajustes | App settings panel (embedding provider) |
 | `history` | Historia | The project's memory over time: timeline, relations graph (flat or 3D), activity map, what waits for someone |

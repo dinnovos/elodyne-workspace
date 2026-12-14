@@ -142,7 +142,7 @@ describe("where each widget is offered", () => {
 
   it("a project desktop gets the project's widgets and none of the hub's", () => {
     expect(offeredOn("project")).toEqual(
-      ["conversations", "history", "note", "review", "sources", "terminal"],
+      ["conversations", "history", "note", "review", "shell", "sources", "terminal"],
     );
   });
 
@@ -156,6 +156,10 @@ describe("where each widget is offered", () => {
   });
 
   it("the free desktop offers the general ones", () => {
-    expect(offeredOn("free")).toEqual(["note", "settings", "terminal"]);
+    expect(offeredOn("free")).toEqual(["note", "settings", "shell"]);
+  });
+
+  it("the agent widget is not for the free desktop: it works on a project", () => {
+    expect(offeredOn("free")).not.toContain("terminal");
   });
 });

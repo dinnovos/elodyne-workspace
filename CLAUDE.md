@@ -4,7 +4,7 @@
 
 **Elodyne is the ordered, connected memory ("second brain") of each project.**
 
-A desktop app with a canvas of floating widgets (today: Terminal, Note, Settings). Every
+A desktop app with a canvas of floating widgets (today: Agent, Terminal, Note, Settings and the project widgets). Every
 project has its own desktop with a terminal opened in the project's folder. Behind it,
 Elodyne keeps what git and loose files cannot: who decided what, when and why, and how
 decisions, people, modules and changes connect. Agents (Claude Code, through MCP and hooks)
@@ -360,7 +360,7 @@ full-text index made storing it 12 times slower. `admin/reset` wipes the copy.
 
 ### Widget types
 
-`terminal`, `note`, `settings`, `history`, `review`, `conversations`, `projects`, `sources`
+`terminal` (labelled "Agente": the shell plus the conversation panel), `shell` (labelled "Terminal": the same shell with no panel, `TerminalWidget` with `plain`), `note`, `settings`, `history`, `review`, `conversations`, `projects`, `sources`
 
 `sources` ("Fuentes") is where a text file (`.md`, `.markdown`, `.txt`) enters the memory: picked or dropped
 (`SourcesWidget.tsx`). In a browser the page takes the drop. In the desktop app Tauri swallows HTML5 drops and

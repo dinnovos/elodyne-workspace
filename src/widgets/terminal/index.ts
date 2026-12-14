@@ -3,7 +3,7 @@ import type { WidgetDefinition } from "../../canvas/registry/types";
 
 export const terminalDefinition: WidgetDefinition = {
   type:        "terminal",
-  label:       "Terminal",
+  label:       "Agente",
   icon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
     <rect x="2" y="3" width="16" height="14" rx="2"/>
     <polyline points="5,8 8,11 5,14" stroke-linecap="round" stroke-linejoin="round"/>
@@ -11,6 +11,6 @@ export const terminalDefinition: WidgetDefinition = {
   </svg>`,
   defaultSize: [1100, 600],
   minSize:     [400, 260],
-  desktops:    ["main", "free", "project"],
+  desktops:    ["main", "project"],
   component:   TerminalWidget,
 };
