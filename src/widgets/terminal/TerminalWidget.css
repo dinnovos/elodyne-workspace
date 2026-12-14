@@ -750,6 +750,29 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .fv-image { display: flex; justify-content: center; }
 .fv-image img { max-width: 100%; height: auto; border-radius: 6px; }
 .fv-pdf { width: 100%; height: 100%; min-height: 320px; border: 0; background: var(--bg-surface); }
+/* A Markdown file read as a document: the chat's tight rhythm (.tb-md) opened up, with a real heading scale. */
+.fv-doc { font-size: 14px; line-height: 1.7; padding: 6px 0 28px; }
+.fv-doc .tb-md { line-height: inherit; }
+.fv-doc .tb-md p, .fv-doc .tb-md ul, .fv-doc .tb-md ol, .fv-doc .tb-md table, .fv-doc .tb-md pre, .fv-doc .tb-md blockquote { margin-bottom: 14px; }
+.fv-doc .tb-md h1, .fv-doc .tb-md h2, .fv-doc .tb-md h3, .fv-doc .tb-md h4, .fv-doc .tb-md h5, .fv-doc .tb-md h6 { margin: 26px 0 10px; line-height: 1.3; font-weight: 650; letter-spacing: -0.01em; }
+.fv-doc .tb-md h1 { margin-top: 4px; padding-bottom: 8px; font-size: 1.85em; border-bottom: 1px solid var(--border-default); }
+.fv-doc .tb-md h2 { padding-bottom: 6px; font-size: 1.45em; border-bottom: 1px solid var(--border-subtle, var(--border-default)); }
+.fv-doc .tb-md h3 { font-size: 1.2em; }
+.fv-doc .tb-md h4 { font-size: 1.05em; }
+.fv-doc .tb-md h5, .fv-doc .tb-md h6 { font-size: 0.95em; color: var(--text-secondary); }
+.fv-doc .tb-md ul, .fv-doc .tb-md ol { padding-left: 26px; }
+.fv-doc .tb-md li + li { margin-top: 5px; }
+.fv-doc .tb-md li > ul, .fv-doc .tb-md li > ol { margin: 5px 0 0; }
+.fv-doc .tb-md ul.contains-task-list { padding-left: 4px; list-style: none; }
+.fv-doc .tb-md .task-list-item input { margin: 0 8px 0 0; vertical-align: -1px; accent-color: var(--accent); }
+.fv-doc .tb-md pre { padding: 12px 14px; }
+.fv-doc .tb-md table { display: table; width: 100%; }
+.fv-doc .tb-md th, .fv-doc .tb-md td { padding: 6px 12px; }
+.fv-doc .tb-md tbody tr:nth-child(even) td { background: var(--bg-surface); }
+.fv-doc .tb-md blockquote { padding: 2px 0 2px 16px; border-left-width: 3px; }
+.fv-doc .tb-md hr { height: 1px; margin: 24px 0; border: 0; background: var(--border-default); }
+.fv-doc .tb-md strong { font-weight: 650; }
+.fv-doc .tb-md .tb-link { color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
 .fv-note { margin: 0; color: var(--text-secondary); }
 .fv-note--problem { color: var(--text-primary); }
 
