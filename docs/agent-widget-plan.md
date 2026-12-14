@@ -19,8 +19,9 @@ The plain **Terminal** widget (type `shell`) is not part of this plan and does n
 - **Sessions list on the left**, collapsed or widened by dragging its edge. The right panel gets the same
   behaviour. Dragging below the minimum, a double click on the edge or the panel's button folds it. Widths and
   folded state are remembered. The terminal never gets narrower than about 360 px: panels fold first.
-- **Renaming a session** is an alias kept in Elodyne (on the conversation's entity), never written into Claude
-  Code's files, which stay read only. Emptying it brings back Claude's own title.
+- **Renaming a session** keeps the name in the widget's own config (`sessions[].name`), never written into Claude
+  Code's files, which stay read only. Emptying it brings back Claude's own title. Known limit, accepted: the name
+  goes with the widget, so closing the widget loses it (the conversation keeps Claude's title).
 - **Files next to the terminal** as tabs: Markdown, images and PDF. The panel gets an "Archivos" tab listing what the
   session read, edited or created, built from the actions the conversation copy already keeps.
 - **The one write rule.** Elodyne never writes into a project's files on its own. It writes only when the person

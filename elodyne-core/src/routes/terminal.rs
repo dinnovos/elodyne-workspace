@@ -110,7 +110,10 @@ struct Shared {
     /// The replay lost its beginning: the first line may start mid-sequence.
     trimmed:       bool,
     client:        Option<Client>,
+    /// Last time either side said anything (decides when an idle session ends).
     last_activity: Instant,
+    /// Last time the shell wrote something: what tells a session that is working from one that waits.
+    last_output:   Instant,
 }
 
 struct Session {
@@ -198,6 +201,39 @@ pub async fn session_conversations(State(state): State<AppState>, Path(key): Pat
     axum::Json(serde_json::json!({ "items": items })).into_response()
 }
 
+/// Most keys one status request may ask about (a widget holds a handful; the server holds 16).
+const MAX_STATUS_KEYS: usize = 32;
+
+/// Milliseconds since the shell under `key` last wrote anything, or `None` when no shell runs there.
+fn output_age_ms(key: &str) -> Option<u64> {
+    let session = SESSIONS.lock().ok().and_then(|map| map.get(key).cloned())?;
+    let age = session.shared.lock().ok()?.last_output.elapsed();
+    Some(u64::try_from(age.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[derive(Deserialize)]
+pub struct StatusQuery {
+    /// Comma-separated session keys.
+    keys: Option<String>,
+}
+
+/// GET /api/v1/terminal/session-status?keys=a,b
+///
+/// For each key asked: whether a shell runs under it and how long ago it last wrote. Nothing is
+/// guessed here about what that means: the client decides what counts as "working".
+pub async fn sessions_status(Query(query): Query<StatusQuery>) -> Response {
+    let raw = query.keys.unwrap_or_default();
+    let keys: Vec<&str> = raw.split(',').map(str::trim).filter(|k| !k.is_empty()).collect();
+    if keys.len() > MAX_STATUS_KEYS || keys.iter().any(|k| !valid_key(k)) {
+        return (StatusCode::BAD_REQUEST, axum::Json(serde_json::json!({ "error": "invalid session keys" }))).into_response();
+    }
+    let items: Vec<serde_json::Value> = keys.iter().map(|key| {
+        let age = output_age_ms(key);
+        serde_json::json!({ "key": key, "alive": age.is_some(), "output_ago_ms": age })
+    }).collect();
+    axum::Json(serde_json::json!({ "items": items })).into_response()
+}
+
 /// Removes `session` from the registry if it is still the one registered under `key`.
 fn unregister(key: &str, session: &Arc<Session>) {
     if let Ok(mut map) = SESSIONS.lock() {
@@ -274,6 +310,7 @@ fn start_session(key: &str, working_dir: Option<PathBuf>) -> anyhow::Result<Arc<
             trimmed: false,
             client: None,
             last_activity: Instant::now(),
+            last_output: Instant::now(),
         }),
         conversations: Mutex::new(Vec::new()),
     });
@@ -304,6 +341,7 @@ async fn drive(
             Some(data) = out_rx.recv() => {
                 let Ok(mut s) = session.shared.lock() else { break };
                 s.last_activity = Instant::now();
+                s.last_output = Instant::now();
                 s.replay.extend(&data);
                 if s.replay.len() > REPLAY_BYTES {
                     let excess = s.replay.len() - REPLAY_BYTES;
@@ -675,10 +713,30 @@ pub(crate) mod tests {
         let session = Arc::new(Session {
             input,
             control,
-            shared: Mutex::new(Shared { replay: VecDeque::new(), trimmed: false, client: None, last_activity: Instant::now() }),
+            shared: Mutex::new(Shared {
+                replay: VecDeque::new(), trimmed: false, client: None,
+                last_activity: Instant::now(), last_output: Instant::now(),
+            }),
             conversations: Mutex::new(Vec::new()),
         });
         SESSIONS.lock().unwrap().insert(key.to_string(), session);
+    }
+
+    #[test]
+    fn a_shell_that_runs_is_alive_and_one_that_does_not_is_not() {
+        register_idle_session("status-alive");
+        assert!(output_age_ms("status-alive").is_some());
+        assert_eq!(output_age_ms("status-nobody-here"), None);
+    }
+
+    #[test]
+    fn typing_does_not_make_a_shell_look_like_it_is_working() {
+        register_idle_session("status-typing");
+        let session = SESSIONS.lock().unwrap().get("status-typing").cloned().unwrap();
+        session.shared.lock().unwrap().last_output = Instant::now() - Duration::from_secs(60);
+        session.touch(); // input from the person: activity, but not output
+        let age = output_age_ms("status-typing").unwrap();
+        assert!(age >= 60_000, "typing must not reset the output age, got {age} ms");
     }
 
     const FIRST: &str = "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5c";

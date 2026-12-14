@@ -176,6 +176,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/terminal/ws",                     get(terminal::terminal_ws_handler))
         .route("/api/v1/terminal/sessions/{key}",         axum::routing::delete(terminal::close_session))
         .route("/api/v1/terminal/sessions/{key}/conversations", get(terminal::session_conversations))
+        .route("/api/v1/terminal/session-status",         get(terminal::sessions_status))
         .route("/api/v1/terminal/sessions/{key}/attachments", post(routes::attachments::upload).layer(DefaultBodyLimit::max(attachment_limit)))
         .route("/api/v1/projects/{id}/conversations/{session}/messages", get(conversations::messages))
         .route("/api/v1/projects/{id}/conversations/{session}/messages/search", get(conversations::search_messages))
