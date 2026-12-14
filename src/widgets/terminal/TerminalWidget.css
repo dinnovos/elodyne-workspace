@@ -745,7 +745,7 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .ftab-close:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 .fv-root { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px; background: var(--bg-raised); color: var(--text-primary); font: 13px/1.55 var(--font-ui); }
-.fv-doc { max-width: 78ch; margin: 0 auto; }
+.fv-doc { max-width: 90%; margin: 0 auto; }
 .fv-plain { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--font-data, monospace); }
 .fv-image { display: flex; justify-content: center; }
 .fv-image img { max-width: 100%; height: auto; border-radius: 6px; }
