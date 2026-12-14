@@ -31,7 +31,7 @@ Elodyne is that place:
 - **Memory graph** (SurrealDB) with people, projects, modules, decisions, ideas and tasks,
   connected by typed links.
 - **Git, read-only.** Commits are imported from the project's folder and tied to people and
-  modules by file paths. Elodyne never writes into the repository.
+  modules by file paths. Elodyne never writes into the repository on its own: only when you save a file by hand in its editor (planned).
 - **A review inbox.** What an agent is unsure about waits for one click instead of being
   guessed into the map.
 - **Agents in the loop.** Claude Code gets the project context when a session starts and can

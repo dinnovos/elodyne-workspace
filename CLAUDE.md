@@ -11,7 +11,9 @@ decisions, people, modules and changes connect. Agents (Claude Code, through MCP
 read and write that memory; the user should not have to maintain it by hand.
 
 It does not replace the project's files or the team's way of working: it indexes them and
-points back to them. Elodyne never writes into a project's repository: Claude Code is
+points back to them. Elodyne never writes into a project's files on its own: it writes only when
+the person saves a file by hand in an editor (a file that already exists, inside the project's
+folders, never in the background, never for an agent; see "Folders (roots)"). Claude Code is
 connected once for the whole machine (MCP, a SessionStart hook and skills in the user's own
 Claude Code config); it only removes the hooks older versions left in a project.
 
@@ -280,7 +282,11 @@ Adding or changing a tool:
 - **Commits** live in `activity_event`; their author is computed from the email. Links from an
   entity to a commit are optional (`commit:<sha>` refs).
 - **Folders (roots)** live on the project; code only in the primary root. Elodyne never writes
-  into the primary root. It writes into a `documents` root in one case only: the person drops a
+  into the primary root on its own. Planned, not built yet: the person may edit and save a file
+  of the project by hand in an editor (manual save only, an existing text file inside the
+  project's folders, refused if it changed on disk since it was opened, written whole or not at
+  all, never autosaved and never for an agent); the list of editable types starts at `.md`,
+  `.markdown` and `.txt` and only grows. Until that exists, it writes into a `documents` root in one case only: the person drops a
   text file (`.md`, `.markdown`, `.txt`) on the Sources widget and it is copied there
   (`sources.rs`; a folder that, links followed, is inside a git repository or inside the primary root is refused). That write is never in the background, never overwrites or deletes anything
   (a taken name gets `-2`, `-3`…, created exclusively), keeps the file to one name made by the
