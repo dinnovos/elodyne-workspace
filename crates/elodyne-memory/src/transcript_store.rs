@@ -233,6 +233,34 @@ impl TranscriptStore {
         Ok(rows.into_iter().map(Into::into).collect())
     }
 
+    /// Every entry of actions (one line per file Claude touched) of a conversation, in order. Read in
+    /// pieces like `search`: one conversation is small enough, and only the actions are brought up.
+    pub async fn actions(&self, user_id: &str, project_id: &str, session_id: &str) -> Result<Vec<TranscriptMessage>, MemoryError> {
+        let Some(state) = self.state(user_id, project_id, session_id).await? else { return Ok(Vec::new()) };
+        let mut found = Vec::new();
+        let mut from = 0;
+        while from < state.next_seq {
+            let to = from + SEARCH_SCAN_ROWS;
+            let mut res = self.db
+                .query(
+                    "SELECT seq, uid, role, kind, text, at, cut FROM transcript_message
+                     WHERE user_id = $uid AND project_id = $pid AND session_id = $sid AND kind = 'action' AND seq >= $from AND seq < $to
+                     ORDER BY seq ASC",
+                )
+                .bind(("uid", user_id.to_string()))
+                .bind(("pid", project_id.to_string()))
+                .bind(("sid", session_id.to_string()))
+                .bind(("from", from))
+                .bind(("to", to))
+                .await
+                .map_err(|e| storage("read transcript actions", e))?;
+            let rows: Vec<MessageRow> = res.take(0).map_err(|e| storage("read transcript actions", e))?;
+            found.extend(rows.into_iter().map(TranscriptMessage::from));
+            from = to;
+        }
+        Ok(found)
+    }
+
     /// Messages (not actions or marks) that have every word of `query`, ignoring case and accents:
     /// the most repeated first, then the newest. The messages of one conversation are read in
     /// pieces and compared here: a search index would make storing a long conversation many times
@@ -369,6 +397,22 @@ mod tests {
         assert_eq!(accents.iter().map(|m| m.uid.as_str()).collect::<Vec<_>>(), ["b"]);
         assert!(s.search(UID, PID, SID, "   ", 10).await.unwrap().is_empty());
         assert!(s.search(UID, PID, SID, &"x".repeat(MAX_TRANSCRIPT_QUERY_CHARS + 1), 10).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn actions_brings_up_only_the_actions_of_that_conversation_in_order() {
+        let (_dir, s) = store().await;
+        let many: Vec<_> = (0..SEARCH_SCAN_ROWS + 5)
+            .map(|i| if i % 2 == 0 { msg(&format!("m{i}"), "user", KIND_MESSAGE, "texto") } else { msg(&format!("a{i}"), "assistant", KIND_ACTION, &format!("Read · f{i}.md")) })
+            .collect();
+        s.append(UID, PID, SID, &many, 1, 1).await.unwrap();
+        s.append(UID, PID, "otra", &[msg("x", "assistant", KIND_ACTION, "Read · ajena.md")], 1, 1).await.unwrap();
+        let found = s.actions(UID, PID, SID).await.unwrap();
+        assert_eq!(found.len(), (SEARCH_SCAN_ROWS as usize + 5) / 2, "every action, across more than one piece");
+        assert!(found.iter().all(|m| m.kind == KIND_ACTION && m.text != "Read · ajena.md"));
+        assert!(found.windows(2).all(|w| w[0].seq < w[1].seq));
+        assert!(s.actions("other", PID, SID).await.unwrap().is_empty(), "another user sees nothing");
+        assert!(s.actions(UID, PID, "no-hay").await.unwrap().is_empty());
     }
 
     #[tokio::test]

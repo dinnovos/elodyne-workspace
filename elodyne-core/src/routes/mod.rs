@@ -6,6 +6,7 @@ pub mod reviews;
 pub mod claude_integration;
 pub mod conversations;
 pub mod entities;
+pub mod files;
 pub mod graph;
 pub mod history;
 pub mod hooks;

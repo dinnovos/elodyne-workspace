@@ -613,7 +613,7 @@ pub struct SearchQuery {
 }
 
 /// The conversation's file and its project's folder, or the answer to give when it is not one.
-async fn conversation_file(state: &AppState, project_id: &str, session_id: &str) -> Result<(PathBuf, String), Response> {
+pub(crate) async fn conversation_file(state: &AppState, project_id: &str, session_id: &str) -> Result<(PathBuf, String), Response> {
     if !is_uuid(session_id) {
         return Err(json_error(StatusCode::BAD_REQUEST, "a conversation id is a UUID"));
     }
@@ -638,7 +638,7 @@ fn internal(context: &str, e: &dyn std::fmt::Display) -> Response {
 }
 
 /// Starts bringing the copy up to date when the file has something new, and waits a moment for it.
-async fn refresh_copy(state: &AppState, project_id: &str, project_path: &str, session: &str, path: &Path) {
+pub(crate) async fn refresh_copy(state: &AppState, project_id: &str, project_path: &str, session: &str, path: &Path) {
     let Ok(meta) = tokio::fs::symlink_metadata(path).await else { return };
     if !meta.is_file() {
         return;

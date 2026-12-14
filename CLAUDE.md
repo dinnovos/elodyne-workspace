@@ -42,6 +42,7 @@ D:\proyectos\dinnovos\elodyne\          ← THIS repo
 │       ├── history.rs                  ← History widget: timeline, thread, connections
 │       ├── graph.rs                    ← Relations graph: an entity's neighbourhood (nodes + edges)
 │       ├── conversations.rs            ← Conversations widget: the project's Claude Code sessions (files read-only; each gets an entity)
+│       ├── files.rs                    ← Agente viewer: read a file of the project's folders; files a conversation touched
 │       ├── sources.rs                  ← Sources: copy a dropped text file into a documents folder, list sources, link a document to a conversation (`used_in`)
 │       ├── mcp.rs                      ← The twelve MCP tools
 │       └── mcp_http.rs                 ← MCP endpoint (POST /mcp)
@@ -431,6 +432,7 @@ Adding a new widget type requires:
   but never start a file or a program; the path is one argument to the explorer, never through a shell.
   It does not check that the folder belongs to a project, so a script already running in the window could
   make it open any folder (it only opens a window)
+- `GET /api/v1/projects/{id}/files?root=&path=` (`routes/files.rs`, rules in `project_files.rs`) reads a file for the Agente widget's viewer, read only: the request names one of the project's folders by id and a path *inside* it, never a path of the machine (absolute, `..`, drive, network, Windows device name and NTFS stream are refused before opening; the real file, links followed, must still be inside the folder). Only `.md`, `.markdown`, `.txt`, PNG/JPEG/GIF/WebP and PDF, each checked by its content (no SVG), up to `ELODYNE_MAX_FILE_BYTES` (10 MiB), sent with `nosniff`, `no-store` and a sandboxing CSP. `GET …/conversations/{session}/touched-files` lists what a conversation read, edited or created from the actions of Elodyne's copy (a path outside the folders is dropped; `Write` without an earlier touch counts as created)
 - Error answers never carry the database's own message (`Storage` errors say "internal error" and
   go to the log)
 - If this ever becomes network-accessible, add auth to all endpoints

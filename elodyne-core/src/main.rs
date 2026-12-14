@@ -28,13 +28,14 @@ mod attachments;
 mod git_reader;
 mod local_only;
 mod message_images;
+mod project_files;
 mod routes;
 mod skills;
 mod sources;
 mod state;
 mod transcripts;
 
-use routes::{activity, admin, reviews, canvas, claude_integration, conversations, entities, graph, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
+use routes::{activity, admin, reviews, canvas, claude_integration, conversations, entities, files, graph, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
 use state::AppState;
 
 /// How often the files kept for the terminals are checked against their age and total size.
@@ -99,6 +100,7 @@ async fn main() -> anyhow::Result<()> {
         users: users_store,
         attachments: attachments::Attachments::from_env(std::path::Path::new(&db_path)),
         sources: sources::Sources::from_env(),
+        project_files: project_files::ProjectFiles::from_env(),
         user_id,
         canvas_channel: canvas::new_canvas_channel(),
         tool_semaphore: Arc::new(Semaphore::new(8)),
@@ -181,6 +183,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/projects/{id}/conversations/{session}/messages", get(conversations::messages))
         .route("/api/v1/projects/{id}/conversations/{session}/messages/search", get(conversations::search_messages))
         .route("/api/v1/projects/{id}/conversations/{session}/messages/{seq}/images/{n}", get(conversations::message_image))
+        .route("/api/v1/projects/{id}/files", get(files::read_file))
+        .route("/api/v1/projects/{id}/conversations/{session}/touched-files", get(files::touched_files))
         // MCP endpoint for agents (Streamable HTTP)
         .route("/mcp", post(mcp_http::post).get(mcp_http::not_allowed).delete(mcp_http::not_allowed)
             .layer(DefaultBodyLimit::max(256 * 1024)))

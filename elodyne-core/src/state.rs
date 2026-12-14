@@ -35,6 +35,8 @@ pub struct AppState {
     pub attachments:         crate::attachments::Attachments,
     /// The checks and the copy of text files dropped into a project's documents folder.
     pub sources:             crate::sources::Sources,
+    /// Reading a file of a project's folders for the viewer.
+    pub project_files:       crate::project_files::ProjectFiles,
     pub user_id:             String,
     pub canvas_channel:      CanvasChannel,
     /// Limits concurrent MCP tool calls to avoid overloading the DB.
@@ -66,6 +68,7 @@ impl AppState {
                 dir.join("attachments"), 1024 * 1024, std::time::Duration::from_secs(86_400),
             ),
             sources: crate::sources::Sources::new(1024 * 1024),
+            project_files: crate::project_files::ProjectFiles::new(1024 * 1024),
             db,
             git_import_lock: Arc::new(Mutex::new(())),
             user_id: "u".to_string(),
