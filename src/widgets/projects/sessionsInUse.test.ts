@@ -20,6 +20,20 @@ describe("sessionsInUse", () => {
     expect(found.get(SESSION)).toEqual({ canvasId: "c2", canvasLabel: "Albi", widgetId: "t1" });
   });
 
+  it("finds a conversation continued by one of several sessions of an Agente widget", () => {
+    const found = sessionsInUse([
+      canvas("c2", "Albi", [widget("t1", "terminal", { sessions: [{ key: "t1" }, { key: "t1_ab12cd34", resume: { id: SESSION, fork: false } }] })]),
+    ]);
+    expect(found.get(SESSION)).toEqual({ canvasId: "c2", canvasLabel: "Albi", widgetId: "t1" });
+  });
+
+  it("does not count a session that continues a conversation as a copy", () => {
+    const found = sessionsInUse([
+      canvas("c2", "Albi", [widget("t1", "terminal", { sessions: [{ key: "t1_ab12cd34", resume: { id: SESSION, fork: true } }] })]),
+    ]);
+    expect(found.size).toBe(0);
+  });
+
   it("ignores plain terminals and other widgets that happen to carry the same key", () => {
     const found = sessionsInUse([
       canvas("c1", "Principal", [widget("t1", "terminal"), widget("n1", "note", { resumeSessionId: SESSION })]),

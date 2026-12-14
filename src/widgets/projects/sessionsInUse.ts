@@ -7,6 +7,7 @@
 
 import type { CanvasTab } from "../../canvas/layout/types";
 import { resumeFrom } from "../terminal/useTerminal";
+import { readSessions } from "../terminal/sessionModel";
 
 export interface SessionInUse {
   canvasId: string;
@@ -19,9 +20,13 @@ export function sessionsInUse(canvases: CanvasTab[]): Map<string, SessionInUse> 
   for (const canvas of canvases) {
     for (const widget of canvas.widgets) {
       if (widget.type !== "terminal") continue;
-      const resume = resumeFrom(widget.config);
-      if (resume && !resume.fork && !found.has(resume.id)) {
-        found.set(resume.id, { canvasId: canvas.id, canvasLabel: canvas.label, widgetId: widget.id });
+      // An Agente widget holds several sessions; the one under the widget's own id may carry the
+      // conversation in the config's top-level keys (how a widget opened to resume one is saved).
+      for (const session of readSessions(widget.id, widget.config).sessions) {
+        const resume = session.resume ?? (session.key === widget.id ? resumeFrom(widget.config) : null);
+        if (resume && !resume.fork && !found.has(resume.id)) {
+          found.set(resume.id, { canvasId: canvas.id, canvasLabel: canvas.label, widgetId: widget.id });
+        }
       }
     }
   }

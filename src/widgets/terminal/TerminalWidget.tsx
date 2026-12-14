@@ -14,7 +14,13 @@ import { MemoryPicker } from "./MemoryPicker";
 import { ConversationPanel } from "./ConversationPanel";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { registerCloseGuard } from "./closeGuards";
-import { closingNote, savedNotice, summarize } from "./savedSummary";
+import { SessionsRail } from "./SessionsRail";
+import type { SessionReport } from "./SessionRow";
+import { addSession, readSessions, removeSession, renameSession, selectSession, MAX_LIVE_SESSIONS } from "./sessionModel";
+import { closingNoteOfSessions } from "./sessionsClosing";
+import { endTerminalSession } from "./sessions";
+import { useSessionStatus } from "./useSessionStatus";
+import { savedNotice, summarize } from "./savedSummary";
 import { useNewSaved } from "./useNewSaved";
 import { useTerminalConversation } from "./useTerminalConversation";
 import { useAttachments } from "./useAttachments";
@@ -47,6 +53,7 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
   const containerRef = useRef<HTMLDivElement>(null);
   const bodyRef      = useRef<HTMLDivElement>(null);
   const addWidget    = useDesktopStore(s => s.addWidget);
+  const updateConfig = useDesktopStore(s => s.updateConfig);
   // On a project desktop the shell opens in the project's folder; a terminal opened from the
   // "Proyectos" widget carries its own project, whatever desktop it sits on.
   const desktopProjectId = useDesktopProjectId();
@@ -59,8 +66,16 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
     [addWidget],
   );
 
+  // An Agente widget holds several shells, one on screen at a time; each lives on the server under
+  // its own key. The plain Terminal has the one under the widget's id.
+  const view = useMemo(() => readSessions(id, config), [id, config]);
+  const activeSession = view.sessions.find(s => s.key === view.active) ?? view.sessions[0];
+  const sessionKey = plain ? id : activeSession.key;
+  // A widget opened to continue a conversation keeps it in the config's top-level keys, for its first shell.
+  const resume = plain || sessionKey === id ? (activeSession.resume ?? resumeFrom(config)) : (activeSession.resume ?? null);
+
   const { status, title, selectedText, selectionAnchor, dragState, clearSelection, reconnect, typeText } =
-    useTerminal(containerRef, onDrop, id, projectId, resumeFrom(config));
+    useTerminal(containerRef, onDrop, sessionKey, projectId, resume);
   // A saved item dragged from the side panel onto the terminal, or typed there by a button.
   const entityDrag = useEntityDrag(containerRef);
   const retake = useMemo<Retake>(
@@ -74,8 +89,8 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
   // Other widgets (History) can type at this prompt while it is on screen.
   useEffect(() => (plain ? undefined : registerTerminalTyper(id, typeText)), [id, typeText, plain]);
   const projectFolder = useProjectFolder(projectId);
-  const attachments = useAttachments(id, containerRef, typeText, status === "connected");
-  const conversation = useTerminalConversation(id, !plain);
+  const attachments = useAttachments(sessionKey, containerRef, typeText, status === "connected");
+  const conversation = useTerminalConversation(sessionKey, !plain);
   // Open by default once there is a conversation to show; a choice of the person wins afterwards.
   const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
   const panelOpen = conversation !== null && (panelChoice ?? true);
@@ -86,10 +101,35 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
   const saved = useConversationItems(conversation?.entity_id ?? null, true);
   const summary = useMemo(() => summarize(saved.items ?? [], e => e.status), [saved.items]);
   const news = useNewSaved(saved.items, conversation?.entity_id ?? null);
-  useEffect(() => (plain ? undefined : registerCloseGuard(id, () => closingNote(summary))), [id, summary, plain]);
+  const keys = useMemo(() => view.sessions.map(s => s.key), [view.sessions]);
+  const statuses = useSessionStatus(keys, !plain);
+  const [reports, setReports] = useState<Record<string, SessionReport>>({});
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  // Closing the widget ends every shell it holds, so it asks about all of them.
+  useEffect(() => {
+    if (plain) return undefined;
+    return registerCloseGuard(id, () => {
+      const running = keys.filter(k => statuses[k]?.alive || (k === sessionKey && status === "connected")).length;
+      const summaries = keys.flatMap(k => (reports[k] ? [reports[k].summary] : []));
+      return closingNoteOfSessions(summaries.length > 0 ? summaries : [summary], running);
+    });
+  }, [id, plain, keys, statuses, reports, sessionKey, status, summary]);
+
+  const change = useCallback((patch: Record<string, unknown>) => { setSessionNotice(null); updateConfig(id, patch); }, [id, updateConfig]);
+  const openSession = useCallback((resumeWith?: { id: string; fork: boolean }) => {
+    const added = addSession(id, config, resumeWith ? { resume: resumeWith } : {});
+    if (added.ok) change(added.patch);
+    else setSessionNotice(`Máximo ${MAX_LIVE_SESSIONS} sesiones en un widget: cierra una para abrir otra.`);
+  }, [id, config, change]);
+  const closeSession = useCallback((key: string) => {
+    const removed = removeSession(id, config, key);
+    if (!removed.ok) return;
+    change(removed.patch);
+    endTerminalSession(key);
+  }, [id, config, change]);
 
   return (
-    <div className="tw-root" ref={attachments.rootRef} {...{ [TERMINAL_KEY_ATTRIBUTE]: id }}>
+    <div className="tw-root" ref={attachments.rootRef} {...{ [TERMINAL_KEY_ATTRIBUTE]: sessionKey }}>
       {/* Header bar */}
       <div className="tw-header">
         <span className={`tw-status-dot tw-status-dot--${status}`} />
@@ -168,7 +208,29 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
         </div>
       )}
 
+      {sessionNotice && (
+        <div className="tw-notice tw-notice--error" role="alert">
+          <span>{sessionNotice}</span>
+          <button type="button" aria-label="Cerrar aviso" onClick={() => setSessionNotice(null)}>×</button>
+        </div>
+      )}
+
       <div className="tw-body" ref={bodyRef}>
+        {!plain && (
+          <SessionsRail
+            sessions={view.sessions}
+            active={view.active}
+            projectId={projectId}
+            connection={status}
+            statuses={statuses}
+            onSelect={key => { const patch = selectSession(id, config, key); if (patch) change(patch); }}
+            onNew={() => openSession()}
+            onResume={(conversationId, fork) => openSession({ id: conversationId, fork })}
+            onRename={(key, name) => { const patch = renameSession(id, config, key, name); if (patch) change(patch); }}
+            onClose={closeSession}
+            onReports={setReports}
+          />
+        )}
         {/* xterm.js mount point */}
         <div
           className={`tw-terminal${dragState.active ? " tw-terminal--dragging" : ""}${entityDrag.drag ? " tw-terminal--retake" : ""}${entityDrag.drag?.over ? " tw-terminal--retake-over" : ""}`}
