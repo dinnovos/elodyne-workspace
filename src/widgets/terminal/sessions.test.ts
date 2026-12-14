@@ -27,4 +27,17 @@ describe("ending the shells of closed widgets", () => {
       "/api/v1/terminal/sessions/s",
     ]);
   });
+
+  it("ends every session an agent widget holds, not only the one on screen", () => {
+    const withThree: WidgetRecord = {
+      ...record("w", "terminal"),
+      config: { sessions: [{ key: "w" }, { key: "w_aaaa1111" }, { key: "w_bbbb2222" }], activeSession: "w_aaaa1111" },
+    };
+    endTerminalSessions([withThree]);
+    expect(del.mock.calls.map(c => c[0])).toEqual([
+      "/api/v1/terminal/sessions/w",
+      "/api/v1/terminal/sessions/w_aaaa1111",
+      "/api/v1/terminal/sessions/w_bbbb2222",
+    ]);
+  });
 });
