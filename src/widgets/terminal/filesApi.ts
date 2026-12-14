@@ -1,26 +1,29 @@
-// The project's files over the sidecar's REST: what a conversation touched, and a file's bytes.
+// The project's files over the sidecar's REST: one folder of the tree, and a file's bytes.
 
 import { apiGet, apiGetBlob } from "../../lib/api/client";
 
-/** The strongest thing the conversation did to a file. */
-export type FileChange = "read" | "edited" | "created";
-
-export interface TouchedFile {
-  /** The id of the project folder the file is in. */
-  root: string;
-  /** Where it is inside that folder, with `/`. */
-  path: string;
-  change: FileChange;
-  /** It is still there. */
-  exists: boolean;
+/** One child of a folder, as the explorer shows it. */
+export interface TreeEntry {
+  name: string;
+  kind: "dir" | "file";
+  /** Bytes; 0 for a folder. */
+  size: number;
   /** The viewer can show its type. */
   viewable: boolean;
+  /** The manual save accepts its type. */
+  editable: boolean;
 }
 
-export function fetchTouchedFiles(projectId: string, session: string): Promise<TouchedFile[]> {
-  return apiGet<{ items: TouchedFile[] }>(
-    `/api/v1/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(session)}/touched-files`,
-  ).then(answer => answer.items);
+export interface TreeListing {
+  entries: TreeEntry[];
+  /** There were more entries than were listed. */
+  truncated: boolean;
+}
+
+/** The direct children of `path` inside the project folder `root` (`""` is the folder itself). */
+export function fetchTree(projectId: string, root: string, path: string): Promise<TreeListing> {
+  const query = new URLSearchParams({ root, path });
+  return apiGet<TreeListing>(`/api/v1/projects/${encodeURIComponent(projectId)}/tree?${query.toString()}`);
 }
 
 /** A file of one of the project's folders. A fetch, not a link: it carries the app's origin like every other call. */

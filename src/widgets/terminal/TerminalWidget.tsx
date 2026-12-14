@@ -15,7 +15,6 @@ import { MemoryPicker } from "./MemoryPicker";
 import { ConversationPanel } from "./ConversationPanel";
 import { FileTabs } from "./FileTabs";
 import { FileViewer } from "./FileViewer";
-import type { TouchedFile } from "./filesApi";
 import { closeFile, fileKey, MAX_OPEN_FILES, openFile, TERMINAL_TAB, type FileRef } from "./openFiles";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { registerCloseGuard } from "./closeGuards";
@@ -135,7 +134,7 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
     if (added.ok) change(added.patch);
     else setSessionNotice(`Máximo ${MAX_LIVE_SESSIONS} sesiones en un widget: cierra una para abrir otra.`);
   }, [id, config, change]);
-  const showFile = useCallback((file: TouchedFile) => {
+  const showFile = useCallback((file: FileRef) => {
     const opened = openFile(openFiles, file);
     if (!opened.ok) { setSessionNotice(`Máximo ${MAX_OPEN_FILES} archivos abiertos: cierra uno para abrir otro.`); return; }
     setSessionNotice(null);

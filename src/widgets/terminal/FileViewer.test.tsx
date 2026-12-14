@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./filesApi", () => ({ fetchTouchedFiles: vi.fn(), fetchProjectFile: vi.fn() }));
+vi.mock("./filesApi", () => ({ fetchTree: vi.fn(), fetchProjectFile: vi.fn() }));
 
 import { HttpError } from "../../lib/api/client";
 import { flush } from "../history/testing";

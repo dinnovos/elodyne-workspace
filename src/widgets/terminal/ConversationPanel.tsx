@@ -12,8 +12,8 @@ import { summarize } from "./savedSummary";
 import { SavedCards } from "./SavedCards";
 import { ConversationReader } from "./ConversationReader";
 import { DocumentsTab } from "./DocumentsTab";
-import { FilesTab } from "./FilesTab";
-import type { TouchedFile } from "./filesApi";
+import { ExplorerTab } from "./ExplorerTab";
+import type { FileRef } from "./openFiles";
 import { EntityModal } from "./EntityModal";
 import { ItemToast } from "./ItemToast";
 import { RelationsTab, type GraphFocus } from "./RelationsTab";
@@ -48,8 +48,8 @@ const FILLING_TABS: ReadonlySet<Tab> = new Set(["conversation", "graph"]);
 
 export function ConversationPanel({ conversation, projectId, width, retake, saved: shared, onOpenFile }: {
   conversation: TerminalConversation; projectId: string | null; width: number; retake?: Retake;
-  /** Opens a file the conversation touched as a tab over the terminal; without it the files tab is not offered. */
-  onOpenFile?: (file: TouchedFile) => void;
+  /** Opens a file of the project as a tab over the terminal; without it the files tab is not offered. */
+  onOpenFile?: (file: FileRef) => void;
   /** The saved items, when the terminal already reads them (it counts them and tells what is new); otherwise read here. */
   saved?: SavedItems;
 }) {
@@ -178,7 +178,7 @@ export function ConversationPanel({ conversation, projectId, width, retake, save
           <RelationsTab conversationId={conversation.entity_id} projectId={projectId} actions={actions} focus={graphFocus} />
         )}
         {shown === "documents" && projectId && <DocumentsTab projectId={projectId} conversationId={conversation.entity_id} retake={retake} />}
-        {shown === "files" && projectId && onOpenFile && <FilesTab projectId={projectId} session={conversation.session_id} onOpen={onOpenFile} />}
+        {shown === "files" && projectId && onOpenFile && <ExplorerTab projectId={projectId} onOpen={onOpenFile} />}
       </div>
       {actions.toast && <ItemToast toast={actions.toast} dismiss={actions.dismiss} />}
       {opened && (

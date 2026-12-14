@@ -6,7 +6,8 @@ vi.mock("../history/api", async importOriginal => {
   return { ...real, fetchConnections: vi.fn() };
 });
 
-vi.mock("./filesApi", () => ({ fetchTouchedFiles: vi.fn().mockResolvedValue([{ root: "main", path: "docs/plan.md", change: "created", exists: true, viewable: true }]), fetchProjectFile: vi.fn() }));
+vi.mock("./filesApi", () => ({ fetchTree: vi.fn().mockResolvedValue({ entries: [{ name: "plan.md", kind: "file", size: 1, viewable: true, editable: true }], truncated: false }), fetchProjectFile: vi.fn() }));
+vi.mock("../sources/api", () => ({ fetchProject: vi.fn().mockResolvedValue({ id: "p1", roots: [{ id: "main", path: "d:/albi", label: "albi", role: "primary", index_documents: false, exclude: [] }] }) }));
 
 vi.mock("./transcriptApi", async importOriginal => {
   const real = await importOriginal<typeof import("./transcriptApi")>();
@@ -192,14 +193,15 @@ describe("the files tab of the side panel", () => {
     fetchConnections.mockResolvedValue({ entity: entity("entity:a", "x", null), truncated: false, connections: [] });
   });
 
-  it("lists what the conversation touched and opens a file through the terminal's tabs", async () => {
+  it("shows the project's files as a tree and opens a file through the terminal's tabs", async () => {
     const onOpenFile = vi.fn();
     render(<ConversationPanel width={360} projectId="p1" conversation={conversation} onOpenFile={onOpenFile} />);
     await flush();
     fireEvent.click(screen.getByRole("tab", { name: "Archivos" }));
-    await flush();
-    fireEvent.click(screen.getByRole("button", { name: "Creado: docs/plan.md" }));
-    expect(onOpenFile).toHaveBeenCalledWith(expect.objectContaining({ path: "docs/plan.md" }));
+    // The folders are read, then the primary one, then each item's data: several promise steps.
+    for (let round = 0; round < 6; round++) await flush();
+    fireEvent.click(screen.getByRole("treeitem", { name: "plan.md" }));
+    expect(onOpenFile).toHaveBeenCalledWith({ root: "main", path: "plan.md" });
     vi.useRealTimers();
   });
 

@@ -16,6 +16,8 @@
     "reset:force": "powershell -ExecutionPolicy Bypass -File scripts/reset.ps1 -Force"
   },
   "dependencies": {
+    "@headless-tree/core": "^1.8.1",
+    "@headless-tree/react": "^1.8.1",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.7.0",
     "@types/three": "^0.184.0",
