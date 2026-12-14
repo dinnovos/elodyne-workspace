@@ -6,7 +6,7 @@ import { OnboardingWizard } from "./components/OnboardingWizard";
 import { useDesktopStore } from "./canvas/layout/store";
 import { loadLayout, clearLayout } from "./canvas/layout/persistence";
 import { registry } from "./canvas/registry/registry";
-import { lookupUser } from "./lib/api/users";
+import { lookupUserWaiting } from "./lib/api/users";
 import { ServerDown } from "./components/ServerDown";
 
 import "./widgets/index";
@@ -33,7 +33,7 @@ export default function App() {
 
     Promise.all([
       loadLayout().catch(() => null),
-      lookupUser(),
+      lookupUserWaiting(),
     ]).then(async ([layout, lookup]) => {
       // No answer from the server is NOT a fresh install: the wizard would create a second
       // project and person in a database that already has them once the server comes back.

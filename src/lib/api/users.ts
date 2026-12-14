@@ -38,6 +38,24 @@ export async function lookupUser(): Promise<UserLookup> {
   return { state: "found", user: await res.json() as User };
 }
 
+/** How long the app waits for a server that is still starting before it says it is down. */
+export const SERVER_WAIT_MS = import.meta.env.DEV ? 3_000 : 20_000;
+const SERVER_RETRY_EVERY_MS = 500;
+
+/**
+ * `lookupUser` that keeps asking while the server does not answer: the desktop app launches its
+ * server at the same time as the window, and the server needs a moment to open the database.
+ * Only a server that stays silent for `waitMs` counts as unreachable.
+ */
+export async function lookupUserWaiting(waitMs: number = SERVER_WAIT_MS): Promise<UserLookup> {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const lookup = await lookupUser();
+    if (lookup.state !== "unreachable" || Date.now() >= deadline) return lookup;
+    await new Promise<void>((resolve) => setTimeout(resolve, SERVER_RETRY_EVERY_MS));
+  }
+}
+
 export async function createUser(payload: CreateUserPayload): Promise<User> {
   return apiPost<User>("/api/v1/user", payload);
 }
