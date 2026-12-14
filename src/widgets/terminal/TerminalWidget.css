@@ -691,3 +691,13 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .sr-link { padding: 0; border: 0; background: none; color: var(--text-primary); font: inherit; text-decoration: underline; cursor: pointer; }
 .sr-foot { padding-top: 6px; border-top: 1px solid var(--border-default); font-size: 11px; color: var(--text-secondary); }
 @media (prefers-reduced-motion: reduce) { .sr-dot--working, .sr-dot--starting { animation: none; } }
+
+/* ── Header with the session's name, thin status bar at the bottom ──────────── */
+
+.tw-session-name { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px var(--font-ui); color: var(--text-primary); }
+.tw-branch { flex-shrink: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--border-default); border-radius: 999px; font: 11px var(--font-mono, monospace); color: var(--text-secondary); }
+.tw-spacer { flex: 1; }
+.tw-statusbar { display: flex; align-items: center; gap: 6px; flex-shrink: 0; height: 22px; padding: 0 10px; border-top: 1px solid var(--border-default); background: var(--glass-active-bg, var(--bg-surface)); font-size: 11px; color: var(--text-secondary); }
+.tw-statusbar .tw-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-statusbar .tw-status-label { flex: 0 0 auto; }
+.tw-statusbar .tw-reconnect-btn { margin-left: auto; }

@@ -15,7 +15,8 @@ import { ConversationPanel } from "./ConversationPanel";
 import { useConversationItems } from "../conversations/useConversationItems";
 import { registerCloseGuard } from "./closeGuards";
 import { SessionsRail } from "./SessionsRail";
-import type { SessionReport } from "./SessionRow";
+import { UNTITLED_SESSION, type SessionReport } from "./SessionRow";
+import { useConversations } from "../conversations/useConversations";
 import { addSession, readSessions, removeSession, renameSession, selectSession, MAX_LIVE_SESSIONS } from "./sessionModel";
 import { closingNoteOfSessions } from "./sessionsClosing";
 import { endTerminalSession } from "./sessions";
@@ -101,6 +102,10 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
   const saved = useConversationItems(conversation?.entity_id ?? null, true);
   const summary = useMemo(() => summarize(saved.items ?? [], e => e.status), [saved.items]);
   const news = useNewSaved(saved.items, conversation?.entity_id ?? null);
+  // Read once here: the list shows the earlier conversations and the header the branch of this one.
+  const conversations = useConversations(plain ? null : projectId);
+  const branch = conversation ? conversations.items.find(c => c.id === conversation.session_id)?.git_branch ?? null : null;
+  const sessionName = activeSession.name ?? conversation?.title ?? UNTITLED_SESSION;
   const keys = useMemo(() => view.sessions.map(s => s.key), [view.sessions]);
   const statuses = useSessionStatus(keys, !plain);
   const [reports, setReports] = useState<Record<string, SessionReport>>({});
@@ -132,12 +137,10 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
     <div className="tw-root" ref={attachments.rootRef} {...{ [TERMINAL_KEY_ATTRIBUTE]: sessionKey }}>
       {/* Header bar */}
       <div className="tw-header">
-        <span className={`tw-status-dot tw-status-dot--${status}`} />
-        <span className="tw-status-label">{STATUS_LABEL[status]}</span>
-        {title && status === "connected" && (
-          <span className="tw-title" title={title}>{title}</span>
-        )}
+        {!plain && <span className="tw-session-name" title={sessionName}>{sessionName}</span>}
         {projectFolder && <FolderPath path={projectFolder} className="fp--header" />}
+        {branch && <span className="tw-branch" title="Rama de git de la conversación">{branch}</span>}
+        <span className="tw-spacer" />
         {conversation && (
           <button
             type="button"
@@ -173,11 +176,6 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
             onClick={() => void attachments.pickFiles()}
           >
             <Paperclip size={14} aria-hidden="true" />
-          </button>
-        )}
-        {(status === "exited" || status === "error") && (
-          <button className="tw-reconnect-btn" onClick={reconnect}>
-            Reconectar
           </button>
         )}
       </div>
@@ -221,6 +219,7 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
             sessions={view.sessions}
             active={view.active}
             projectId={projectId}
+            conversations={conversations}
             connection={status}
             statuses={statuses}
             onSelect={key => { const patch = selectSession(id, config, key); if (patch) change(patch); }}
@@ -251,6 +250,15 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
             />
             <ConversationPanel conversation={conversation} projectId={projectId} width={resizer.width} retake={retake} saved={saved} />
           </>
+        )}
+      </div>
+
+      <div className="tw-statusbar">
+        <span className={`tw-status-dot tw-status-dot--${status}`} aria-hidden="true" />
+        <span className="tw-status-label" role="status">{STATUS_LABEL[status]}</span>
+        {title && status === "connected" && <span className="tw-title" title={title}>{title}</span>}
+        {(status === "exited" || status === "error") && (
+          <button className="tw-reconnect-btn" onClick={reconnect}>Reconectar</button>
         )}
       </div>
 

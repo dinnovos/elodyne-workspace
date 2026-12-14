@@ -11,6 +11,7 @@ import { apiGet } from "../../lib/api/client";
 import { confirm } from "../../hooks/useConfirm";
 import { flush } from "../history/testing";
 import { SessionsRail } from "./SessionsRail";
+import { useConversations } from "../conversations/useConversations";
 import { MAX_LIVE_SESSIONS, type AgentSession } from "./sessionModel";
 import type { SessionStatus } from "./sessionState";
 
@@ -55,7 +56,7 @@ const press = (key: string) => fireEvent.keyDown(field(), { key });
 
 const alive = (key: string, output_ago_ms: number | null): SessionStatus => ({ key, alive: output_ago_ms !== null, output_ago_ms });
 
-function setup(over: Partial<React.ComponentProps<typeof SessionsRail>> = {}) {
+function setup(over: Partial<Omit<React.ComponentProps<typeof SessionsRail>, "conversations">> = {}) {
   const props = {
     sessions: [{ key: "s1" }, { key: "s2", name: "Migración" }] as AgentSession[],
     active: "s1",
@@ -65,7 +66,11 @@ function setup(over: Partial<React.ComponentProps<typeof SessionsRail>> = {}) {
     onSelect: vi.fn(), onNew: vi.fn(), onResume: vi.fn(), onRename: vi.fn(), onClose: vi.fn(), onReports: vi.fn(),
     ...over,
   };
-  render(<SessionsRail {...props} />);
+  function Harness() {
+    const conversations = useConversations(props.projectId);
+    return <SessionsRail {...props} conversations={conversations} />;
+  }
+  render(<Harness />);
   return props;
 }
 

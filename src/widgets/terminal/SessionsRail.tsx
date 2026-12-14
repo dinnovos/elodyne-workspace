@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { useDesktopStore } from "../../canvas/layout/store";
 import { timeAgo } from "../history/format";
-import { useConversations } from "../conversations/useConversations";
+import type { ConversationsData } from "../conversations/useConversations";
 import type { Conversation } from "../conversations/api";
 import { sessionsInUse } from "../projects/sessionsInUse";
 import { SessionRow, UNTITLED_SESSION, type SessionReport } from "./SessionRow";
@@ -20,6 +20,8 @@ interface Props {
   sessions: AgentSession[];
   active: string;
   projectId: string | null;
+  /** The project's earlier conversations, read by the widget. */
+  conversations: ConversationsData;
   connection: StateInput["connection"];
   statuses: Record<string, SessionStatus>;
   onSelect: (key: string) => void;
@@ -34,10 +36,9 @@ function matches(text: string, query: string): boolean {
   return text.toLowerCase().includes(query.toLowerCase());
 }
 
-export function SessionsRail({ sessions, active, projectId, connection, statuses, onSelect, onNew, onResume, onRename, onClose, onReports }: Props) {
+export function SessionsRail({ sessions, active, projectId, conversations, connection, statuses, onSelect, onNew, onResume, onRename, onClose, onReports }: Props) {
   const [query, setQuery] = useState("");
   const [reports, setReports] = useState<Record<string, SessionReport>>({});
-  const conversations = useConversations(projectId);
   const canvases = useDesktopStore(s => s.canvases);
   const inUse = useMemo(() => sessionsInUse(canvases), [canvases]);
 
