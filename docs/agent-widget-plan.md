@@ -116,7 +116,7 @@ Each row is a test that renders that state and checks its text, its action and t
   - *Tests:* width clamps to its minimum and maximum; below the minimum it folds, and restoring brings back the last
     width; both sides remembered separately and a corrupt saved value is ignored; arrow keys on the focused edge;
     the terminal's size is recomputed after a drag, a fold and a restore; the small-widget rule.
-- [ ] **3. Files as tabs, read only.** A server read endpoint for `.md`, images and PDF inside the project's folders
+- [x] **3. Files as tabs, read only.** A server read endpoint for `.md`, images and PDF inside the project's folders
   only (canonical path inside a root, no link leaving it, size cap); the Markdown viewer; the "Archivos" tab fed
   from the conversation copy.
   - *Matches the sketch (Archivos):* tabs above the centre — "Terminal" first, then each open file with its icon and
@@ -148,7 +148,8 @@ Each row is a test that renders that state and checks its text, its action and t
     are cleared once sent.
 - [ ] **6. Later, each its own decision:** a jump palette across sessions, files and memory (not Ctrl+K inside the
   terminal: shells use it); desktop notifications when something waits (needs a Tauri plugin, a new dependency);
-  a code editor over the same save.
+  a code editor over the same save. The explorer that replaces the "Archivos" tab, and the Monaco editor, are
+  planned in `file-explorer-plan.md`.
 
 ## Open questions
 
