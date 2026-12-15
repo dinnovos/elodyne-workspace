@@ -8,6 +8,7 @@ import { loadLayout, clearLayout } from "./canvas/layout/persistence";
 import { registry } from "./canvas/registry/registry";
 import { lookupUserWaiting } from "./lib/api/users";
 import { ServerDown } from "./components/ServerDown";
+import { useAppUpdate } from "./hooks/useAppUpdate";
 
 import "./widgets/index";
 
@@ -66,6 +67,9 @@ export default function App() {
     if (!ready) return;
     revealWindow();
   }, [ready]);
+
+  // Only once the app is usable: not behind the splash, the onboarding or a dead server.
+  useAppUpdate(ready && !showOnboarding && !serverDown);
 
   return (
     <>

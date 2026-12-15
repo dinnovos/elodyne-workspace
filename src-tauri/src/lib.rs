@@ -20,6 +20,11 @@ const WINDOW_REVEAL_FALLBACK: Duration = Duration::from_secs(8);
 /// Id of the tray icon, so it can be taken off the taskbar explicitly when the app exits.
 const TRAY_ID: &str = "main-tray";
 
+/// After the sidecar is stopped for an update, how long to let Windows release its executable
+/// before the installer tries to overwrite it (`kill` returns before the process is gone).
+#[cfg(not(dev))]
+const CORE_EXIT_SETTLE: Duration = Duration::from_millis(500);
+
 #[cfg_attr(dev, allow(dead_code))]
 struct CoreProcess(Mutex<Option<tauri_plugin_shell::process::CommandChild>>);
 
@@ -33,26 +38,19 @@ fn show_main_window(app: &AppHandle) {
 }
 
 /// Launches the bundled sidecar (replacing one an earlier run left behind) and keeps its handle
-/// so it can be stopped on exit. A failure is logged, not fatal: the page says the server is down.
+/// so it can be stopped on exit. The caller decides what a failure means: at startup it is only
+/// logged (the page says the server is down), after a failed update it is told to the person.
 #[cfg(not(dev))]
-fn start_core(app: &AppHandle) {
+fn start_core(app: &AppHandle) -> Result<(), String> {
     let port = core_lifecycle::port();
-    if let Err(reason) = core_lifecycle::free_port(port) {
-        eprintln!("[elodyne] {reason}");
-        return;
-    }
+    core_lifecycle::free_port(port)?;
     let spawned = app
         .shell()
         .sidecar("elodyne-core")
         .map_err(|e| e.to_string())
         .and_then(|command| command.spawn().map_err(|e| e.to_string()));
-    let (mut events, child) = match spawned {
-        Ok(pair) => pair,
-        Err(reason) => {
-            eprintln!("[elodyne] could not launch elodyne-core: {reason}");
-            return;
-        }
-    };
+    let (mut events, child) =
+        spawned.map_err(|reason| format!("no se pudo iniciar elodyne-core: {reason}"))?;
     match app.state::<CoreProcess>().0.lock() {
         Ok(mut slot) => *slot = Some(child),
         Err(poisoned) => *poisoned.into_inner() = Some(child),
@@ -73,11 +71,14 @@ fn start_core(app: &AppHandle) {
         }
     });
 
-    std::thread::spawn(move || {
-        if !core_lifecycle::wait_ready(port, core_lifecycle::READY_TIMEOUT) {
-            eprintln!("[elodyne] elodyne-core did not answer on port {port} in time");
-        }
-    });
+    Ok(())
+}
+
+/// Whether a sidecar has to be launched: there is none of ours and nothing answers on the port.
+/// Launching over a live one would stop it (and every terminal it holds) to replace it.
+#[cfg(not(dev))]
+fn sidecar_needs_start(app_holds_one: bool, port_answers: bool) -> bool {
+    !app_holds_one && !port_answers
 }
 
 /// Stops the sidecar: asks it to end the terminals and exit, then kills it if it did not.
@@ -93,6 +94,52 @@ fn stop_core(app: &AppHandle) {
     }
     // Ends the process if it is still there; an error only means it already exited.
     let _ = child.kill();
+}
+
+/// Stops the sidecar right before the updater's installer replaces the files. On Windows the
+/// updater ends the process itself (`std::process::exit`), which skips `RunEvent::Exit`, so the
+/// sidecar would stay alive holding its executable and the installer could not overwrite it.
+/// Runs on a blocking thread: stopping waits for the terminals to end.
+#[tauri::command]
+#[cfg_attr(dev, allow(unused_variables))]
+async fn prepare_for_update(app: AppHandle) -> Result<(), String> {
+    #[cfg(not(dev))]
+    tauri::async_runtime::spawn_blocking(move || {
+        stop_core(&app);
+        std::thread::sleep(CORE_EXIT_SETTLE);
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Starts the sidecar again after `prepare_for_update` when the installation did not go through,
+/// so the app is not left without its server. Does nothing when a sidecar is already running, so
+/// calling it without a stop before (or twice) cannot end the terminals. Fails, with a message the
+/// person can read, when the sidecar does not come back.
+#[tauri::command]
+#[cfg_attr(dev, allow(unused_variables))]
+async fn resume_core(app: AppHandle) -> Result<(), String> {
+    #[cfg(not(dev))]
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let port = core_lifecycle::port();
+        let app_holds_one = match app.state::<CoreProcess>().0.lock() {
+            Ok(slot) => slot.is_some(),
+            Err(poisoned) => poisoned.into_inner().is_some(),
+        };
+        if !sidecar_needs_start(app_holds_one, core_lifecycle::is_ready(port)) {
+            return Ok(());
+        }
+        start_core(&app)?;
+        if core_lifecycle::wait_ready(port, core_lifecycle::READY_TIMEOUT) {
+            Ok(())
+        } else {
+            Err(format!("elodyne-core no respondió en el puerto {port}"))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(())
 }
 
 #[tauri::command]
@@ -177,12 +224,25 @@ pub fn run() {
             open_url,
             read_dropped_text,
             open_folder,
+            prepare_for_update,
+            resume_core,
         ])
         .setup(|app| {
             // In release builds, launch the bundled elodyne-core sidecar.
             // In dev mode, start it manually: cargo run -p elodyne-core
             #[cfg(not(dev))]
-            start_core(app.handle());
+            match start_core(app.handle()) {
+                Ok(()) => {
+                    // Only worth a line in the log: the page says the server is down when it is.
+                    std::thread::spawn(|| {
+                        let port = core_lifecycle::port();
+                        if !core_lifecycle::wait_ready(port, core_lifecycle::READY_TIMEOUT) {
+                            eprintln!("[elodyne] elodyne-core did not answer on port {port} in time");
+                        }
+                    });
+                }
+                Err(reason) => eprintln!("[elodyne] {reason}"),
+            }
 
             #[cfg(dev)]
             eprintln!("[elodyne] Dev mode: start elodyne-core on port 3335 manually");
@@ -252,4 +312,25 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(all(test, not(dev)))]
+mod tests {
+    use super::sidecar_needs_start;
+
+    #[test]
+    fn starts_only_when_nothing_is_running() {
+        assert!(sidecar_needs_start(false, false));
+    }
+
+    #[test]
+    fn never_replaces_a_sidecar_the_app_holds() {
+        assert!(!sidecar_needs_start(true, false));
+        assert!(!sidecar_needs_start(true, true));
+    }
+
+    #[test]
+    fn never_replaces_one_that_answers_on_the_port() {
+        assert!(!sidecar_needs_start(false, true));
+    }
 }

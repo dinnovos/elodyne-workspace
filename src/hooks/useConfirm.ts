@@ -26,6 +26,11 @@ export function confirm(opts: ConfirmOptions): void {
   notify();
 }
 
+/** Whether a confirmation dialog is on screen (a new one would replace it). */
+export function isConfirmOpen(): boolean {
+  return current !== null;
+}
+
 /** Resolve the current dialog (true = confirmed, false = cancelled). */
 export function resolveConfirm(confirmed: boolean): void {
   if (!current) return;
