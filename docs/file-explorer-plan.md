@@ -97,8 +97,18 @@ want (rename, drag) stay off. `react-arborist` is built around editing the tree,
 - Compact folders: when a folder holds only one entry and it is a folder, its row joins the chain; the chain is
   followed at most `COMPACT_CHAIN_LIMIT` levels so a deep path cannot fire unbounded requests.
 - Reveal: activating a file's tab opens the folders on its path, loading each, then scrolls its row into view.
-- Filter: a box above the tree filters by name among the folders already read, and says so ("Solo busca en las
-  carpetas abiertas"); a later step may search the disk.
+- Name search: a box above the tree searches the disk, not only the folders already read: `GET …/tree/search?root=&q=`
+  walks one project folder breadth first with the tree's own rules (nothing hidden, no link out of the folder) and answers
+  with at most 100 files and folders whose name contains the text, names that start with it first (budgets: 5,000
+  folders, 100,000 entries, 16 levels, 3 s; `truncated` when cut). The hits replace the tree; a file opens, a folder is
+  shown in the tree.
+- Remembered per session: the unfolded folders live in the session's config (`expanded`), are read parents first when
+  the tab opens, and a folder the server says is gone is dropped (a failure that may pass drops nothing).
+- Add folder and drop: a button adds a documents folder (the system's picker in the desktop app, a typed path in a
+  browser) and a file dropped on a documents folder's row is copied in as a source of kind `document`; the code folder
+  refuses drops because Elodyne does not write there.
+- The panel's tabs live in a rail at the widget's right edge (`PanelRail`), together with the memory search and the
+  paperclip, so the panel can fold and stay reachable.
 
 ### Empty, loading and failure states (each with words, one action and an accessible name)
 
@@ -110,7 +120,7 @@ want (rename, drag) stay off. `react-arborist` is built around editing the tree,
 | Folder | Empty | "Carpeta vacía" |
 | Folder | Over the cap | "Hay más de N elementos: se muestran los primeros N" |
 | Folder | Gone since it was listed | "La carpeta ya no está"; the refresh button re-reads |
-| Filter | No match | "Ningún nombre coincide con «…»" and "Limpiar filtro" |
+| Search | No match | "No hay archivos ni carpetas con ese nombre." (the box has its own clear button) |
 
 ## Removal of the touched-files feature (done with step 2)
 
@@ -193,6 +203,19 @@ Done in a throw-away project outside the repo (Vite 5, React 18); the repo's `pa
   `createLoadingItemData` (a placeholder) or `getItemName` throws. Our data layer must always provide it.
 - **Not checked:** the real Tauri webview on Windows, screen readers, and the three themes. That pass is the
   owner's, on the first interface commit (step 2).
+
+## Monaco result (step 5, 2026-12-14)
+
+- **Version:** `monaco-editor` 0.58, whose layout differs from older guides: no `editor.all` and no `basic-languages/<id>/`
+  folders; languages are `languages/definitions/<id>/register.js` (a registration with a lazy tokenizer chunk) and the
+  package map only exposes `.js` files (its icon-font CSS is imported by path).
+- **Weight (`vite build`, measured):** the editor is one lazy chunk, `CodeViewer`: 3,158 kB (818 kB gzip) of JavaScript,
+  131 kB of CSS and a 316 kB editor worker, about 3.6 MB raw and 1 MB compressed, read only the first time a source file
+  opens. Each language is a further 2–10 kB chunk read when a file of it opens. The app's main chunk holds no Monaco.
+- **Server:** it now serves source files from a fixed list (`CODE_EXTENSIONS`, `CODE_NAMES`), never what could hold a
+  secret; they are shown only: the save still takes `.md`, `.markdown` and `.txt`.
+- **Not checked here:** the editor in the real webview (the owner's pass), the **release build** under Tauri (the worker
+  is loaded as a separate file; `csp` is `null` today, so nothing blocks it), and a very large file's behaviour.
 
 ## Open questions
 
