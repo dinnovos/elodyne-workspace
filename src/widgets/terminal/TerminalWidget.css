@@ -702,8 +702,7 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 
 /* ── Header with the session's name, thin status bar at the bottom ──────────── */
 
-.tw-session-name { min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px var(--font-ui); color: var(--text-primary); }
-.tw-branch { flex-shrink: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--border-default); border-radius: 999px; font: 11px var(--font-mono, monospace); color: var(--text-secondary); }
+.tw-branch { flex: 0 1 auto; min-width: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border: 1px solid var(--border-default); border-radius: 999px; font: 11px var(--font-mono, monospace); color: var(--text-secondary); }
 .tw-spacer { flex: 1; }
 .tw-statusbar { display: flex; align-items: center; gap: 6px; flex-shrink: 0; height: 22px; padding: 0 10px; border-top: 1px solid var(--border-default); background: var(--glass-active-bg, var(--bg-surface)); font-size: 11px; color: var(--text-secondary); }
 .tw-statusbar .tw-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

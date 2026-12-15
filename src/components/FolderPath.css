@@ -16,3 +16,5 @@
 .fp-problem { font-size: 11px; color: var(--text-secondary); }
 /* In the terminal's header: one line, taking only what the title leaves. */
 .fp--header { margin-left: auto; flex: 0 1 auto; max-width: 45%; }
+/* In the Agente's status bar: one line, taking only what the title leaves. */
+.fp--status { flex: 0 1 auto; max-width: 55%; }
