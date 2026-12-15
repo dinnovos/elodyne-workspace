@@ -2,7 +2,7 @@
 // the panel shows the open one. Tests render this where they used to render the panel alone.
 
 import { useState, type ComponentProps } from "react";
-import { useConversationItems } from "../conversations/useConversationItems";
+import { useConversationItems } from "./useConversationItems";
 import { ConversationPanel as Panel, panelTabs, type Tab } from "./ConversationPanel";
 import { PanelRail } from "./PanelRail";
 import { summarize } from "./savedSummary";

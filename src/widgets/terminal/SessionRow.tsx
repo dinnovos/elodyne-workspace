@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pencil, X } from "lucide-react";
 import { confirm } from "../../hooks/useConfirm";
-import { useConversationItems } from "../conversations/useConversationItems";
+import { useConversationItems } from "./useConversationItems";
 import { closingNote, summarize, waitingCount, type SavedSummary } from "./savedSummary";
 import { deriveState, STATE_LABEL, type SessionState, type SessionStatus, type StateInput } from "./sessionState";
 import { MAX_SESSION_NAME_CHARS, type AgentSession } from "./sessionModel";

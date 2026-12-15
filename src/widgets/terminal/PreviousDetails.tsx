@@ -6,8 +6,8 @@
 import { useEffect, useRef, useState } from "react";
 import { dayLabel, kindColor, kindLabel, localDay, localTime } from "../history/format";
 import type { Entity } from "../history/api";
-import type { Conversation } from "../conversations/api";
-import { useConversationItems } from "../conversations/useConversationItems";
+import type { Conversation } from "./conversationsApi";
+import { useConversationItems } from "./useConversationItems";
 
 const COPIED_FOR_MS = 2_000;
 

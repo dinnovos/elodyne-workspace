@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Bookmark, FileText, FolderTree, MessageSquare, Network, type LucideIcon } from "lucide-react";
 import type { Entity } from "../history/api";
-import { useConversationItems } from "../conversations/useConversationItems";
+import { useConversationItems } from "./useConversationItems";
 import { SavedCards } from "./SavedCards";
 import { ConversationReader } from "./ConversationReader";
 import { DocumentsTab } from "./DocumentsTab";

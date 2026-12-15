@@ -13,7 +13,7 @@ import { useAnnouncement } from "./useAnnouncement";
 import { useGraphTour } from "./useGraphTour";
 import { conversationOf } from "./graph/conversation";
 import { relationLabel } from "./relationLabels";
-import { useResume } from "../conversations/useResume";
+import { useResume } from "../terminal/useResume";
 import { useTheme } from "../../hooks/useTheme";
 import { newNodes, tourOrder } from "./graph/explore";
 import { layoutGraph, type Point3 } from "./graph/layout";

@@ -36,7 +36,7 @@ vi.mock("./graph/scene2d", () => ({
   },
 }));
 const resume = vi.hoisted(() => vi.fn());
-vi.mock("../conversations/useResume", () => ({ useResume: () => resume }));
+vi.mock("../terminal/useResume", () => ({ useResume: () => resume }));
 vi.mock("./api", async importOriginal => {
   const real = await importOriginal<typeof import("./api")>();
   return { ...real, fetchGraph: vi.fn(), fetchDetail: vi.fn() };

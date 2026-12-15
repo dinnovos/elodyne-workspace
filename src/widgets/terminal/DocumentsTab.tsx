@@ -4,7 +4,7 @@
 // which document goes with which conversation. All text.
 
 import { useEffect, useId, useMemo, useState, type PointerEvent } from "react";
-import { useConversationItems } from "../conversations/useConversationItems";
+import { useConversationItems } from "./useConversationItems";
 import type { Entity } from "../history/api";
 import { dayLabel, entityDate, kindLabel, localDay } from "../history/format";
 import { DEFAULT_SUBTYPE, FolderPrompt, IntakeOptions, IntakeResults } from "../sources/IntakeParts";

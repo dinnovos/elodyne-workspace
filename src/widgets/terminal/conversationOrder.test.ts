@@ -1,8 +1,8 @@
 // The two orders of the list, and what happens when a date is missing or the storage is not there.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Conversation } from "./api";
-import { readOrder, saveOrder, sortConversations } from "./sort";
+import type { Conversation } from "./conversationsApi";
+import { readOrder, saveOrder, sortConversations } from "./conversationOrder";
 
 function conversation(id: string, started: string | null, last: string): Conversation {
   return { id, title: id, first_prompt: id, last_prompt: null, started_at: started, last_activity: last, git_branch: null, size_bytes: 1, entity_id: null, linked: 0 };

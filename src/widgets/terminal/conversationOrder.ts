@@ -1,6 +1,6 @@
 // How the list is ordered: by the last message or by when the conversation was created.
 
-import type { Conversation } from "./api";
+import type { Conversation } from "./conversationsApi";
 
 export type Order = "last" | "created";
 

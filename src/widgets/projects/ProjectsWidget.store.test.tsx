@@ -9,15 +9,15 @@ vi.mock("../../lib/api/client", async importOriginal => {
   const real = await importOriginal<typeof import("../../lib/api/client")>();
   return { ...real, apiGet: vi.fn() };
 });
-vi.mock("../conversations/api", async importOriginal => {
-  const real = await importOriginal<typeof import("../conversations/api")>();
+vi.mock("../terminal/conversationsApi", async importOriginal => {
+  const real = await importOriginal<typeof import("../terminal/conversationsApi")>();
   return { ...real, fetchConversations: vi.fn() };
 });
 
 import { useDesktopStore } from "../../canvas/layout/store";
 import type { CanvasTab, WidgetRecord } from "../../canvas/layout/types";
 import * as client from "../../lib/api/client";
-import * as conversationsApi from "../conversations/api";
+import * as conversationsApi from "../terminal/conversationsApi";
 import { flush } from "../history/testing";
 import { ProjectsWidget } from "./ProjectsWidget";
 

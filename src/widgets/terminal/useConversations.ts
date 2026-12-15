@@ -4,7 +4,7 @@
 // arrives after a newer one, or for another project, is thrown away.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchConversations, type Conversation } from "./api";
+import { fetchConversations, type Conversation } from "./conversationsApi";
 
 const POLL_MS = 30_000;
 

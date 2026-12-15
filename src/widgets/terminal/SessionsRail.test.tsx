@@ -11,8 +11,8 @@ import { apiGet } from "../../lib/api/client";
 import { confirm } from "../../hooks/useConfirm";
 import { flush } from "../history/testing";
 import { SessionsRail } from "./SessionsRail";
-import { useConversations } from "../conversations/useConversations";
-import type { Conversation } from "../conversations/api";
+import { useConversations } from "./useConversations";
+import type { Conversation } from "./conversationsApi";
 import { MAX_LIVE_SESSIONS, type AgentSession } from "./sessionModel";
 import type { SessionStatus } from "./sessionState";
 
