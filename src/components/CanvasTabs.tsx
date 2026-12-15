@@ -36,7 +36,7 @@ export function CanvasTabs() {
     switchCanvas, addCanvas, closeCanvas, renameCanvas, setBackgroundWidget,
     openProjectDesktop, syncProjectDesktops,
   } = useDesktopStore();
-  const { items: projects, loaded: projectsLoaded, create: createProject } = useProjects();
+  const { items: projects, loaded: projectsLoaded, create: createProject, reload: reloadProjects } = useProjects();
   const [newProjectOpen, setNewProjectOpen] = useState(false);
 
   // Closed project desktops keep their layout but leave the tab bar.
@@ -155,7 +155,9 @@ export function CanvasTabs() {
         <button
           className="ct-add"
           title="Nuevo escritorio o abrir un proyecto"
-          onClick={e => { e.stopPropagation(); setAddMenu({ x: e.clientX, y: e.clientY }); }}
+          // The list is read again every time the menu opens: the first read at start-up can fail while the
+          // server is still starting, and would leave "Abrir proyecto" empty until the app restarts.
+          onClick={e => { e.stopPropagation(); void reloadProjects(); setAddMenu({ x: e.clientX, y: e.clientY }); }}
         >
           +
         </button>
