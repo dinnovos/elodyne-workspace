@@ -90,7 +90,7 @@ const ANSI: Record<Theme, AnsiPalette> = {
     brightBlack: "#6e7681", brightRed: "#ffa198", brightGreen: "#56d364", brightYellow: "#e3b341",
     brightBlue: "#79c0ff", brightMagenta: "#d2a8ff", brightCyan: "#56d4dd", brightWhite: "#f0f6fc",
   },
-  // GitHub Light — pairs with light #edede9 bg
+  // GitHub Light — pairs with the light theme's white terminal
   light: {
     black: "#24292f", red: "#cf222e", green: "#116329", yellow: "#4d2d00",
     blue: "#0550ae", magenta: "#8250df", cyan: "#1b7c83", white: "#6e7781",
@@ -160,7 +160,7 @@ function cssVar(name: string): string {
 }
 
 function buildXtermTheme(theme: Theme): ITheme {
-  const bg     = cssVar("--bg-void");
+  const bg     = cssVar("--terminal-bg") || cssVar("--bg-void");
   const fg     = cssVar("--text-primary");
   const cursor = cssVar("--accent");
   const sel    = cssVar("--accent-glow");

@@ -30,7 +30,7 @@ const DARK = theme({
   "--hw-review": "#f5b461", "--hw-decision": "#4db6f0", "--hw-other": "#a3a3a3",
 });
 const LIGHT = theme({
-  "--bg-void": "#edede9", "--text-primary": "#252422", "--accent-bright": "#888888", "--hw-lesson": "#026397",
+  "--bg-void": "#f4f4f5", "--text-primary": "#18181b", "--accent-bright": "#3f3f46", "--hw-lesson": "#026397",
   "--hw-review": "#8a5300", "--hw-decision": "#0d6495", "--hw-other": "#5f5f5f",
 });
 
@@ -48,8 +48,8 @@ describe("readPalette", () => {
   it("uses ink on a light stage, whatever the theme is called", () => {
     const p = readPalette(LIGHT);
     expect(p.additive).toBe(false);
-    expect(p.line).toBe("#252422");
-    expect(p.particle).toBe("#252422");
+    expect(p.line).toBe("#18181b");
+    expect(p.particle).toBe("#18181b");
     expect(p.attention).toBe("#8a5300");
     expect(p.kinds.decision).toBe("#0d6495");
   });

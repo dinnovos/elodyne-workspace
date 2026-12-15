@@ -329,3 +329,15 @@
       transparent 75%
     );
 }
+
+/* ── Light theme: focus by border, shadow and title (the fill never changes) ─ */
+
+.theme-light .ed-widget.is-active .wt-title { color: var(--text-secondary); }
+
+/* An idle widget's window buttons are quiet until the pointer is over it */
+.theme-light .ed-widget.is-idle:not(:hover) .wt-btn { background: var(--wt-idle); }
+
+.theme-light .ed-widget.is-dragging,
+.theme-light .ed-widget.is-resizing {
+  box-shadow: var(--widget-shadow-drag), 0 0 0 1px var(--accent-border);
+}
