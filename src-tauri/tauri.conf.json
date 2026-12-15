@@ -33,7 +33,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "externalBin": [
       "binaries/elodyne-core"
     ],
@@ -55,7 +56,6 @@
       "endpoints": [
         "https://github.com/dinnovos/elodyne-workspace/releases/latest/download/latest.json"
       ],
-      "dialog": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ1MTFCMEQ4QUE2NTMxOTkKUldTWk1XV3EyTEFSUlpJNHhHVjdFUzlwcmZ1K05aOUUxNlFaV1ZkNnllVWJZdEwwd2paQXpWcS8K"
     }
   }

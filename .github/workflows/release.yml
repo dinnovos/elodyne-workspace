@@ -1,22 +1,30 @@
 # Elodyne release pipeline.
 #
-# Triggers on version tags: v0.1.0-beta.1, v1.0.0, etc.
+# Triggers on version tags: v0.2.0, v1.0.0, etc. The tag is always "v" + the version in the
+# files, and only stable versions exist: there is no beta channel, because whatever is published
+# as the latest release reaches every installed copy through the in-app updater.
 #
-# Steps:
-#   1. Build elodyne-core sidecar (Rust)
-#   2. Copy sidecar to src-tauri/binaries/ with the target triple suffix
-#   3. Build & bundle the Tauri app (frontend + Rust shell)
-#   4. Create a GitHub Release (draft) with:
-#      - Windows installer (.msi / .exe)
-#      - latest.json  ← consumed by the in-app auto-updater
+# Jobs:
+#   verify   The versions agree with the tag, TypeScript is clean, the interface tests pass.
+#            No secrets and read-only access: nothing here can sign or publish anything.
+#   release  Build the sidecar, bundle & sign the Tauri app, create a DRAFT GitHub Release with
+#            the Windows installer (NSIS), its signature and latest.json (read by the in-app
+#            updater), then check that those assets are really there and consistent.
+#
+# The Rust code is compiled (and any error in it surfaces) in the release job; since the release
+# is only a draft, a failure there publishes nothing.
+#
+# The release stays a draft on purpose: publishing it by hand is what makes it reach users
+# (the updater reads releases/latest/download/latest.json, which never sees drafts).
 #
 # Required GitHub Secrets:
 #   TAURI_SIGNING_PRIVATE_KEY          — private key from `npx tauri signer generate`
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD — password chosen during key generation
 #
 # How to trigger a release:
-#   git tag v0.1.0-beta.1
-#   git push origin v0.1.0-beta.1
+#   npm run version:set -- 0.2.0       (then commit)
+#   git tag v0.2.0
+#   git push && git push origin v0.2.0
 
 name: Release
 
@@ -25,42 +33,90 @@ on:
     tags:
       - 'v*'
 
+# Two pushes of the same tag must not build and upload at once.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # The interface tests start workers with --no-experimental-webstorage, which needs Node 22.4+.
+  NODE_VERSION: '22'
+
 jobs:
+  verify:
+    permissions:
+      contents: read
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The tag, the installer and latest.json must all say the same version.
+      - name: Check that the versions match the tag
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/bump-version.ps1 -Check -Tag $env:TAG
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Check TypeScript
+        run: npx tsc -b
+
+      - name: Run interface tests
+        run: npm test
+
   release:
+    needs: verify
     permissions:
       contents: write
     runs-on: windows-latest
 
     steps:
-      # ── Checkout ────────────────────────────────────────────────────────────
+      # No git credentials left on disk and no caches restored: this job holds the signing key,
+      # and install scripts and build scripts of every dependency run in it.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      # ── Node setup ──────────────────────────────────────────────────────────
+      # Fail early and clearly: without the key the build cannot sign the update.
+      - name: Check signing secrets
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "Secret TAURI_SIGNING_PRIVATE_KEY is not set" }
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { throw "Secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD is not set" }
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: ${{ env.NODE_VERSION }}
 
-      # ── Rust setup ──────────────────────────────────────────────────────────
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Cache Rust build
-        uses: swatinem/rust-cache@v2
-
-      # ── Install frontend deps ────────────────────────────────────────────────
       - name: Install Node dependencies
         run: npm ci
 
-      # ── Build elodyne-core sidecar ───────────────────────────────────────────
       # The sidecar must be compiled BEFORE the Tauri bundler runs, because
       # Tauri copies it from src-tauri/binaries/ into the installer.
       - name: Build elodyne-core sidecar
-        run: cargo build --release -p elodyne-core
+        run: cargo build --release --locked -p elodyne-core
 
       - name: Copy sidecar to Tauri binaries folder
         shell: pwsh
@@ -71,8 +127,8 @@ jobs:
                     "src-tauri/binaries/elodyne-core-$triple.exe" -Force
           Write-Host "Sidecar copied: elodyne-core-$triple.exe"
 
-      # ── Build Tauri app + create GitHub Release ──────────────────────────────
       - name: Build and release
+        id: tauri
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -85,13 +141,54 @@ jobs:
             ## Elodyne ${{ github.ref_name }}
 
             ### Instalación
-            Descarga el archivo `.msi` (recomendado) o `.exe` de abajo.
+            Descarga el instalador `.exe` de abajo (`Elodyne Workspace_…_x64-setup.exe`).
+            Windows puede mostrar una advertencia de SmartScreen: el instalador aún no lleva
+            firma de código. Elige "Más información" y "Ejecutar de todos modos".
 
             ### Actualización automática
             Si ya tienes Elodyne instalado, la app detectará esta versión y te
-            ofrecerá actualizar automáticamente.
+            preguntará si quieres actualizar.
 
             ---
             Ver historial de cambios en el [repositorio](https://github.com/dinnovos/elodyne-workspace).
           releaseDraft: true
-          prerelease: ${{ contains(github.ref_name, 'beta') || contains(github.ref_name, 'alpha') || contains(github.ref_name, 'rc') }}
+          prerelease: false
+
+      # A release without these files looks fine on GitHub and silently breaks updating.
+      - name: Verify the release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:RELEASE_ID) { throw "tauri-action returned no release id" }
+          $version = $env:TAG.TrimStart("v")
+
+          $json = gh api "repos/$env:REPO/releases/$env:RELEASE_ID"
+          if ($LASTEXITCODE -ne 0) { throw "Could not read release $env:RELEASE_ID" }
+          $assets = ($json | ConvertFrom-Json).assets
+          $names = @($assets | ForEach-Object { $_.name })
+          Write-Host "Assets: $($names -join ', ')"
+
+          if (-not ($names | Where-Object { $_ -like "*-setup.exe" })) { throw "No NSIS installer (-setup.exe) in the release" }
+          if (-not ($names | Where-Object { $_ -like "*-setup.exe.sig" })) { throw "No installer signature (.sig) in the release: is bundle.createUpdaterArtifacts on?" }
+          $latestAsset = $assets | Where-Object { $_.name -eq "latest.json" }
+          if (-not $latestAsset) { throw "latest.json is missing from the release" }
+
+          $raw = gh api -H "Accept: application/octet-stream" "repos/$env:REPO/releases/assets/$($latestAsset.id)"
+          if ($LASTEXITCODE -ne 0) { throw "Could not download latest.json" }
+          $latest = ($raw -join "`n") | ConvertFrom-Json
+          if ($latest.version -ne $version) { throw "latest.json says version $($latest.version), the tag says $version" }
+          $platform = $latest.platforms."windows-x86_64"
+          if (-not $platform) { throw "latest.json has no windows-x86_64 entry" }
+          if (-not $platform.signature) { throw "latest.json has an empty signature" }
+
+          # A draft's assets can carry an "untagged-…" address that stops working once the release
+          # is published; the updater would then find the manifest but never the installer.
+          $expectedPrefix = "https://github.com/$env:REPO/releases/download/$env:TAG/"
+          if (-not $platform.url.StartsWith($expectedPrefix)) { throw "latest.json url is not under $expectedPrefix : $($platform.url)" }
+          if (-not $platform.url.EndsWith("-setup.exe")) { throw "latest.json url does not point to the NSIS installer: $($platform.url)" }
+          Write-Host "latest.json OK: version $($latest.version), $($platform.url)"
