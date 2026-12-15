@@ -19,8 +19,8 @@ export interface LayoutTemplate {
 // Pixels between widgets
 const GAP = 8;
 
-// Canvas insets: titlebar (32) + padding top, QuickBar bottom, side margins
-const INSET = { top: 44, bottom: 92, left: 8, right: 8 };
+// Canvas insets in ed-world space (it already starts below the 32px titlebar): QuickBar bottom (its top edge is 72px up: 28 + 44), small margins
+const INSET = { top: 8, bottom: 80, left: 8, right: 8 };
 
 export const LAYOUT_TEMPLATES: LayoutTemplate[] = [
   {

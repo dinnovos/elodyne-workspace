@@ -19,7 +19,9 @@ export type SnapZone =
 // These values must match the INSET and GAP constants in layout/layouts.ts.
 const SNAP_THRESHOLD = 80; // px from each edge to activate a snap zone
 const GAP            = 8;
-const INSET          = { top: 44, bottom: 92, left: 8, right: 8 };
+const INSET          = { top: 8, bottom: 80, left: 8, right: 8 };
+// Cursor band at the very top that activates "maximize" (a pointer threshold, not a margin).
+const MAXIMIZE_BAND  = 44;
 
 /**
  * Returns which snap zone the cursor is in, or null if outside all zones.
@@ -51,7 +53,7 @@ export function detectSnapZone(
   if (nearRight) return "right";
 
   // Narrow band at very top (above titlebar inset) → maximize
-  if (cursorY < INSET.top) return "maximize";
+  if (cursorY < MAXIMIZE_BAND) return "maximize";
 
   return null;
 }
