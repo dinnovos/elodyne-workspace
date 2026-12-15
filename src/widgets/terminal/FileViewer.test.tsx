@@ -3,6 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./filesApi", () => ({ fetchTree: vi.fn(), fetchProjectFile: vi.fn() }));
 
+// The editor needs a real layout engine; what is checked here is when and how FileViewer hands it a file.
+vi.mock("./CodeViewer", () => ({
+  default: ({ text, language, label }: { text: string; language: string; label: string }) => (
+    <pre data-testid="editor" data-language={language} aria-label={label}>{text}</pre>
+  ),
+}));
+
 import { HttpError } from "../../lib/api/client";
 import { flush } from "../history/testing";
 import * as api from "./filesApi";
@@ -54,6 +61,30 @@ describe("FileViewer", () => {
     expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
   });
 
+  it("hands a source file to the editor with its language, and shows what it reads while the editor loads", async () => {
+    fetchProjectFile.mockResolvedValue(blobOf("class A {}"));
+    render(<FileViewer projectId="p1" file={{ root: "main", path: "src/A.cs" }} />);
+    await flush();
+    expect(screen.queryByText("Cargando el editor…") ?? screen.getByTestId("editor")).toBeTruthy();
+    await flush();
+    const editor = screen.getByTestId("editor");
+    expect(editor.textContent).toBe("class A {}");
+    expect(editor.getAttribute("data-language")).toBe("csharp");
+    expect(editor.getAttribute("aria-label")).toBe("Código de A.cs");
+  });
+
+  it("does not start the editor for Markdown, text or an empty source file", async () => {
+    const markdown = await show("plan.md", blobOf("# Plan"));
+    expect(screen.queryByTestId("editor")).toBeNull();
+    markdown.unmount();
+    const text = await show("notas.txt", blobOf("hola"));
+    expect(screen.queryByTestId("editor")).toBeNull();
+    text.unmount();
+    await show("vacio.cs", blobOf("  \n"));
+    expect(screen.queryByTestId("editor")).toBeNull();
+    expect(screen.getByText("Archivo vacío.")).toBeTruthy();
+  });
+
   it("shows a text file as it is", async () => {
     const { container } = await show("notas.txt", blobOf("# no es markdown\n  dos espacios"));
     expect(container.querySelector("pre")?.textContent).toBe("# no es markdown\n  dos espacios");
@@ -90,7 +121,7 @@ describe("FileViewer", () => {
   });
 
   it("does not even ask for a type it cannot show", async () => {
-    await show("main.rs", blobOf("fn main() {}"));
+    await show("programa.exe", blobOf("MZ"));
     expect(fetchProjectFile).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toContain("no se puede mostrar");
   });

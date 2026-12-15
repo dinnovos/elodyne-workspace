@@ -14,8 +14,8 @@ describe("what the viewer shows a file as", () => {
     expect(kindOfFile("guia.pdf")).toBe("pdf");
   });
 
-  it("does not show anything else, nor a name with no extension, nor a dotted folder", () => {
-    for (const path of ["main.rs", "dibujo.svg", "LICENSE", "carpeta.md/archivo", ".gitignore", "a."]) expect(kindOfFile(path)).toBeNull();
+  it("does not show anything else (a secret, a binary, a picture that can run script), nor a name with no extension, nor a dotted folder", () => {
+    for (const path of ["dibujo.svg", "programa.exe", "README", ".env", "clave.pem", "carpeta.md/archivo", "a."]) expect(kindOfFile(path)).toBeNull();
   });
 
   it("names a file by its last part", () => {

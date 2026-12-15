@@ -1,6 +1,8 @@
 // The files open as tabs over the terminal, and how a file is told to the person. Pure.
 
-export type FileKind = "markdown" | "text" | "image" | "pdf";
+import { codeLanguageOf } from "./codeFiles";
+
+export type FileKind = "markdown" | "text" | "code" | "image" | "pdf";
 
 /** A file of the project: its folder and where it is inside it. */
 export interface FileRef {
@@ -26,6 +28,7 @@ export function kindOfFile(path: string): FileKind | null {
   const extension = dot < 0 ? "" : fileName(path).slice(dot + 1).toLowerCase();
   if (MARKDOWN_EXTENSIONS.includes(extension)) return "markdown";
   if (extension === "txt") return "text";
+  if (codeLanguageOf(path) !== null) return "code";
   if (IMAGE_EXTENSIONS.includes(extension)) return "image";
   if (extension === "pdf") return "pdf";
   return null;

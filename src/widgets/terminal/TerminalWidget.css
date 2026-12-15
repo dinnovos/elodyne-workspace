@@ -740,6 +740,9 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .ftab:hover { color: var(--text-primary); }
 .ftab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); }
 .ftab:focus-visible, .ftab-close:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: 4px; }
+.fv-root--code { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.fv-code { flex: 1 1 auto; min-height: 0; }
+.fv-root--code > .fv-note { padding: 14px 18px; }
 .ftab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ftab-close { display: inline-flex; margin: 0 2px 0 -4px; padding: 3px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); cursor: pointer; }
 .ftab-close:hover { background: var(--bg-hover); color: var(--text-primary); }

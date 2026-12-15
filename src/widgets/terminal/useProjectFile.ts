@@ -8,7 +8,7 @@ import { kindOfFile, problemOfStatus, type FileKind, type FileRef } from "./open
 export type ProjectFileState =
   | { phase: "loading" }
   | { phase: "problem"; message: string }
-  | { phase: "text"; kind: "markdown" | "text"; text: string }
+  | { phase: "text"; kind: "markdown" | "text" | "code"; text: string }
   | { phase: "object"; kind: "image" | "pdf"; url: string };
 
 const UNSUPPORTED = problemOfStatus(415);
@@ -24,7 +24,7 @@ export function useProjectFile(projectId: string, file: FileRef, round: number):
     setState({ phase: "loading" });
     fetchProjectFile(projectId, file.root, file.path).then(
       async blob => {
-        if (kind === "markdown" || kind === "text") {
+        if (kind === "markdown" || kind === "text" || kind === "code") {
           const text = await blob.text();
           if (alive) setState({ phase: "text", kind, text });
         } else if (alive) {
