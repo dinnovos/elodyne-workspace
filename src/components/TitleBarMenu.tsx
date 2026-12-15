@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { EllipsisVertical, RefreshCw } from "lucide-react";
+import { EllipsisVertical, LogOut, RefreshCw } from "lucide-react";
 import { useClickOutside } from "../hooks/useClickOutside";
 import { runUpdateCheck } from "../hooks/appUpdateFlow";
 import { showToast } from "../hooks/toastStore";
+import { confirm } from "../hooks/useConfirm";
 
 /** Space between the button and the menu under it. */
 const MENU_GAP_PX = 6;
 /** Width the menu needs, to keep it inside the window when the button sits near the right edge. */
 const MENU_WIDTH_PX = 210;
+
+/** Asks the desktop shell to exit; the sidecar is stopped by its exit handler. */
+async function quitApp() {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("quit_app");
+  } catch (e) {
+    console.error("quit_app failed", e);
+    showToast("No se pudo cerrar Elodyne. Usa «Salir» en el icono de la bandeja.");
+  }
+}
 
 interface MenuAnchor { top: number; left: number }
 
@@ -18,8 +30,9 @@ interface TitleBarMenuProps {
 }
 
 /**
- * The app's own menu, next to its name in the title bar. For now one action: look for a newer
- * version on demand, which the scheduled check cannot do (it only runs a few times a day).
+ * The app's own menu, next to its name in the title bar: look for a newer version on demand (the
+ * scheduled check only runs a few times a day) and quit, since the window's close button only
+ * hides the app in the tray.
  */
 export function TitleBarMenu({ version }: TitleBarMenuProps) {
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
@@ -60,6 +73,18 @@ export function TitleBarMenu({ version }: TitleBarMenuProps) {
     }
   }
 
+  function askToQuit() {
+    close();
+    confirm({
+      title: "Salir de Elodyne",
+      message: "Se cerrarán las terminales abiertas y la aplicación dejará de ejecutarse.",
+      confirmLabel: "Salir",
+      cancelLabel: "Cancelar",
+      danger: true,
+      onConfirm: () => { void quitApp(); },
+    });
+  }
+
   return (
     <>
       <button
@@ -85,6 +110,10 @@ export function TitleBarMenu({ version }: TitleBarMenuProps) {
           <button type="button" role="menuitem" className="ct-menu-item" onClick={() => { void checkNow(); }}>
             <RefreshCw aria-hidden="true" size={14} />
             Buscar actualizaciones
+          </button>
+          <button type="button" role="menuitem" className="ct-menu-item" onClick={askToQuit}>
+            <LogOut aria-hidden="true" size={14} />
+            Salir de Elodyne
           </button>
         </div>,
         document.body,

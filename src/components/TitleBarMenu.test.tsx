@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const runUpdateCheck = vi.fn();
 vi.mock("../hooks/appUpdateFlow", () => ({ runUpdateCheck: (options: unknown) => runUpdateCheck(options) }));
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string) => invoke(cmd) }));
+const confirm = vi.fn();
+vi.mock("../hooks/useConfirm", () => ({ confirm: (opts: unknown) => confirm(opts) }));
 const showToast = vi.fn();
 vi.mock("../hooks/toastStore", () => ({ showToast: (message: string) => showToast(message) }));
 
@@ -15,6 +19,8 @@ describe("TitleBarMenu", () => {
   beforeEach(() => {
     runUpdateCheck.mockReset().mockResolvedValue({ outcome: "up-to-date" });
     showToast.mockReset();
+    confirm.mockReset();
+    invoke.mockReset().mockResolvedValue(undefined);
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -82,5 +88,36 @@ describe("TitleBarMenu", () => {
     openMenu();
     fireEvent.click(item());
     await waitFor(() => expect(showToast).toHaveBeenCalledWith("Ya tienes la última versión."));
+  });
+
+  const quitItem = () => screen.getByRole("menuitem", { name: "Salir de Elodyne" });
+
+  it("asks before quitting and quits nothing until the person confirms", () => {
+    render(<TitleBarMenu version="0.2.0" />);
+    openMenu();
+    fireEvent.click(quitItem());
+
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toMatchObject({ confirmLabel: "Salir", danger: true });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("quits through the desktop shell once confirmed", async () => {
+    render(<TitleBarMenu version="0.2.0" />);
+    openMenu();
+    fireEvent.click(quitItem());
+    confirm.mock.calls[0][0].onConfirm();
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("quit_app"));
+  });
+
+  it("points to the tray when quitting fails", async () => {
+    invoke.mockRejectedValue(new Error("boom"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<TitleBarMenu version="0.2.0" />);
+    openMenu();
+    fireEvent.click(quitItem());
+    confirm.mock.calls[0][0].onConfirm();
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.stringContaining("bandeja")));
   });
 });

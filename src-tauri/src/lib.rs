@@ -113,6 +113,14 @@ async fn prepare_for_update(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Quits the whole app on purpose: the same exit as the tray's "Salir", which goes through
+/// `RunEvent::Exit` and so stops the sidecar and its terminals. The window's close button only
+/// hides the app, so this is the way out for someone who cannot use the tray menu.
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 /// Starts the sidecar again after `prepare_for_update` when the installation did not go through,
 /// so the app is not left without its server. Does nothing when a sidecar is already running, so
 /// calling it without a stop before (or twice) cannot end the terminals. Fails, with a message the
@@ -226,6 +234,7 @@ pub fn run() {
             open_folder,
             prepare_for_update,
             resume_core,
+            quit_app,
         ])
         .setup(|app| {
             // In release builds, launch the bundled elodyne-core sidecar.
