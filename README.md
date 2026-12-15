@@ -520,6 +520,13 @@ close and reopen Elodyne.
 A version the person answers "Más tarde" to, or whose installation failed, is not offered again
 until the app is reopened.
 
+The app's version is shown next to its name in the title bar, and the menu beside it (⋮) has
+**Buscar actualizaciones**, which looks right away instead of waiting for the next scheduled check.
+That check ignores a "Más tarde" given before (the person asked on purpose), and tells them when
+they are already up to date, when something else is in the way, or why it could not ask the server.
+The app lives in the tray, so a window that is closed only hides: reopening the executable brings
+the same process back, and it does not look again by itself.
+
 ### Known limits
 
 - **SmartScreen.** The installer carries no Windows code-signing certificate, so the first

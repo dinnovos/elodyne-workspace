@@ -18,6 +18,7 @@ import {
   UPDATE_FIRST_CHECK_DELAY_MS,
 } from "./useAppUpdate";
 import { confirm, isConfirmOpen, resolveConfirm } from "./useConfirm";
+import { resetUpdateFlow } from "./appUpdateFlow";
 
 type FakeUpdate = AvailableUpdate & { install: ReturnType<typeof vi.fn>; dismiss: ReturnType<typeof vi.fn> };
 
@@ -32,6 +33,7 @@ async function advance(ms: number) {
 describe("useAppUpdate", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    resetUpdateFlow();
     checkForUpdate.mockReset();
     isWindowShown.mockReset().mockResolvedValue(true);
     showToast.mockReset();

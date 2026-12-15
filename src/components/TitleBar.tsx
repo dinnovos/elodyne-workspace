@@ -4,12 +4,16 @@ import { useAgentPresence } from "../canvas/sync/agentPresenceStore";
 import type { AgentSlot } from "../canvas/sync/agentPresenceStore";
 import { ClaudeStatusBadge } from "./ClaudeStatus";
 import { ReviewBadge } from "../widgets/review/ReviewBadge";
+import { TitleBarMenu } from "./TitleBarMenu";
+import { useAppVersion } from "../hooks/useAppVersion";
 import "./TitleBar.css";
 
 /** Milliseconds after last activity during which the agent is shown as active. */
 const ACTIVE_WINDOW_MS  = 8_000;
 /** Max indicators rendered inline before collapsing to "+N" pill. */
 const MAX_VISIBLE_AGENTS = 3;
+
+const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 // ---------------------------------------------------------------------------
 // AgentIndicator — a dot while the agent acted in the last few seconds.
@@ -80,6 +84,7 @@ function AgentIndicatorGroup() {
 
 export function TitleBar() {
   const { maximized, minimize, toggleMaximize, close } = useTitleBar();
+  const version = useAppVersion();
 
   return (
     <div className="app-titlebar" data-tauri-drag-region>
@@ -88,6 +93,9 @@ export function TitleBar() {
           <path d="M10 1l2.39 7.26H20l-6.19 4.5 2.36 7.24L10 15.49l-6.17 4.51 2.36-7.24L0 8.26h7.61z"/>
         </svg>
         <span className="app-titlebar-name">Elodyne</span>
+        {version && <span className="app-titlebar-version" title={`Versión ${version}`}>v{version}</span>}
+        {/* Looking for an update only means something in the desktop app. */}
+        {IS_TAURI && <TitleBarMenu version={version} />}
       </div>
 
       <AgentIndicatorGroup />

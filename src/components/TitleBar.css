@@ -44,6 +44,47 @@
   pointer-events: none; /* only the text itself, parent still draggable */
 }
 
+.app-titlebar-version {
+  font-size: 10px;
+  color: var(--text-muted);
+  opacity: 0.75;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+}
+
+/* ── App menu (next to the name; its own target, so it is not a drag area) ─── */
+
+.app-titlebar-menu-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.app-titlebar-menu-btn:hover,
+.app-titlebar-menu-btn--active {
+  background: var(--tb-hover-bg);
+  color: var(--text-primary);
+}
+
+.app-titlebar-menu-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The shared menu look (.ct-context-menu), opening downward and above the title bar. */
+.app-titlebar-menu {
+  z-index: calc(var(--z-overlay) + 10);
+}
+
 /* ── Window controls (not draggable) ─────────────────────────────────────── */
 
 .app-titlebar-controls {
