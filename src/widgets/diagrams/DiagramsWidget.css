@@ -1,0 +1,78 @@
+/* Diagrams widget. Shares the list, toolbar and button styles of common.css (cv-*). Every colour of the drawing
+   comes from the theme, so no theme needs its own set; arrows that mean failure use the History's error colour,
+   which is checked against the real backgrounds. */
+
+.dg-widget { position: relative; }
+.dg-heading { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-row { display: flex; }
+.dg-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 12px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dg-open:hover { background: var(--bg-hover); }
+.dg-open:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.dg-toast { position: absolute; left: 12px; right: 12px; bottom: 12px; }
+.dg-message { margin: 16px; }
+
+.dg-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-surface); }
+.dg-present-title { display: none; margin: 0; padding: 14px 24px 0; font-size: 20px; font-weight: 600; color: var(--text-primary); }
+.dg-stage:fullscreen .dg-present-title { display: block; }
+
+.dg-canvas { position: relative; flex: 1; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.dg-canvas:active { cursor: grabbing; }
+.dg-canvas:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.dg-svg { display: block; font-family: inherit; }
+
+.dg-shape { fill: var(--bg-raised); stroke: var(--text-secondary); stroke-width: 1.3; }
+.dg-label { font-size: 12.5px; font-weight: 600; fill: var(--text-primary); }
+.dg-detail { font-size: 10.5px; font-weight: 400; fill: var(--text-secondary); }
+
+.dg-lane-band { fill: var(--bg-hover); fill-opacity: 0.5; stroke: var(--border-default); stroke-width: 1; }
+.dg-lane-label { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; fill: var(--text-secondary); }
+
+.dg-line { fill: none; stroke: var(--text-secondary); stroke-width: 1.4; }
+.dg-edge-chip { fill: var(--bg-surface); fill-opacity: 0.92; }
+.dg-edge-label { font-size: 10px; fill: var(--text-primary); }
+.dg-arrow path { fill: var(--text-secondary); }
+
+.dg-edge--branch .dg-line { stroke-dasharray: 6 4; }
+.dg-edge--async .dg-line { stroke-dasharray: 1.5 4; stroke-linecap: round; stroke-width: 2; }
+.dg-edge--return .dg-line { stroke-dasharray: 10 3 2 3; }
+.dg-edge--error .dg-line { stroke: var(--hw-error); }
+.dg-arrow--error path { fill: var(--hw-error); }
+
+.dg-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+.dg-zoom-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.dg-zoom-btn + .dg-zoom-btn { border-top: 1px solid var(--border-subtle); }
+.dg-zoom-btn:hover { background: var(--bg-hover); }
+.dg-zoom-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }

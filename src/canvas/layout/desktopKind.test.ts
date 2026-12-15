@@ -152,14 +152,14 @@ describe("where each widget is offered", () => {
 
   it("a project desktop gets the project's widgets and none of the hub's", () => {
     expect(offeredOn("project")).toEqual(
-      ["history", "note", "review", "shell", "sources", "terminal"],
+      ["diagrams", "history", "note", "review", "shell", "sources", "terminal"],
     );
   });
 
   it("the main and free desktops do not offer the project's widgets", () => {
     for (const kind of ["main", "free"] as const) {
       const types = offeredOn(kind);
-      for (const projectOnly of ["history", "review", "sources"]) {
+      for (const projectOnly of ["diagrams", "history", "review", "sources"]) {
         expect(types).not.toContain(projectOnly);
       }
     }

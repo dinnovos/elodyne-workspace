@@ -52,7 +52,7 @@ describe("which buttons each desktop shows", () => {
     expect(shown).not.toContain("Proyectos");
     expect(shown).not.toContain("Ajustes");
     expect(shown).toEqual(expect.arrayContaining(["Agente", "Terminal", "Nota"]));
-    expect(shown).toHaveLength(6);
+    expect(shown).toHaveLength(7);
   });
 
   it("a free desktop: only the general ones", () => {
@@ -141,7 +141,7 @@ describe("when they do not fit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Más widgets" }));
     const menu = screen.getByRole("menu");
     const items = within(menu).getAllByRole("menuitem");
-    expect(items.length + direct.length - 1).toBe(6);
+    expect(items.length + direct.length - 1).toBe(7);
 
     fireEvent.click(items[0]);
     expect(useDesktopStore.getState().widgets).toHaveLength(1);
