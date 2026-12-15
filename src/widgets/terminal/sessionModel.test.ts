@@ -8,6 +8,7 @@ import {
   renameSession,
   selectSession,
   sessionKeysOf,
+  setSessionExpanded,
 } from "./sessionModel";
 
 const WIDGET = "0b9f3c1e-5a7d-4e2b-9c64-1f8a2d3e4b5c";
@@ -133,5 +134,26 @@ describe("choosing, removing and renaming", () => {
     const cleared = renameSession(WIDGET, named ?? {}, "b", "   ");
     expect(cleared && readSessions(WIDGET, cleared).sessions[1]).toEqual({ key: "b" });
     expect(renameSession(WIDGET, config, "zzz", "x")).toBeNull();
+  });
+
+  it("remembers the unfolded folders of one session, and only that one", () => {
+    const config = { sessions: [{ key: "a" }, { key: "b" }], activeSession: "a" };
+    const patch = setSessionExpanded(WIDGET, config, "b", ["main|", "main|docs", "main|docs"]);
+    expect(patch && readSessions(WIDGET, patch).sessions).toEqual([{ key: "a" }, { key: "b", expanded: ["main|", "main|docs"] }]);
+    expect(setSessionExpanded(WIDGET, patch ?? {}, "b", ["main|", "main|docs"])).toBeNull();
+    expect(setSessionExpanded(WIDGET, config, "zzz", ["x"])).toBeNull();
+  });
+
+  it("keeps an empty list (everything folded on purpose) apart from never having chosen", () => {
+    const config = { sessions: [{ key: "a" }], activeSession: "a" };
+    const patch = setSessionExpanded(WIDGET, config, "a", []);
+    expect(patch && readSessions(WIDGET, patch).sessions[0].expanded).toEqual([]);
+  });
+
+  it("ignores a malformed list of unfolded folders", () => {
+    const config = { sessions: [{ key: "a", expanded: ["ok|", 3, "", null] }, { key: "b", expanded: "nope" }] };
+    const sessions = readSessions(WIDGET, config).sessions;
+    expect(sessions[0].expanded).toEqual(["ok|"]);
+    expect(sessions[1].expanded).toBeUndefined();
   });
 });

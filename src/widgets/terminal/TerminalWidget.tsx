@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback, useMemo, useState } from "react";
+import { useEffect, useId, useRef, useCallback, useMemo, useState } from "react";
 import { usePanels } from "./usePanels";
 import { PanelEdgeHandle } from "./PanelEdgeHandle";
 import type { WidgetProps } from "../../canvas/registry/types";
@@ -12,7 +12,8 @@ import { EntityDragGhost } from "./EntityDragGhost";
 import { useEntityDrag } from "./useEntityDrag";
 import { mentionPrompt, readPrompt, retakePrompt, type Retake } from "./retake";
 import { MemoryPicker } from "./MemoryPicker";
-import { ConversationPanel } from "./ConversationPanel";
+import { ConversationPanel, panelTabs, type Tab } from "./ConversationPanel";
+import { PanelRail } from "./PanelRail";
 import { FileTabs } from "./FileTabs";
 import { FileViewer } from "./FileViewer";
 import { closeFile, fileKey, MAX_OPEN_FILES, openFile, TERMINAL_TAB, type FileRef } from "./openFiles";
@@ -21,7 +22,7 @@ import { registerCloseGuard } from "./closeGuards";
 import { SessionsRail } from "./SessionsRail";
 import { UNTITLED_SESSION, type SessionReport } from "./SessionRow";
 import { useConversations } from "../conversations/useConversations";
-import { addSession, readSessions, removeSession, renameSession, selectSession, MAX_LIVE_SESSIONS } from "./sessionModel";
+import { addSession, readSessions, removeSession, renameSession, selectSession, setSessionExpanded, MAX_LIVE_SESSIONS } from "./sessionModel";
 import { closingNoteOfSessions } from "./sessionsClosing";
 import { endTerminalSession } from "./sessions";
 import { useSessionStatus } from "./useSessionStatus";
@@ -31,7 +32,6 @@ import { useTerminalConversation } from "./useTerminalConversation";
 import { useAttachments } from "./useAttachments";
 import { registerTerminalTyper } from "./terminalTypers";
 import { TERMINAL_KEY_ATTRIBUTE } from "./dropTarget";
-import { Paperclip, Search } from "lucide-react";
 import "./TerminalWidget.css";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -74,6 +74,8 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
   // An Agente widget holds several shells, one on screen at a time; each lives on the server under
   // its own key. The plain Terminal has the one under the widget's id.
   const view = useMemo(() => readSessions(id, config), [id, config]);
+  const configRef = useRef(config);
+  configRef.current = config;
   const activeSession = view.sessions.find(s => s.key === view.active) ?? view.sessions[0];
   const sessionKey = plain ? id : activeSession.key;
   // A widget opened to continue a conversation keeps it in the config's top-level keys, for its first shell.
@@ -101,6 +103,9 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
   const panelOpen = conversation !== null && panels.layout.right.open;
   const openPanel = () => { if (panels.right.folded) panels.right.toggle(); };
   const [pickerOpen, setPickerOpen] = useState(false);
+  // The rail at the right edge holds the panel's tabs, so the panel can fold and still be reached.
+  const railId = useId();
+  const [tab, setTab] = useState<Tab>("saved");
   // Files open as tabs over the terminal; the shell keeps running behind its own tab.
   const [openFiles, setOpenFiles] = useState<FileRef[]>([]);
   const [centre, setCentre] = useState<string>(TERMINAL_TAB);
@@ -128,6 +133,29 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
     });
   }, [id, plain, keys, statuses, reports, sessionKey, status, summary]);
 
+  // The explorer's unfolded folders belong to the session on screen, and the tree starts again from them.
+  const explorerMemory = useMemo(
+    () => (plain ? undefined : {
+      scope: sessionKey,
+      expanded: activeSession.expanded,
+      onExpandedChange: (ids: string[]) => {
+        const patch = setSessionExpanded(id, configRef.current, sessionKey, ids);
+        if (patch) updateConfig(id, patch);
+      },
+    }),
+    [plain, activeSession.expanded, id, sessionKey, updateConfig],
+  );
+  const railTabs = useMemo(() => (conversation ? panelTabs(projectId, true) : []), [conversation, projectId]);
+  const showRail = railTabs.length > 0 || Boolean(projectId && !plain) || attachments.canPick;
+  // A click on a tab opens the panel on it, switches to it, or folds the panel when it was the open one.
+  const selectTab = (next: Tab) => {
+    if (panelOpen && tab === next) {
+      panels.right.toggle();
+      return;
+    }
+    setTab(next);
+    openPanel();
+  };
   const change = useCallback((patch: Record<string, unknown>) => { setSessionNotice(null); updateConfig(id, patch); }, [id, updateConfig]);
   const openSession = useCallback((resumeWith?: { id: string; fork: boolean }) => {
     const added = addSession(id, config, resumeWith ? { resume: resumeWith } : {});
@@ -161,43 +189,6 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
         {projectFolder && <FolderPath path={projectFolder} className="fp--header" />}
         {branch && <span className="tw-branch" title="Rama de git de la conversación">{branch}</span>}
         <span className="tw-spacer" />
-        {conversation && (
-          <button
-            type="button"
-            className="tw-panel-btn"
-            aria-pressed={panelOpen}
-            title="Lo que ha salido de esta conversación: decisiones, tareas, dudas…"
-            onClick={panels.right.toggle}
-          >
-            Conversación
-            {summary.open > 0 && <span className="tw-panel-count" aria-label={`${summary.open} abiertos`}>{summary.open}</span>}
-          </button>
-        )}
-        {projectId && !plain && (
-          <button
-            type="button"
-            className="tw-clip-btn"
-            aria-label="Buscar en la memoria del proyecto"
-            aria-expanded={pickerOpen}
-            title="Buscar en la memoria y señalárselo a Claude: escribe un puntero en la terminal"
-            disabled={status !== "connected"}
-            onClick={() => setPickerOpen(open => !open)}
-          >
-            <Search size={14} aria-hidden="true" />
-          </button>
-        )}
-        {attachments.canPick && (
-          <button
-            type="button"
-            className="tw-clip-btn"
-            aria-label="Adjuntar archivos…"
-            title="Adjuntar archivos: escribe su ruta en la terminal para que Claude los lea"
-            disabled={status !== "connected"}
-            onClick={() => void attachments.pickFiles()}
-          >
-            <Paperclip size={14} aria-hidden="true" />
-          </button>
-        )}
       </div>
 
       {attachments.notice && (
@@ -233,6 +224,7 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
         </div>
       )}
 
+      <div className="tw-main">
       <div className="tw-body" ref={bodyRef}>
         {!plain && (
           <SessionsRail
@@ -266,9 +258,23 @@ export function TerminalWidget({ id, config, plain = false }: TerminalWidgetProp
         {panelOpen && conversation && (
           <>
             <PanelEdgeHandle edge={panels.right} label="Ancho del panel de la conversación" />
-            <ConversationPanel conversation={conversation} projectId={projectId} width={panels.layout.right.width} retake={retake} saved={saved} onOpenFile={showFile} />
+            <ConversationPanel conversation={conversation} projectId={projectId} width={panels.layout.right.width} retake={retake} saved={saved} onOpenFile={showFile} activeFile={shownFile} explorerMemory={explorerMemory} tab={tab} onTab={setTab} railId={railId} />
           </>
         )}
+      </div>
+      {showRail && (
+        <PanelRail
+          id={railId}
+          tabs={railTabs}
+          active={tab}
+          panelOpen={panelOpen}
+          blocked={!panels.right.folded && !panels.layout.right.open}
+          counts={{ open: summary.open, doubts: summary.doubts }}
+          onTab={selectTab}
+          search={projectId && !plain ? { open: pickerOpen, disabled: status !== "connected", onClick: () => setPickerOpen(open => !open) } : undefined}
+          attach={attachments.canPick ? { disabled: status !== "connected", onClick: () => void attachments.pickFiles() } : undefined}
+        />
+      )}
       </div>
 
       <div className="tw-statusbar">

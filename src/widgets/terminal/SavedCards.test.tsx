@@ -19,7 +19,7 @@ import * as api from "../history/api";
 import { entity } from "../history/fixtures";
 import { advance, flush } from "../history/testing";
 import { shortWhen } from "./SavedCards";
-import { ConversationPanel } from "./ConversationPanel";
+import { ConversationPanel } from "./testPanel";
 import type { Retake } from "./retake";
 import { UNDO_MS } from "./useItemActions";
 

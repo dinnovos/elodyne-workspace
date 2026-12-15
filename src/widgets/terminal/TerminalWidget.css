@@ -123,11 +123,30 @@
 /* ── Terminal viewport ──────────────────────────────────────────────────────── */
 
 /* The terminal and, when a conversation runs in it, its side panel. */
-.tw-body {
+.tw-main {
   flex: 1;
   min-height: 0;
   display: flex;
 }
+
+.tw-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+/* ── Rail: the panel's tabs and the prompt's actions, always at the right edge ─ */
+.pr-rail { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 2px; width: 36px; padding: 6px 0; border-left: 1px solid var(--border-default); background: var(--bg-raised); }
+.pr-tabs { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.pr-spacer { flex: 1; }
+.pr-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; transition: color 0.12s, background 0.12s; }
+.pr-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.pr-btn[aria-selected="true"] { background: var(--bg-hover); color: var(--text-primary); box-shadow: inset -2px 0 0 var(--accent); }
+.pr-btn:disabled { opacity: 0.45; cursor: default; }
+.pr-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.pr-badge { position: absolute; top: 1px; right: 0; min-width: 14px; padding: 0 3px; border-radius: 999px; background: var(--bg-hover); border: 1px solid var(--border-default); color: var(--text-primary); font-size: 9.5px; line-height: 12px; text-align: center; font-variant-numeric: tabular-nums; box-sizing: border-box; }
+.pr-badge--doubt { top: auto; bottom: 1px; border-color: var(--hw-review); color: var(--hw-review); }
 
 .tw-terminal {
   flex: 1;
@@ -137,18 +156,6 @@
 }
 
 /* ── Conversation panel ─────────────────────────────────────────────────────── */
-
-.tw-panel-btn {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm, 4px);
-  border: 1px solid var(--border-default);
-  background: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.tw-panel-btn:hover { background: var(--bg-hover); }
-.tw-panel-btn[aria-pressed="true"] { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-strong); }
 
 .tw-panel {
   flex: 0 0 var(--tw-panel-width, 260px);
@@ -162,7 +169,7 @@
   font-size: 12.5px;
 }
 .tw-panel-title {
-  margin: 0 0 6px;
+  margin: 0 0 10px;
   font-size: 13px;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -346,21 +353,13 @@
 /* ── Side panel: layout, tabs, resizer ─────────────────────────────────────── */
 .tw-panel { display: flex; flex-direction: column; gap: 0; }
 .tw-panel-wide { overflow: hidden; }
-.tw-panel > .tw-panel-title, .tw-panel > .tb-tabs { flex: 0 0 auto; }
+.tw-panel > .tw-panel-title { flex: 0 0 auto; }
 .tw-resizer { flex: 0 0 6px; margin: 0 -3px; z-index: 1; cursor: col-resize; touch-action: none; background: transparent; }
 .tw-resizer:hover, .tw-resizer--active, .tw-resizer:focus-visible { background: var(--border-strong); outline: none; }
 
-/* Tabs: a strip across the panel; the open one is underlined and what it holds sits under it */
-.tb-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px 10px; padding: 0 12px; border-bottom: 1px solid var(--border-default); }
-.tb-tab { flex: 0 0 auto; margin-bottom: -1px; padding: 7px 7px 8px; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-muted); font: 500 12px var(--font-ui); cursor: pointer; transition: color 0.12s, border-color 0.12s; }
-/* More tabs are hidden past the right edge: it fades. */
-.tb-tabs--more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
-.tb-tab:hover { color: var(--text-primary); }
-.tb-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); }
-.tb-tab:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: 4px; }
 .tb-pane { min-width: 0; }
 .tw-panel-wide .tb-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.tw-panel-btn:focus-visible, .sc-head:focus-visible, .sc-card:focus-visible, .rd-older button:focus-visible, .rd-jump:focus-visible, .rd-font button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.sc-head:focus-visible, .sc-card:focus-visible, .rd-older button:focus-visible, .rd-jump:focus-visible, .rd-font button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 
 /* ── Saved items: grouped by kind, one compact row each ─────────────────────── */
 .sc-root { display: flex; flex-direction: column; gap: 12px; }
@@ -566,10 +565,7 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 @media (prefers-reduced-motion: reduce) { .rt-ghost { animation: none; } .tw-terminal--retake, .tw-terminal--retake::after { transition: none; } }
 
 /* ── Attaching files: the clip button, the notice and the mark while files are dragged over ── */
-.tw-clip-btn { display: inline-flex; align-items: center; padding: 3px 6px; border: 1px solid var(--border-default); border-radius: 5px; background: none; color: var(--text-secondary); cursor: pointer; }
-.tw-clip-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
-.tw-clip-btn:disabled { opacity: 0.45; cursor: default; }
-.tw-clip-btn:focus-visible, .tw-notice button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.tw-notice button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .tw-notice { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; font-size: 12px; color: var(--text-primary); background: var(--bg-raised); border-bottom: 1px solid var(--border-default); }
 .tw-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .tw-notice button { padding: 0 6px; border: 0; border-radius: 5px; background: none; color: var(--text-muted); font: inherit; font-size: 16px; line-height: 1.2; cursor: pointer; }
@@ -632,8 +628,6 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .rd-mark-more { align-self: center; color: var(--text-muted); font-size: 11px; }
 
 /* Counts on the tabs and on the terminal's button (savedSummary.ts) */
-.tb-count, .tw-panel-count { display: inline-block; min-width: 16px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--bg-hover); color: var(--text-primary); font-size: 10.5px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
-.tb-doubt { display: inline-block; margin-left: 4px; width: 16px; border: 1px solid var(--hw-review); border-radius: 999px; color: var(--hw-review); font-size: 10.5px; line-height: 14px; text-align: center; }
 
 /* Search the memory from the terminal (MemoryPicker.tsx) */
 .mp-root { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border-default); background: var(--bg-raised); color: var(--text-primary); font-size: 12.5px; }
@@ -740,15 +734,15 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .ftab:hover { color: var(--text-primary); }
 .ftab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); }
 .ftab:focus-visible, .ftab-close:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; border-radius: 4px; }
-.fv-root--code { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.fv-code { flex: 1 1 auto; min-height: 0; }
-.fv-root--code > .fv-note { padding: 14px 18px; }
 .ftab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ftab-close { display: inline-flex; margin: 0 2px 0 -4px; padding: 3px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); cursor: pointer; }
 .ftab-close:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 .fv-root { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px; background: var(--bg-raised); color: var(--text-primary); font: 13px/1.55 var(--font-ui); }
 .fv-doc { max-width: 90%; margin: 0 auto; }
+.fv-root--code { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.fv-code { flex: 1 1 auto; min-height: 0; }
+.fv-root--code > .fv-note { padding: 14px 18px; }
 .fv-plain { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.5 var(--font-data, monospace); }
 .fv-image { display: flex; justify-content: center; }
 .fv-image img { max-width: 100%; height: auto; border-radius: 6px; }
@@ -780,16 +774,32 @@ body.sc-dragging, body.sc-dragging * { cursor: grabbing !important; user-select:
 .fv-note--problem { color: var(--text-primary); }
 
 .ft-root { display: flex; flex-direction: column; gap: 8px; }
-.ft-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ft-bar { flex-wrap: wrap; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ft-hint { margin: 0; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-secondary); }
 .ft-refresh { display: inline-flex; padding: 4px; border: 0; border-radius: 4px; background: none; color: var(--text-secondary); cursor: pointer; }
 .ft-refresh:hover { background: var(--bg-hover); color: var(--text-primary); }
 .ft-refresh:focus-visible, .ft-retry:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.ft-add { display: flex; flex-basis: 100%; align-items: center; gap: 6px; }
+.ft-add-input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--border-subtle); border-radius: 5px; background: var(--bg-raised); color: var(--text-primary); font: inherit; font-size: 12px; }
+.ft-add-error { flex-basis: 100%; }
+.ex-drop { display: contents; }
+.ex-drop--over > .ex-row, .ex-drop[data-drop-over] > .ex-row { background: var(--bg-hover); outline: 2px dashed var(--border-focus); outline-offset: -2px; }
+.ft-root [hidden] { display: none; }
+.ft-search { display: flex; align-items: center; gap: 4px; padding: 0 6px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-raised); }
+.ft-search:focus-within { border-color: var(--border-focus); }
+.ft-search-icon { flex: none; color: var(--text-secondary); }
+.ft-search-input { flex: 1; min-width: 0; padding: 5px 0; border: 0; outline: 0; background: none; color: var(--text-primary); font: inherit; font-size: 12.5px; }
+.ex-hits { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.ex-hit { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 2px 6px; border: 0; border-radius: 5px; background: none; color: var(--text-primary); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.ex-hit:hover { background: var(--bg-hover); }
+.ex-hit:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.ex-hit-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 11px; }
 .ft-empty, .ft-note { margin: 0; color: var(--text-secondary); }
 .ft-retry { padding: 0; border: 0; background: none; color: var(--text-primary); font: inherit; text-decoration: underline; cursor: pointer; }
 .ex-tree { display: flex; flex-direction: column; }
 .ex-row { display: flex; align-items: center; gap: 4px; min-height: 24px; padding-right: 6px; border-radius: 5px; color: var(--text-primary); cursor: pointer; user-select: none; font-size: 12.5px; }
 .ex-row:hover { background: var(--bg-hover); }
+.ex-row--active { background: var(--bg-hover); box-shadow: inset 2px 0 0 var(--accent); }
 .ex-row:focus-visible, .ex-row--focus:focus { outline: 2px solid var(--border-focus); outline-offset: -2px; }
 .ex-row--dim { color: var(--text-secondary); }
 .ex-chevron { flex: 0 0 14px; display: inline-flex; justify-content: center; color: var(--text-secondary); transition: transform 0.12s; }

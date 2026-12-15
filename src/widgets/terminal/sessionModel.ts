@@ -15,6 +15,9 @@ export const MAX_SESSION_NAME_CHARS = 80;
 const VALID_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 const KEY_BASE_CHARS = 50;
 const SUFFIX_CHARS = 8;
+/** Unfolded folders of the explorer kept per session, and the longest id kept (ids hold a path). */
+export const MAX_EXPANDED_FOLDERS = 200;
+const MAX_EXPANDED_ID_CHARS = 1024;
 
 export interface AgentSession {
   /** The shell's key on the server. */
@@ -23,6 +26,8 @@ export interface AgentSession {
   name?: string;
   /** The conversation a new shell continues (ignored once the shell exists). */
   resume?: ResumeConversation;
+  /** The explorer's unfolded folders (tree item ids), so the tree comes back as the person left it. */
+  expanded?: string[];
 }
 
 export interface SessionsView {
@@ -48,12 +53,19 @@ function parseResume(value: unknown): ResumeConversation | undefined {
   return { id: value.id, fork: value.fork === true };
 }
 
+function parseExpanded(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const ids = value.filter((id): id is string => typeof id === "string" && id !== "" && id.length <= MAX_EXPANDED_ID_CHARS);
+  return [...new Set(ids)].slice(0, MAX_EXPANDED_FOLDERS);
+}
+
 function parseSession(value: unknown): AgentSession | null {
   if (!isRecord(value) || typeof value.key !== "string" || !VALID_KEY.test(value.key)) return null;
   const session: AgentSession = { key: value.key };
   if (typeof value.name === "string" && value.name.trim() !== "") session.name = value.name.trim();
   const resume = parseResume(value.resume);
   if (resume) session.resume = resume;
+  if (Array.isArray(value.expanded)) session.expanded = parseExpanded(value.expanded);
   return session;
 }
 
@@ -117,6 +129,26 @@ export function addSession(
   const key = newKey(widgetId, new Set(view.sessions.map(s => s.key)), makeSuffix);
   const session: AgentSession = options.resume ? { key, resume: options.resume } : { key };
   return { ok: true, key, patch: patchOf({ sessions: [...view.sessions, session], active: key }) };
+}
+
+/** The config patch that remembers which folders of the explorer a session has unfolded; null when nothing changes. */
+export function setSessionExpanded(
+  widgetId: string,
+  config: Record<string, unknown>,
+  key: string,
+  expanded: readonly string[],
+): Record<string, unknown> | null {
+  const view = readSessions(widgetId, config);
+  const current = view.sessions.find(s => s.key === key);
+  if (!current) return null;
+  const next = parseExpanded(expanded);
+  if (current.expanded !== undefined && next.join("\n") === current.expanded.join("\n")) return null;
+  const sessions = view.sessions.map(s => {
+    if (s.key !== key) return s;
+    const { expanded: _old, ...rest } = s;
+    return { ...rest, expanded: next };
+  });
+  return patchOf({ ...view, sessions });
 }
 
 export function selectSession(widgetId: string, config: Record<string, unknown>, key: string): Record<string, unknown> | null {

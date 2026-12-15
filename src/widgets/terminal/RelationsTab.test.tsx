@@ -27,7 +27,7 @@ import * as historyApi from "../history/api";
 import { entity } from "../history/fixtures";
 import { flush } from "../history/testing";
 import * as reviewApi from "../review/api";
-import { ConversationPanel } from "./ConversationPanel";
+import { ConversationPanel } from "./testPanel";
 
 const fetchConnections = vi.mocked(historyApi.fetchConnections);
 const fetchReviews = vi.mocked(reviewApi.fetchReviews);

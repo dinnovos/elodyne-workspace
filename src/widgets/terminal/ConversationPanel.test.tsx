@@ -21,7 +21,7 @@ vi.mock("./transcriptApi", async importOriginal => {
 import * as historyApi from "../history/api";
 import { entity } from "../history/fixtures";
 import { flush } from "../history/testing";
-import { ConversationPanel } from "./ConversationPanel";
+import { ConversationPanel } from "./testPanel";
 import * as transcriptApi from "./transcriptApi";
 
 const fetchConnections = vi.mocked(historyApi.fetchConnections);
@@ -80,7 +80,7 @@ describe("the tabs of the side panel", () => {
     const chat = screen.getByRole("tab", { name: "Conversación" });
     expect(saved.tabIndex).toBe(0);
     expect(chat.tabIndex).toBe(-1);
-    fireEvent.keyDown(saved, { key: "ArrowRight" });
+    fireEvent.keyDown(saved, { key: "ArrowDown" });
     await flush();
     expect(chat.getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(chat);
@@ -88,12 +88,12 @@ describe("the tabs of the side panel", () => {
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(chat.id);
     const graph = screen.getByRole("tab", { name: "Relaciones" });
     const documents = screen.getByRole("tab", { name: "Documentos" });
-    fireEvent.keyDown(chat, { key: "ArrowRight" });
+    fireEvent.keyDown(chat, { key: "ArrowDown" });
     expect(graph.getAttribute("aria-selected")).toBe("true");
-    fireEvent.keyDown(graph, { key: "ArrowRight" });
+    fireEvent.keyDown(graph, { key: "ArrowDown" });
     expect(documents.getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(documents.id);
-    fireEvent.keyDown(documents, { key: "ArrowRight" });
+    fireEvent.keyDown(documents, { key: "ArrowDown" });
     expect(saved.getAttribute("aria-selected")).toBe("true");
     fireEvent.click(chat);
     expect(chat.getAttribute("aria-selected")).toBe("true");
@@ -103,7 +103,7 @@ describe("the tabs of the side panel", () => {
   it("Ctrl+F from anywhere in the panel opens the conversation with the cursor in its search box", async () => {
     render(<ConversationPanel width={360} projectId="p1" conversation={conversation} />);
     await flush();
-    fireEvent.keyDown(screen.getByRole("tab", { name: /^Lo guardado/ }), { key: "f", ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole("tabpanel"), { key: "f", ctrlKey: true });
     await flush();
     expect(screen.getByRole("tab", { name: "Conversación" }).getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(screen.getByLabelText("Buscar en la conversación"));
@@ -114,7 +114,7 @@ describe("the tabs of the side panel", () => {
     render(<ConversationPanel width={360} projectId={null} conversation={conversation} />);
     await flush();
     // The conversation and the documents are a project's; what was saved and its graph are not.
-    expect(screen.getAllByRole("tab").map(t => t.textContent)).toEqual(["Lo guardado", "Relaciones"]);
+    expect(screen.getAllByRole("tab").map(t => t.getAttribute("aria-label"))).toEqual(["Lo guardado", "Relaciones"]);
     expect(screen.queryByRole("tab", { name: "Documentos" })).toBeNull();
     vi.useRealTimers();
   });
@@ -180,8 +180,11 @@ describe("going from a saved item to where it was said", () => {
     });
     render(<ConversationPanel width={360} projectId="p1" conversation={conversation} />);
     await flush();
-    expect(screen.getByRole("tab", { name: /^Lo guardado/ }).textContent).toContain("2");
-    screen.getByRole("img", { name: "1 sin confirmar" });
+    const saved = screen.getByRole("tab", { name: /^Lo guardado/ });
+    expect(saved.textContent).toContain("2");
+    // The strip shows icons only, so the counts are in the tab's name and its tooltip too.
+    expect(saved.getAttribute("aria-label")).toBe("Lo guardado, 2 abiertos, 1 sin confirmar");
+    expect(saved.getAttribute("title")).toBe("Lo guardado, 2 abiertos, 1 sin confirmar");
     vi.useRealTimers();
   });
 

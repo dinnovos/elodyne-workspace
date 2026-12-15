@@ -1,18 +1,17 @@
 // The side panel of a terminal: what has come out of the conversation running in it (a tree that
 // stays current while Claude saves), the graph of it, the conversation itself, to read, search and
-// save its blocks, and the documents used in it. The strip of tabs runs across the panel and what the
+// save its blocks, and the documents used in it. The tabs are the rail's (`PanelRail`, at the widget's edge) and what the
 // open tab holds sits under it. The panel owns what the tabs share: the saved items (read once), the
 // actions on them, their modal and the way to take one up in the terminal. All text.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Network } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Bookmark, FileText, FolderTree, MessageSquare, Network, type LucideIcon } from "lucide-react";
 import type { Entity } from "../history/api";
 import { useConversationItems } from "../conversations/useConversationItems";
-import { summarize } from "./savedSummary";
 import { SavedCards } from "./SavedCards";
 import { ConversationReader } from "./ConversationReader";
 import { DocumentsTab } from "./DocumentsTab";
-import { ExplorerTab } from "./ExplorerTab";
+import { ExplorerTab, type ExplorerMemory } from "./ExplorerTab";
 import type { FileRef } from "./openFiles";
 import { EntityModal } from "./EntityModal";
 import { ItemToast } from "./ItemToast";
@@ -33,27 +32,42 @@ export interface SavedItems {
   reload: () => void;
 }
 
-type Tab = "saved" | "conversation" | "graph" | "documents" | "files";
+export type Tab = "saved" | "conversation" | "graph" | "documents" | "files";
 
-const TABS: { id: Tab; label: string; needsProject: boolean }[] = [
-  { id: "saved", label: "Lo guardado", needsProject: false },
-  { id: "conversation", label: "Conversación", needsProject: true },
-  { id: "graph", label: "Relaciones", needsProject: false },
-  { id: "documents", label: "Documentos", needsProject: true },
-  { id: "files", label: "Archivos", needsProject: true },
+// The rail shows only icons; the label is the tab's accessible name and its tooltip.
+export const TABS: { id: Tab; label: string; icon: LucideIcon; needsProject: boolean }[] = [
+  { id: "saved", label: "Lo guardado", icon: Bookmark, needsProject: false },
+  { id: "conversation", label: "Conversación", icon: MessageSquare, needsProject: true },
+  { id: "graph", label: "Relaciones", icon: Network, needsProject: false },
+  { id: "documents", label: "Documentos", icon: FileText, needsProject: true },
+  { id: "files", label: "Archivos", icon: FolderTree, needsProject: true },
 ];
+
+/** The tabs a panel offers: the ones that need a project only with one, the files only when a file can be opened. */
+export function panelTabs(projectId: string | null, canOpenFiles: boolean): typeof TABS {
+  return TABS.filter(t => (projectId || !t.needsProject) && (t.id !== "files" || canOpenFiles));
+}
 
 /** Tabs whose content needs the whole height of the panel instead of a list that scrolls. */
 const FILLING_TABS: ReadonlySet<Tab> = new Set(["conversation", "graph"]);
 
-export function ConversationPanel({ conversation, projectId, width, retake, saved: shared, onOpenFile }: {
+export function ConversationPanel({ conversation, projectId, width, retake, saved: shared, onOpenFile, activeFile, explorerMemory, tab, onTab, railId }: {
   conversation: TerminalConversation; projectId: string | null; width: number; retake?: Retake;
   /** Opens a file of the project as a tab over the terminal; without it the files tab is not offered. */
   onOpenFile?: (file: FileRef) => void;
+  /** The file on screen over the terminal; the files tab shows where it is. */
+  activeFile?: FileRef | null;
+  /** What the files tab keeps between visits (the folders left unfolded). */
+  explorerMemory?: ExplorerMemory;
+  /** The open tab; the rail at the widget's edge holds the tabs, so whoever draws the panel owns this. */
+  tab: Tab;
+  onTab: (tab: Tab) => void;
+  /** The id prefix the rail's tabs use, so the panel is labelled by the open one. */
+  railId: string;
   /** The saved items, when the terminal already reads them (it counts them and tells what is new); otherwise read here. */
   saved?: SavedItems;
 }) {
-  const [tab, setTab] = useState<Tab>("saved");
+  const setTab = onTab;
   /** Goes up each time Ctrl+F asks for the search box of the conversation. */
   const [searchAsked, setSearchAsked] = useState(0);
   /** Where a saved item was said, until the reader takes it. */
@@ -62,33 +76,16 @@ export function ConversationPanel({ conversation, projectId, width, retake, save
   const [graphFocus, setGraphFocus] = useState<GraphFocus | null>(null);
   const focusNonce = useRef(0);
   const [openId, setOpenId] = useState<string | null>(null);
-  const base = useId();
-  const strip = useRef<HTMLDivElement>(null);
+  const base = railId;
 
   const own = useConversationItems(shared ? null : conversation.entity_id, true);
   const saved = shared ?? own;
   const actions = useItemActions(saved.items);
   // The conversation is only read from a project's copy of it, and documents are the project's.
-  const tabs = TABS.filter(t => (projectId || !t.needsProject) && (t.id !== "files" || onOpenFile));
+  const tabs = panelTabs(projectId, Boolean(onOpenFile));
   const shown = tabs.some(t => t.id === tab) ? tab : tabs[0].id;
   // A jump the reader never took (it was still loading) must not fire when the tab is opened later.
   useEffect(() => { if (shown !== "conversation") setJump(null); }, [shown]);
-  // The strip scrolls when the panel is narrow: the open tab is brought into view and an edge that hides
-  // more tabs fades, so nothing looks cut off by accident.
-  const [moreRight, setMoreRight] = useState(false);
-  const checkOverflow = useCallback(() => {
-    const el = strip.current;
-    if (el) setMoreRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
-  }, []);
-  useEffect(() => {
-    const el = strip.current;
-    el?.querySelector<HTMLElement>("[aria-selected=true]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    checkOverflow();
-    if (!el || typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(checkOverflow);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [shown, width, tabs.length, checkOverflow]);
   const tabId = (id: Tab) => `${base}-tab-${id}`;
   const paneId = `${base}-pane`;
 
@@ -131,39 +128,11 @@ export function ConversationPanel({ conversation, projectId, width, retake, save
     );
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const at = tabs.findIndex(t => t.id === shown);
-    const to = e.key === "ArrowRight" ? (at + 1) % tabs.length
-      : e.key === "ArrowLeft" ? (at - 1 + tabs.length) % tabs.length
-      : e.key === "Home" ? 0
-      : e.key === "End" ? tabs.length - 1
-      : -1;
-    if (to < 0) return;
-    e.preventDefault();
-    setTab(tabs[to].id);
-    strip.current?.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus();
-  };
-
-  const summary = useMemo(() => summarize(visible, actions.statusOf), [visible, actions]);
   const originOfOpened = opened && projectId ? jumpTargetOf(opened) : null;
 
   return (
     <aside className={`cv-root tw-panel${FILLING_TABS.has(shown) ? " tw-panel-wide" : ""}`} style={{ flexBasis: width }} aria-label="Lo que salió de esta conversación" onKeyDown={onPanelKeyDown}>
       <h3 className="tw-panel-title" title={conversation.title}>{conversation.title}</h3>
-      <div className={`tb-tabs${moreRight ? " tb-tabs--more" : ""}`} role="tablist" ref={strip} onKeyDown={onKeyDown} onScroll={checkOverflow}>
-        {tabs.map(t => (
-          <button key={t.id} type="button" role="tab" id={tabId(t.id)} className="tb-tab" aria-selected={shown === t.id}
-            aria-controls={paneId} tabIndex={shown === t.id ? 0 : -1} onClick={() => setTab(t.id)}>
-            {t.label}
-            {t.id === "saved" && summary.open > 0 && (
-              <span className="tb-count" aria-label={`${summary.open} abiertos`}>{summary.open}</span>
-            )}
-            {t.id === "saved" && summary.doubts > 0 && (
-              <span className="tb-doubt" role="img" aria-label={`${summary.doubts} sin confirmar`} title={`${summary.doubts} sin confirmar`}>?</span>
-            )}
-          </button>
-        ))}
-      </div>
       <div className="tb-pane" role="tabpanel" id={paneId} aria-labelledby={tabId(shown)}>
         {shown === "saved" && (
           <SavedCards entityId={conversation.entity_id} saved={saved} actions={actions} retake={retake} takeUp={takeUp}
@@ -178,7 +147,7 @@ export function ConversationPanel({ conversation, projectId, width, retake, save
           <RelationsTab conversationId={conversation.entity_id} projectId={projectId} actions={actions} focus={graphFocus} />
         )}
         {shown === "documents" && projectId && <DocumentsTab projectId={projectId} conversationId={conversation.entity_id} retake={retake} />}
-        {shown === "files" && projectId && onOpenFile && <ExplorerTab projectId={projectId} onOpen={onOpenFile} />}
+        {shown === "files" && projectId && onOpenFile && <ExplorerTab projectId={projectId} onOpen={onOpenFile} active={activeFile} memory={explorerMemory} />}
       </div>
       {actions.toast && <ItemToast toast={actions.toast} dismiss={actions.dismiss} />}
       {opened && (

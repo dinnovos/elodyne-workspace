@@ -31,3 +31,23 @@ export function fetchProjectFile(projectId: string, root: string, path: string):
   const query = new URLSearchParams({ root, path });
   return apiGetBlob(`/api/v1/projects/${encodeURIComponent(projectId)}/files?${query.toString()}`);
 }
+
+/** A file or folder whose name matched a search; `path` is inside the folder searched. */
+export interface NameHit {
+  path: string;
+  name: string;
+  kind: "dir" | "file";
+  viewable: boolean;
+}
+
+export interface NameSearchResults {
+  hits: NameHit[];
+  /** There was more than was searched or listed. */
+  truncated: boolean;
+}
+
+/** The files and folders of the project folder `root` whose name contains `text`. */
+export function searchTree(projectId: string, root: string, text: string): Promise<NameSearchResults> {
+  const query = new URLSearchParams({ root, q: text });
+  return apiGet<NameSearchResults>(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/search?${query.toString()}`);
+}
