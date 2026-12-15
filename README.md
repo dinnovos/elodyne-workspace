@@ -374,11 +374,17 @@ Output:
 |----------|------|
 | Standalone `.exe` (no installer) | `src-tauri/target/release/elodyne.exe` |
 | NSIS installer | `src-tauri/target/release/bundle/nsis/Elodyne Workspace_<version>_x64-setup.exe` |
-| MSI installer | `src-tauri/target/release/bundle/msi/Elodyne Workspace_<version>_x64_en-US.msi` |
 
-No signing keys required for a local build — `TAURI_SIGNING_PRIVATE_KEY` /
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are only needed to produce a signed
-`latest.json` for the auto-updater (see *Releasing a new version* below).
+The release builds only the NSIS installer, and the config signs it for the auto-updater
+(`bundle.createUpdaterArtifacts`), so a full local build needs `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in the environment (see *Releasing a new version* below).
+To try a build without them, skip the installer: `npm run tauri:build -- --no-bundle` produces
+only the standalone `.exe`.
+
+The standalone `.exe` is the only build that exercises the code compiled for release (the
+sidecar launch, stop and restart around an update): `cargo check` in `src-tauri` compiles the
+development variant, which leaves that code out. To check it without a full build, use
+`cargo check --features tauri/custom-protocol` inside `src-tauri`.
 
 ---
 
@@ -413,56 +419,123 @@ Go to your repository → **Settings → Secrets and variables → Actions** and
 > The public key is already committed in `src-tauri/tauri.conf.json` under
 > `plugins.updater.pubkey`. Do not change it unless you regenerate the key pair.
 
+> **Back up the private key and its password** (a password manager, not the repository).
+> Installed apps only accept updates signed with the key that matches the `pubkey` they
+> shipped with. If the private key is lost, no installed copy can update itself: everyone
+> would have to download and install a new version by hand. If it is ever **leaked**, the
+> same applies in reverse: whoever holds it can sign an update every installed copy accepts,
+> and there is no way to revoke it from afar. Rotating it means publishing one last version,
+> signed with the old key, that carries the new `pubkey`.
+
 ---
 
 ### Publishing a release
 
-#### Step 1 — Bump the version
+A release is made only by pushing a tag. A normal `git push` builds and publishes nothing.
+The tag is always `v` + the version in the files (`v0.2.0` for `0.2.0`), and only stable
+versions exist: there is no beta channel, because whatever is published as the latest release
+reaches every installed copy through the auto-updater. The pipeline refuses a tag that does not
+match the files, and the version script refuses a pre-release suffix.
+
+#### Step 1 — Set the version
 
 ```powershell
-.\scripts\bump-version.ps1 0.2.0
-# or for a pre-release (use numeric-only suffix — WiX MSI requirement):
-.\scripts\bump-version.ps1 0.2.0-1
+npm run version:set -- 0.2.0
 ```
 
-> The Windows MSI bundler (WiX) only accepts numeric pre-release identifiers.
-> Use `0.2.0-1` instead of `0.2.0-beta.1`. The git tag and GitHub release
-> title can still use the friendly name (e.g. tag `v0.2.0-beta.1`).
+This writes the version into every file that holds it, changing nothing else in them:
 
-This updates the version in three files simultaneously:
+- `src-tauri/Cargo.toml` (the installer and `latest.json` take their version from here)
+- `Cargo.toml` (workspace: `elodyne-core`, `elodyne-memory`)
+- `package.json` and `package-lock.json`
+- `Cargo.lock` and `src-tauri/Cargo.lock` (Elodyne's own crates)
 
-- `src-tauri/Cargo.toml` (source of truth for the installer)
-- `Cargo.toml` (workspace)
-- `package.json` (cosmetic sync)
+`npm run version:check` verifies they all agree, and
+`.\scripts\bump-version.ps1 -Check -Tag v0.2.0` also checks them against a tag.
 
 #### Step 2 — Commit, tag, and push
 
 ```powershell
-git add src-tauri/Cargo.toml Cargo.toml package.json
-git commit -m "chore: bump version to 0.2.0"
+git add src-tauri/Cargo.toml Cargo.toml package.json package-lock.json Cargo.lock src-tauri/Cargo.lock
+git commit -m "chore: release 0.2.0"
 git tag v0.2.0
-git push origin main --tags
+git push
+git push origin v0.2.0
 ```
 
-Pushing the tag starts the GitHub Actions release pipeline automatically.
+Pushing the tag starts the GitHub Actions release pipeline.
 
-#### Step 3 — Wait for the build (~10 min)
+#### Step 3 — Wait for the build (about 10 minutes)
 
-The workflow (`.github/workflows/release.yml`) will:
+The workflow (`.github/workflows/release.yml`) runs two jobs. Nothing is cached between
+releases (a tag cannot see another tag's cache), so every build is a cold one.
 
-1. Build the `elodyne-core` sidecar (Rust)
-2. Build and sign the Tauri app (Windows installer `.msi` + `.exe`)
-3. Create a **draft** GitHub Release with the installer and `latest.json`
-
-Tags containing `beta`, `alpha`, or `rc` are automatically marked as pre-releases.
+1. **verify** — no secrets, read-only: the versions match the tag, `npx tsc -b` and `npm test`.
+   If anything fails, nothing is built or published.
+2. **release** — builds the `elodyne-core` sidecar, builds and signs the Tauri app, creates a
+   **draft** GitHub Release with the NSIS installer (`…_x64-setup.exe`), its `.sig` signature
+   and `latest.json`, and then checks those assets are really there (`latest.json` carries the
+   tag's version, a Windows entry, a signature, and an address under this release that points to
+   the installer). A Rust compile error shows up here, not in `verify`.
 
 #### Step 4 — Publish the draft release
 
-Go to **GitHub → Releases**, review the draft, edit the release notes if needed,
-and click **Publish release**.
+Go to **GitHub → Releases**, review the draft, edit the release notes if needed, and click
+**Publish release**. The draft is deliberate: the app reads
+`releases/latest/download/latest.json`, which never sees a draft, so nothing reaches users
+until you publish.
 
-Once published, users who already have Elodyne installed will see an update prompt
-the next time the app checks (on startup or via the updater plugin).
+### Hardening the release pipeline (GitHub settings)
+
+The signing key is the root of trust of every update, and a tag push runs the workflow as it is
+in the tagged commit. Anyone who can push a tag could push a modified workflow that reads the
+secrets. These settings are not in the repository, so they have to be set once on GitHub
+(Settings of `dinnovos/elodyne-workspace`):
+
+1. **Environment with approval.** *Environments → New environment* named `release`; add
+   yourself under *Required reviewers*; move `TAURI_SIGNING_PRIVATE_KEY` and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from the repository secrets to that environment's
+   secrets; then add `environment: release` to the `release` job in the workflow. A build that
+   would use the key waits for your approval first.
+2. **Who can create release tags.** *Rules → Rulesets → New tag ruleset*, target `v*`,
+   restrict creations to administrators.
+3. **Pin the actions.** The workflow uses version tags (`@v4`, `@v0`…), which their owners can
+   move. Pinning each action to a commit SHA, and enabling Dependabot for `github-actions`,
+   removes that exposure.
+
+With a single person holding write access, (1) and (2) cost nothing and are still worth doing;
+they matter the moment someone else gets access.
+
+### How the app updates itself
+
+Shortly after it opens (and every 6 hours while it stays open) the desktop app asks that
+`latest.json` whether a newer version exists. If so, it asks the person; it never installs by
+itself, and it does not ask while its window is hidden in the tray or another dialog is open.
+On "Actualizar" it downloads the installer, checks its signature against the embedded public
+key, ends the sidecar (the installer has to replace its file) and runs the installer.
+**Open terminals end with the update**, and the dialog says so. If the installation fails, the
+sidecar is started again and the failure is shown; if it cannot be started, the message says to
+close and reopen Elodyne.
+
+A version the person answers "Más tarde" to, or whose installation failed, is not offered again
+until the app is reopened.
+
+### Known limits
+
+- **SmartScreen.** The installer carries no Windows code-signing certificate, so the first
+  install shows a SmartScreen warning ("Más información" → "Ejecutar de todos modos"). Updates
+  started from inside the app are verified by the updater's own signature and do not show it.
+- **Versions before the update check.** Installed betas (`0.1.0-beta.1` to `beta.3`) do not
+  contain the update check, so they never update by themselves: install the first stable
+  version by hand once; from then on updates are automatic.
+- **Windows only.** The pipeline builds and publishes the Windows installer only.
+- **The installer can be stopped from outside.** The updater starts the installer and exits
+  without looking at the result. If a security product blocks it, the app closes and nothing is
+  installed; opening Elodyne again starts the old version and offers the update again.
+- **First end-to-end test.** The update path needs two published versions to try for real:
+  publish `0.1.0`, install it, publish `0.1.1`, and open the installed `0.1.0`. Also check, on
+  the first release, that the "Verify the release assets" step passes: it depends on how
+  `tauri-action` names the files and writes the addresses of a draft release.
 
 ---
 

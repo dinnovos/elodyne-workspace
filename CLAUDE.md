@@ -73,7 +73,7 @@ Full recompiles are expensive. Follow these rules:
 | Check frontend types | `cd D:/proyectos/dinnovos/elodyne && npx tsc -b` (a bare `tsc --noEmit` checks nothing here: the root tsconfig only has references) |
 | Run frontend tests | `npm test` (Vitest, jsdom; `npm run test:watch` while working) |
 | Run frontend | `npm run dev` (port 5180) |
-| Check Tauri | `cd src-tauri && cargo check` |
+| Check Tauri | `cd src-tauri && cargo check --features tauri/custom-protocol` (a bare `cargo check` compiles the dev variant and skips everything under `#[cfg(not(dev))]`: the sidecar launch/stop) |
 | Full workspace check | `cargo check --workspace` — only before commit |
 
 **Never run `cargo test --workspace` mid-feature.** Use `cargo check -p <crate>` during development.
