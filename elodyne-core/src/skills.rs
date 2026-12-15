@@ -17,13 +17,14 @@ pub struct Skill {
     pub source: &'static str,
 }
 
-pub const SKILLS: [Skill; 6] = [
+pub const SKILLS: [Skill; 7] = [
     Skill { name: "register-source", source: include_str!("../skills/register-source/SKILL.md") },
     Skill { name: "answer-why",      source: include_str!("../skills/answer-why/SKILL.md") },
     Skill { name: "save-decision",   source: include_str!("../skills/save-decision/SKILL.md") },
     Skill { name: "review-inbox",    source: include_str!("../skills/review-inbox/SKILL.md") },
     Skill { name: "save-pending",    source: include_str!("../skills/save-pending/SKILL.md") },
     Skill { name: "resume-item",     source: include_str!("../skills/resume-item/SKILL.md") },
+    Skill { name: "make-diagram",    source: include_str!("../skills/make-diagram/SKILL.md") },
 ];
 
 /// Prefix of the local copies, so they never collide with the user's own skills.
@@ -173,5 +174,14 @@ mod tests {
         std::fs::write(&first, "stale").unwrap();
         refresh_local(home.path());
         assert!(local_installed(home.path()), "a stale copy is rewritten");
+    }
+
+    #[test]
+    fn the_diagram_skill_example_is_a_diagram_the_server_accepts() {
+        let skill = SKILLS.iter().find(|s| s.name == "make-diagram").expect("the skill exists");
+        let start = skill.source.find("```json").expect("an example") + "```json".len();
+        let end = start + skill.source[start..].find("```").expect("the example ends");
+        let spec = elodyne_memory::diagram::validate(&skill.source[start..end], &elodyne_memory::DiagramLimits::default());
+        assert!(spec.is_ok(), "the example in the skill is refused: {spec:?}");
     }
 }

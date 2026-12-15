@@ -16,6 +16,7 @@ const KIND_PATHS: Record<KindKey, ReactNode> = {
   question: <><circle cx="8" cy="8" r="6.2" /><path d="M6.2 6.3a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.4M8 11.6v.1" /></>,
   requirement: <path d="M3 4h10M3 8h10M3 12h6" />,
   lesson: <><path d="M3 2.5h7.5a2 2 0 0 1 2 2V13.5H5a2 2 0 0 1-2-2z" /><path d="M3 11.5a2 2 0 0 1 2-2h7.5" /></>,
+  diagram: <><rect x="1.8" y="2" width="4.4" height="3.6" rx="1" /><rect x="9.8" y="10.4" width="4.4" height="3.6" rx="1" /><path d="M4 5.6v3.2a1.6 1.6 0 0 0 1.6 1.6h4.2" /></>,
   commits: <><circle cx="8" cy="8" r="2.6" /><path d="M1.5 8h3.9M10.6 8h3.9" /></>,
   person: <><circle cx="8" cy="5.5" r="2.6" /><path d="M2.8 14c.6-2.6 2.6-4 5.2-4s4.6 1.4 5.2 4" /></>,
   component: <><path d="M8 1.8 13.6 5v6L8 14.2 2.4 11V5z" /><path d="M2.6 5 8 8.2 13.4 5M8 8.2v6" /></>,

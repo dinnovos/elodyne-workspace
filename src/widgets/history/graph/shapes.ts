@@ -14,6 +14,7 @@ const SHAPES: Record<EntityKindKey, () => THREE.BufferGeometry> = {
   question: () => new THREE.DodecahedronGeometry(1),
   requirement: () => new THREE.BoxGeometry(1.9, 0.9, 1.2),
   lesson: () => new THREE.ConeGeometry(1, 1.7, 5),
+  diagram: () => new THREE.BoxGeometry(1.8, 1.1, 0.5),
   component: () => new THREE.TorusGeometry(0.85, 0.34, 10, 24),
   person: () => new THREE.SphereGeometry(0.95, 20, 14),
 };

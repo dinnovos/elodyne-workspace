@@ -38,6 +38,20 @@ mod transcripts;
 use routes::{activity, admin, reviews, canvas, claude_integration, conversations, entities, files, graph, history, hooks, mcp, mcp_http, people, projects, settings, terminal, users};
 use state::AppState;
 
+const MAX_DIAGRAM_BYTES_VAR: &str = "ELODYNE_MAX_DIAGRAM_BYTES";
+const MAX_DIAGRAM_NODES_VAR: &str = "ELODYNE_MAX_DIAGRAM_NODES";
+const MAX_DIAGRAM_EDGES_VAR: &str = "ELODYNE_MAX_DIAGRAM_EDGES";
+
+/// The size limits of a diagram's spec, from the environment (a bad value is said and the default kept).
+fn diagram_limits_from_env() -> elodyne_memory::DiagramLimits {
+    let defaults = elodyne_memory::DiagramLimits::default();
+    elodyne_memory::DiagramLimits {
+        max_bytes: attachments::positive_from_env(MAX_DIAGRAM_BYTES_VAR, defaults.max_bytes),
+        max_nodes: attachments::positive_from_env(MAX_DIAGRAM_NODES_VAR, defaults.max_nodes),
+        max_edges: attachments::positive_from_env(MAX_DIAGRAM_EDGES_VAR, defaults.max_edges),
+    }
+}
+
 /// How often the files kept for the terminals are checked against their age and total size.
 const ATTACHMENT_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
@@ -75,7 +89,7 @@ async fn main() -> anyhow::Result<()> {
     let surreal = elodyne_memory::open_surreal_connection(std::path::Path::new(&db_path)).await
         .map_err(|e| anyhow::anyhow!("failed to open SurrealDB at {db_path}: {e}"))?;
 
-    let entities        = Arc::new(elodyne_memory::EntityStore::new(surreal.clone()));
+    let entities        = Arc::new(elodyne_memory::EntityStore::new(surreal.clone()).with_diagram_limits(diagram_limits_from_env()));
     let app_settings    = Arc::new(elodyne_memory::AppSettingsStore::new(surreal.clone()));
     let projects        = Arc::new(elodyne_memory::ProjectStore::new(surreal.clone()));
     let components      = Arc::new(elodyne_memory::ComponentStore::new(surreal.clone()));

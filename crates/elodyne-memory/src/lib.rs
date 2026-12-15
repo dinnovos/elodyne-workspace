@@ -16,6 +16,7 @@ pub mod transcript_store;
 pub mod review_store;
 pub mod catalog;
 pub mod entity_store;
+pub mod diagram;
 pub mod component_store;
 pub mod app_settings;
 pub mod embedding;
@@ -49,6 +50,7 @@ pub use entity_store::{
     is_session_id, Attention, AttentionCounts, Confirmation, Connection, CreateOutcome, Direction, Entity, EntityFilter, EntityPatch,
     EntityStore, NewConversation, NewEntity, NewRelation, Relation, TimelineFilter, CONVERSATION_SUBTYPE, MAX_SOURCE_CONTENT_LEN, MAX_TITLE_LEN, OPEN_STATES,
 };
+pub use diagram::{DiagramError, DiagramLimits, DiagramSpec, DiagramType, Problem, Problems, Shape};
 pub use review_store::{NewReview, ReviewItem, ReviewKind, ReviewState, ReviewStore, MAX_OPEN_REVIEWS_PER_PROJECT};
 pub use person_store::{Person, PersonStore, PersonUpsert, DEFAULT_SELF_NAME};
 pub use surreal_db::{SurrealDb, open_surreal_connection};

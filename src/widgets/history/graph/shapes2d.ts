@@ -39,6 +39,8 @@ const SHAPES: Record<EntityKindKey, Shape2D> = {
   question: { d: regular(5, 1.15), evenOdd: false },
   requirement: { d: polygon([[-1.45, -0.7], [1.45, -0.7], [1.45, 0.7], [-1.45, 0.7]]), evenOdd: false },
   lesson: { d: polygon([[-1.15, -0.85], [1.15, -0.85], [0, 1.2]]), evenOdd: false },
+  // A wide box with a notch, like a block of a flow.
+  diagram: { d: polygon([[-1.3, -0.8], [1.3, -0.8], [1.3, 0.8], [0.3, 0.8], [0, 1.2], [-0.3, 0.8], [-1.3, 0.8]]), evenOdd: false },
   component: { d: `${circle(1)} ${circle(0.5)}`, evenOdd: true },
   person: { d: circle(1), evenOdd: false },
 };

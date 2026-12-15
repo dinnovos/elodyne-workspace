@@ -30,6 +30,7 @@ export const KINDS = {
   requirement: { label: "Requisito", waits: true, savedRank: 5 },
   // The memory itself calls it a "Lección"; the button says "Conocimiento".
   lesson: { label: "Lección", savedRank: 7, save: { order: 6, label: "Conocimiento" } },
+  diagram: { label: "Diagrama", savedRank: 9 },
   person: { label: "Persona" },
   component: { label: "Componente" },
   commits: { label: "Commits", notAnEntity: true },

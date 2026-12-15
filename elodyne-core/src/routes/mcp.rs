@@ -72,8 +72,8 @@ const TOOL_DEFS: &[ToolDef] = &[
         name: "entity_save",
         title: "Save to the project memory",
         description: "Create or update anything in the project memory: a decision, task, plan, requirement, \
-                      error, idea, question, lesson, source (meeting, email, document, conversation), person or \
-                      component. Can connect it to other entities in the same call (links). Warns instead of \
+                      error, idea, question, lesson, diagram (content is its JSON spec: follow the make-diagram skill), source \
+                      (meeting, email, document, conversation), person or component. Can connect it to other entities in the same call (links). Warns instead of \
                       duplicating when the title already exists. When you are not sure, pass doubt: it is saved \
                       unconfirmed and waits in the user's review inbox.",
         access: Access::Write,
@@ -259,7 +259,7 @@ struct AnchorArg {
 struct EntitySaveArgs {
     /// Id of the entity to update (entity:<uuid>). Omit to create.
     id:                   Option<String>,
-    /// Type to create: decision, task, plan, requirement, error, idea, question, lesson, source, person, component, or one from catalog_list.
+    /// Type to create: decision, task, plan, requirement, error, idea, question, lesson, diagram, source, person, component, or one from catalog_list.
     kind:                 Option<String>,
     /// e.g. meeting|email|conversation|document for a source; convention|error_fix|pattern|gotcha for a lesson; module|screen|class|helper|submodule for a component.
     subtype:              Option<String>,

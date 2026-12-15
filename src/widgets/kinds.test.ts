@@ -23,8 +23,8 @@ describe("the kinds the interface knows", () => {
 
   it("put what matters most to find again first in the saved cards, and the unknown last", () => {
     const byRank = [...ENTITY_KIND_KEYS].filter(k => kindInfo(k)?.savedRank !== undefined).sort((a, b) => savedRank(a) - savedRank(b));
-    expect(byRank).toEqual(["decision", "task", "plan", "question", "error", "requirement", "idea", "lesson", "source"]);
-    expect(savedRank("person")).toBeGreaterThan(savedRank("source"));
+    expect(byRank).toEqual(["decision", "task", "plan", "question", "error", "requirement", "idea", "lesson", "source", "diagram"]);
+    expect(savedRank("person")).toBeGreaterThan(savedRank("diagram"));
     expect(savedRank("something-new")).toBe(savedRank("person"));
   });
 

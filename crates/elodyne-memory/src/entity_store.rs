@@ -23,6 +23,7 @@ use surrealdb::sql::{Datetime as SurrealDatetime, Thing};
 use uuid::Uuid;
 
 use crate::catalog::{CatalogStore, KIND_COMMIT};
+use crate::diagram::{self, DiagramLimits};
 use crate::surreal_db::{entity_vector_index_dim, rebuild_entity_vector_index, SurrealDb};
 use crate::error::MemoryError;
 
@@ -537,6 +538,8 @@ pub struct EntityStore {
     session_lock: tokio::sync::Mutex<()>,
     /// Dimension of the active vector index, `None` while semantic search is off.
     vector_dim: std::sync::Arc<tokio::sync::RwLock<Option<usize>>>,
+    /// How big a diagram may be; the server sets it from its environment.
+    diagram_limits: DiagramLimits,
 }
 
 impl EntityStore {
@@ -546,7 +549,32 @@ impl EntityStore {
             db,
             session_lock: tokio::sync::Mutex::new(()),
             vector_dim: std::sync::Arc::default(),
+            diagram_limits: DiagramLimits::default(),
         }
+    }
+
+    /// Sets how big a diagram may be (bytes, nodes, edges).
+    #[must_use]
+    pub fn with_diagram_limits(mut self, limits: DiagramLimits) -> Self {
+        self.diagram_limits = limits;
+        self
+    }
+
+    /// Reads a diagram's spec, refuses it if it breaks a rule, and returns the compact text to store. The few
+    /// numbers a list needs (the lists never carry the content) are written into `fields`.
+    fn prepare_diagram(&self, content: Option<&str>, fields: &mut Value) -> Result<String, MemoryError> {
+        let Some(text) = content else {
+            return Err(invalid("a diagram needs its spec in content (the JSON of the diagram)"));
+        };
+        let spec = diagram::validate(text, &self.diagram_limits).map_err(|e| invalid(e.to_string()))?;
+        let stored = spec.canonical().map_err(|e| invalid(e.to_string()))?;
+        if let Value::Object(map) = fields {
+            map.insert("diagram_type".into(), json!(spec.diagram_type));
+            map.insert("nodes".into(), json!(spec.nodes.len()));
+            map.insert("edges".into(), json!(spec.edges.len()));
+            map.insert("lanes".into(), json!(spec.lanes.len()));
+        }
+        Ok(stored)
     }
 
     /// Makes sure the vector index exists for `dim`, reusing the one of a previous run.
@@ -594,19 +622,24 @@ impl EntityStore {
 
     /// Creates an entity, or returns the entities that already carry the same title for the
     /// same kind and project (unless `allow_duplicate`).
-    pub async fn create(&self, new: NewEntity, allow_duplicate: bool) -> Result<CreateOutcome, MemoryError> {
+    pub async fn create(&self, mut new: NewEntity, allow_duplicate: bool) -> Result<CreateOutcome, MemoryError> {
         let title = check_title(&new.title)?;
         check_len("summary", &new.summary, MAX_SUMMARY_LEN)?;
-        if let Some(c) = &new.content {
-            check_len("content", c, content_limit(&new.kind))?;
+        if new.kind != diagram::KIND {
+            if let Some(c) = &new.content {
+                check_len("content", c, content_limit(&new.kind))?;
+            }
         }
         let status = new.status.clone().unwrap_or_else(|| "active".to_string());
         check_status(&status)?;
         check_author(&new.created_by)?;
         let origin = object_or_empty("origin", new.origin.clone())?;
-        let fields = object_or_empty("fields", new.fields.clone())?;
+        let mut fields = object_or_empty("fields", new.fields.clone())?;
         let occurred = new.occurred_at.as_deref().map(normalize_occurred).transpose()?;
         self.catalog.check_entity_kind(&new.kind, new.subtype.as_deref()).await?;
+        if new.kind == diagram::KIND {
+            new.content = Some(self.prepare_diagram(new.content.as_deref(), &mut fields)?);
+        }
 
         let key = title_key(&title);
         if !allow_duplicate {
@@ -811,12 +844,14 @@ impl EntityStore {
         };
         let summary = patch.summary.clone().unwrap_or_else(|| current.summary.clone());
         check_len("summary", &summary, MAX_SUMMARY_LEN)?;
-        let content = match patch.content.clone() {
+        let mut content = match patch.content.clone() {
             Some(c) => c,
             None => current.content.clone(),
         };
-        if let Some(c) = &content {
-            check_len("content", c, content_limit(&current.kind))?;
+        if current.kind != diagram::KIND {
+            if let Some(c) = &content {
+                check_len("content", c, content_limit(&current.kind))?;
+            }
         }
         let status = patch.status.clone().unwrap_or_else(|| current.status.clone());
         check_status(&status)?;
@@ -837,7 +872,7 @@ impl EntityStore {
             Some(o) => object_or_empty("origin", o)?,
             None => current.origin.clone(),
         };
-        let fields = match patch.fields.clone() {
+        let mut fields = match patch.fields.clone() {
             Some(p) => {
                 let Value::Object(changes) = object_or_empty("fields", p)? else { unreachable!() };
                 let mut merged = match current.fields.clone() {
@@ -851,6 +886,10 @@ impl EntityStore {
             }
             None => current.fields.clone(),
         };
+        // The counts in `fields` are the server's: they are worked out again from the spec whenever either changes.
+        if current.kind == diagram::KIND && (patch.content.is_some() || patch.fields.is_some()) {
+            content = Some(self.prepare_diagram(content.as_deref(), &mut fields)?);
+        }
 
         let mut sets = vec![
             "title = $title", "title_key = $tkey", "summary = $summary", "status = $status",
@@ -2080,5 +2119,74 @@ mod tests {
         assert_eq!(listed.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Segunda", "Primera"]);
         assert!(listed.iter().all(|e| e.content.is_none()), "no text in a list");
         assert_eq!(s.list_sources(UID, PID, 1).await.unwrap().len(), 1);
+    }
+
+    const FLOW: &str = r#"{"schema_version":1,"type":"flow","lanes":[{"id":"a","label":"A"},{"id":"b","label":"B"}],
+        "nodes":[{"id":"n1","lane":"a","label":"Start"},{"id":"n2","lane":"b","label":"End"}],
+        "edges":[{"id":"e1","from":"n1","to":"n2"}]}"#;
+
+    fn diagram_with(content: Option<&str>) -> NewEntity {
+        let mut n = new_entity("diagram", "Flujo");
+        n.content = content.map(str::to_string);
+        n
+    }
+
+    #[tokio::test]
+    async fn a_diagram_is_validated_stored_canonical_and_counted_in_its_fields() {
+        let (_d, s) = store().await;
+        let CreateOutcome::Created(e) = s.create(diagram_with(Some(FLOW)), false).await.unwrap() else { panic!("not created") };
+        assert_eq!(e.fields["nodes"], 2);
+        assert_eq!(e.fields["edges"], 1);
+        assert_eq!(e.fields["lanes"], 2);
+        assert_eq!(e.fields["diagram_type"], "flow");
+        let stored = s.get(UID, &e.id).await.unwrap().unwrap().content.unwrap();
+        assert!(!stored.contains('\n'), "stored in canonical form");
+    }
+
+    #[tokio::test]
+    async fn a_bad_or_missing_spec_is_refused_with_a_message_that_says_where() {
+        let (_d, s) = store().await;
+        let err = s.create(diagram_with(None), false).await.unwrap_err().to_string();
+        assert!(err.contains("spec"), "{err}");
+        let bad = FLOW.replace(r#""to":"n2""#, r#""to":"zz""#);
+        let err = s.create(diagram_with(Some(&bad)), false).await.unwrap_err().to_string();
+        assert!(err.contains("edges"), "{err}");
+        let err = s.create(diagram_with(Some("not json")), false).await.unwrap_err().to_string();
+        assert!(!err.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_diagram_limits_come_from_the_store() {
+        let (_d, s) = store().await;
+        let s = s.with_diagram_limits(DiagramLimits { max_nodes: 1, ..DiagramLimits::default() });
+        assert!(s.create(diagram_with(Some(FLOW)), false).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn updating_a_diagram_revalidates_and_refreshes_its_counts() {
+        let (_d, s) = store().await;
+        let CreateOutcome::Created(e) = s.create(diagram_with(Some(FLOW)), false).await.unwrap() else { panic!("not created") };
+        let bad = EntityPatch { content: Some(Some("{}".into())), ..Default::default() };
+        assert!(s.update(UID, &e.id, bad).await.is_err());
+        let cleared = EntityPatch { content: Some(None), ..Default::default() };
+        assert!(s.update(UID, &e.id, cleared).await.is_err(), "a diagram cannot lose its spec");
+        let one = r#"{"schema_version":1,"type":"flow","nodes":[{"id":"n1","label":"Solo"}],"edges":[]}"#;
+        let ok = EntityPatch { content: Some(Some(one.into())), ..Default::default() };
+        let updated = s.update(UID, &e.id, ok).await.unwrap().unwrap();
+        assert_eq!(updated.fields["nodes"], 1);
+        assert_eq!(updated.fields["lanes"], 0);
+        let rename = EntityPatch { title: Some("Otro".into()), ..Default::default() };
+        assert!(s.update(UID, &e.id, rename).await.is_ok(), "a title change leaves the spec alone");
+    }
+
+    #[tokio::test]
+    async fn the_counts_of_a_diagram_cannot_be_set_by_hand() {
+        let (_d, s) = store().await;
+        let CreateOutcome::Created(e) = s.create(diagram_with(Some(FLOW)), false).await.unwrap() else { panic!("not created") };
+        let forged = EntityPatch { fields: Some(json!({ "nodes": 9999, "diagram_type": "x", "note": "kept" })), ..Default::default() };
+        let updated = s.update(UID, &e.id, forged).await.unwrap().unwrap();
+        assert_eq!(updated.fields["nodes"], 2);
+        assert_eq!(updated.fields["diagram_type"], "flow");
+        assert_eq!(updated.fields["note"], "kept", "other fields are the author's");
     }
 }
