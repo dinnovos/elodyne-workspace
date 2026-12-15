@@ -3,7 +3,7 @@
 //! The request names a folder of the project (its id) and a path *inside* it, never a path of the machine: an
 //! absolute path, a `..`, a drive, a network path, a Windows device name and an NTFS stream are refused before
 //! anything is opened, and the file is then resolved with links followed and must still be inside the folder.
-//! Only types the viewer can show are served (Markdown and text, pictures, PDF) and each is checked by what it
+//! Only types the viewer can show are served (Markdown and text, source files from a fixed list, pictures, PDF) and each is checked by what it
 //! holds, not by its name. Also here: the explorer's listing of one folder (`list_dir`), under the same path rules.
 //!
 //! The one write: `save` replaces the text of a file that already exists, only when the person asks, and only if
@@ -23,18 +23,45 @@ use crate::sources::{hex, RESERVED_WINDOWS};
 
 pub const MAX_BYTES_VAR: &str = "ELODYNE_MAX_FILE_BYTES";
 const DEFAULT_MAX_BYTES: usize = 10 * 1024 * 1024;
+/// A source file is shown whole in the code editor, which a very large one would freeze: it has its own, lower limit.
+pub const MAX_CODE_BYTES_VAR: &str = "ELODYNE_MAX_CODE_BYTES";
+const DEFAULT_MAX_CODE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RELATIVE_PATH_CHARS: usize = 1024;
 pub const MAX_TREE_ENTRIES_VAR: &str = "ELODYNE_MAX_TREE_ENTRIES";
 const DEFAULT_MAX_TREE_ENTRIES: usize = 2_000;
 /// A folder is scanned for at most this many times the entries it answers with, so a folder of millions of files
 /// cannot hold a request: past it the answer is marked as cut.
 const TREE_SCAN_FACTOR: usize = 10;
+/// A name search answers with at most this many hits, reads at most this many folders and goes at most this deep,
+/// so a huge or looping folder cannot hold a request: past any of them the answer is marked as cut.
+pub const SEARCH_MAX_HITS: usize = 100;
+const SEARCH_MAX_FOLDERS: usize = 5_000;
+const SEARCH_MAX_DEPTH: usize = 16;
+/// Entries listed in all (before filtering by name) and the time a search may take before it answers with what it has.
+const SEARCH_MAX_ENTRIES: usize = 100_000;
+const SEARCH_MAX_DURATION: std::time::Duration = std::time::Duration::from_secs(3);
+/// Hits gathered before ranking, as a multiple of what is answered, so a very common word stops the walk early.
+const SEARCH_HIT_POOL_FACTOR: usize = 5;
+/// The longest text a name search takes.
+pub const SEARCH_MAX_QUERY_CHARS: usize = 200;
 /// Generated or vendored folders the tree never lists, at any depth (a folder whose name starts with a dot is hidden too).
 const TREE_HIDDEN_DIRS: [&str; 6] = ["node_modules", "target", "dist", "bin", "obj", "__pycache__"];
 /// `FILE_ATTRIBUTE_REPARSE_POINT`: a Windows link or junction, which `is_symlink` does not always say.
 #[cfg(windows)]
 const WINDOWS_REPARSE_POINT: u32 = 0x400;
 const TEXT_EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
+/// Source and configuration files shown as plain text in the code editor (read only). A list of what is known to be
+/// text, never "whatever is not binary": a secret (`.env`, a key, a certificate) is not on it, so it is not served.
+const CODE_EXTENSIONS: &[&str] = &[
+    "cs", "csx", "razor", "cshtml", "csproj", "vbproj", "fsproj", "props", "targets", "sln", "slnx", "config", "resx", "xaml",
+    "rs", "toml", "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "jsonc", "yml", "yaml", "xml", "html", "htm", "css", "scss",
+    "less", "sql", "sh", "bash", "ps1", "psm1", "bat", "cmd", "py", "go", "java", "kt", "c", "h", "cpp", "hpp", "php", "rb",
+    "swift", "lua", "ini", "gradle", "proto", "graphql", "vue", "svelte", "tf",
+];
+/// Files with no extension (or only a leading dot) that are text, by their whole name, in lower case.
+const CODE_NAMES: &[&str] = &[
+    "dockerfile", "makefile", ".gitignore", ".gitattributes", ".dockerignore", ".editorconfig", ".gitmodules", ".gitleaksignore", "license",
+];
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 const PDF_EXTENSION: &str = "pdf";
 const PDF_MAGIC: &[u8] = b"%PDF-";
@@ -45,15 +72,42 @@ const NOT_IN_A_NAME: [char; 7] = [':', '?', '*', '<', '>', '|', '"'];
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileType {
     Text,
+    /// Source or configuration text: shown, never saved.
+    Code,
     Image,
     Pdf,
 }
 
+/// Configuration and script files whose name may say they hold a secret. Source code is not here: `token.cs` is a
+/// class, `appsettings.Production.json` is a configuration with connection strings.
+const CONFIG_EXTENSIONS: &[&str] = &["json", "jsonc", "yml", "yaml", "xml", "config", "ini", "toml", "tf", "ps1", "psm1", "sh", "bash", "bat", "cmd"];
+/// A configuration file with one of these in its name is not served, whatever its extension says.
+const SECRET_NAME_MARKS: &[&str] = &[
+    "secret", "credential", "password", "passwd", "token", "serviceaccount", "service-account", "service_account", ".production.", ".prod.",
+];
+
+/// Whether a configuration file's name says it holds a secret (`secrets.json`, `credentials.yml`, `appsettings.Production.json`).
+fn looks_secret(name: &str, extension: &str) -> bool {
+    CONFIG_EXTENSIONS.contains(&extension) && SECRET_NAME_MARKS.iter().any(|mark| name.contains(mark))
+}
+
 /// What the viewer can show a file as, from its name.
 pub fn type_of(path: &Path) -> Option<FileType> {
+    let name = path.file_name().and_then(|n| n.to_str()).map(str::to_ascii_lowercase);
+    if let Some(name) = &name {
+        if CODE_NAMES.contains(&name.as_str()) {
+            return Some(FileType::Code);
+        }
+    }
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     if TEXT_EXTENSIONS.contains(&extension.as_str()) {
         Some(FileType::Text)
+    } else if CODE_EXTENSIONS.contains(&extension.as_str()) {
+        if name.as_deref().is_some_and(|n| looks_secret(n, &extension)) {
+            None
+        } else {
+            Some(FileType::Code)
+        }
     } else if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
         Some(FileType::Image)
     } else if extension == PDF_EXTENSION {
@@ -88,6 +142,8 @@ pub enum FileProblem {
     NotAFolder,
     /// The folder could not be listed (details go to the log, never to the caller).
     FolderUnreadable,
+    /// A name search with no text, or with more than `SEARCH_MAX_QUERY_CHARS`.
+    BadQuery,
 }
 
 impl std::fmt::Display for FileProblem {
@@ -106,6 +162,7 @@ impl std::fmt::Display for FileProblem {
             Self::WriteFailed => write!(f, "no se pudo escribir el archivo (permisos, disco lleno o abierto en otro programa): no se guardó nada"),
             Self::NotAFolder => write!(f, "eso no es una carpeta"),
             Self::FolderUnreadable => write!(f, "no se pudo leer la carpeta (permisos o ya no está)"),
+            Self::BadQuery => write!(f, "escribe una parte del nombre (hasta {SEARCH_MAX_QUERY_CHARS} caracteres)"),
         }
     }
 }
@@ -132,6 +189,7 @@ pub fn is_hash(text: &str) -> bool {
 #[derive(Debug, Clone)]
 pub struct ProjectFiles {
     max_bytes:        usize,
+    max_code_bytes:   usize,
     max_tree_entries: usize,
 }
 
@@ -139,17 +197,27 @@ impl ProjectFiles {
     pub fn from_env() -> Self {
         Self {
             max_bytes:        positive_from_env(MAX_BYTES_VAR, DEFAULT_MAX_BYTES),
+            max_code_bytes:   positive_from_env(MAX_CODE_BYTES_VAR, DEFAULT_MAX_CODE_BYTES),
             max_tree_entries: positive_from_env(MAX_TREE_ENTRIES_VAR, DEFAULT_MAX_TREE_ENTRIES),
         }
     }
 
     #[cfg(test)]
     pub fn new(max_bytes: usize) -> Self {
-        Self { max_bytes, max_tree_entries: DEFAULT_MAX_TREE_ENTRIES }
+        Self { max_bytes, max_code_bytes: DEFAULT_MAX_CODE_BYTES, max_tree_entries: DEFAULT_MAX_TREE_ENTRIES }
     }
 
     pub fn max_bytes(&self) -> usize {
         self.max_bytes
+    }
+
+    /// The most bytes the file at `path` may have to be served: source files have the lower limit.
+    pub fn limit_for(&self, path: &Path) -> usize {
+        if type_of(path) == Some(FileType::Code) {
+            self.max_bytes.min(self.max_code_bytes)
+        } else {
+            self.max_bytes
+        }
     }
 
     /// Entries one folder of the tree answers with.
@@ -192,6 +260,10 @@ pub fn clean_relative(raw: &str) -> Result<PathBuf, FileProblem> {
 /// The real file at `relative` inside the folder `root`, links followed, if it is still inside it.
 pub fn resolve(root: &Path, relative: &str) -> Result<PathBuf, FileProblem> {
     let relative = clean_relative(relative)?;
+    // The tree never shows a hidden folder (`.vscode`, `node_modules`...), so a file inside one is not read by hand either.
+    if relative.parent().is_some_and(|folders| folders.components().any(|part| part.as_os_str().to_str().is_none_or(is_hidden_dir))) {
+        return Err(FileProblem::BadPath);
+    }
     let root = std::fs::canonicalize(root).map_err(|_| FileProblem::Missing)?;
     let real = std::fs::canonicalize(root.join(relative)).map_err(|_| FileProblem::Missing)?;
     if real.starts_with(&root) {
@@ -363,6 +435,75 @@ pub fn list_dir(root: &Path, relative: &str, max_entries: usize) -> Result<TreeL
     Ok(TreeListing { entries, truncated })
 }
 
+/// A file or folder whose name matched a search; `path` is inside the folder searched, with `/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SearchHit {
+    pub path:     String,
+    pub name:     String,
+    pub kind:     TreeKind,
+    pub viewable: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct SearchResults {
+    pub hits:      Vec<SearchHit>,
+    /// There was more than was searched or listed.
+    pub truncated: bool,
+}
+
+/// The files and folders under `root` whose name contains `needle` (case ignored), breadth first, with the same
+/// rules as the tree (nothing hidden, no link that leaves `root`). Names that start with the text come first.
+pub fn search_names(root: &Path, needle: &str, max_hits: usize, max_entries: usize) -> Result<SearchResults, FileProblem> {
+    let needle = needle.trim().to_lowercase();
+    if needle.is_empty() || needle.chars().count() > SEARCH_MAX_QUERY_CHARS {
+        return Err(FileProblem::BadQuery);
+    }
+    let root_real = std::fs::canonicalize(root).map_err(|_| FileProblem::Missing)?;
+    let mut queue = std::collections::VecDeque::from([(String::new(), 0usize)]);
+    // Folders met through a link are not entered twice, so a link back to a parent cannot loop.
+    let mut met = std::collections::HashSet::new();
+    let (mut hits, mut folders, mut listed, mut cut) = (Vec::<SearchHit>::new(), 0usize, 0usize, false);
+    let started = std::time::Instant::now();
+    while let Some((relative, depth)) = queue.pop_front() {
+        if folders >= SEARCH_MAX_FOLDERS || listed >= SEARCH_MAX_ENTRIES || started.elapsed() >= SEARCH_MAX_DURATION {
+            cut = true;
+            break;
+        }
+        let Ok(real) = resolve_folder(&root_real, &relative) else { continue };
+        if !met.insert(real) {
+            continue;
+        }
+        folders += 1;
+        // A folder that cannot be read is skipped: the search goes on with the rest.
+        let Ok(listing) = list_dir(&root_real, &relative, max_entries) else { continue };
+        cut |= listing.truncated;
+        listed += listing.entries.len();
+        for entry in listing.entries {
+            let path = if relative.is_empty() { entry.name.clone() } else { format!("{relative}/{}", entry.name) };
+            if entry.name.to_lowercase().contains(&needle) {
+                hits.push(SearchHit { path: path.clone(), name: entry.name.clone(), kind: entry.kind, viewable: entry.viewable });
+            }
+            if entry.kind == TreeKind::Dir {
+                if depth + 1 < SEARCH_MAX_DEPTH && queue.len() < SEARCH_MAX_FOLDERS {
+                    queue.push_back((path, depth + 1));
+                } else {
+                    cut = true;
+                }
+            }
+        }
+        if hits.len() > max_hits.saturating_mul(SEARCH_HIT_POOL_FACTOR) {
+            cut = true;
+            break;
+        }
+    }
+    hits.sort_by_cached_key(|hit| {
+        (!hit.name.to_lowercase().starts_with(&needle), hit.path.matches('/').count(), hit.path.to_lowercase())
+    });
+    cut |= hits.len() > max_hits;
+    hits.truncate(max_hits);
+    Ok(SearchResults { hits, truncated: cut })
+}
+
 /// The file at `path` (already resolved), if it is a regular file of a type the viewer shows, small enough,
 /// and holds what its name says.
 pub async fn read(path: &Path, max_bytes: usize) -> Result<ServedFile, FileProblem> {
@@ -383,7 +524,7 @@ pub async fn read(path: &Path, max_bytes: usize) -> Result<ServedFile, FileProbl
     }
     let hash = hash_of(&bytes);
     match kind {
-        FileType::Text => {
+        FileType::Text | FileType::Code => {
             let text = bytes.strip_prefix(&UTF8_BOM).unwrap_or(&bytes);
             std::str::from_utf8(text).map_err(|_| FileProblem::NotReadable)?;
             Ok(ServedFile { mime: "text/plain; charset=utf-8", bytes: text.to_vec(), hash })
@@ -518,6 +659,14 @@ mod tests {
         assert_eq!(resolve(dir.path(), "docs/b.md"), Err(FileProblem::Missing));
         assert_eq!(resolve(&dir.path().join("no-hay"), "a.md"), Err(FileProblem::Missing), "the folder itself is gone");
         assert_eq!(resolve(dir.path(), "../a.md"), Err(FileProblem::BadPath));
+        // A file inside a folder the tree hides is not read by hand either; a hidden file at the top level is.
+        std::fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+        std::fs::create_dir_all(dir.path().join("node_modules")).unwrap();
+        for hidden in [".vscode/settings.json", "node_modules/x.js", "docs/node_modules/x.js"] {
+            assert_eq!(resolve(dir.path(), hidden), Err(FileProblem::BadPath), "{hidden}");
+        }
+        std::fs::write(dir.path().join(".gitignore"), "x").unwrap();
+        assert!(resolve(dir.path(), ".gitignore").is_ok());
     }
 
     fn link(target: &Path, at: &Path) -> bool {
@@ -578,10 +727,41 @@ mod tests {
         assert_eq!(read(&file(dir.path(), "vacio.md", b""), 1024).await.unwrap().bytes, b"", "an empty file is served empty");
     }
 
+    #[test]
+    fn source_files_have_a_lower_limit_than_the_rest_and_never_a_higher_one() {
+        let files = ProjectFiles::new(10 * 1024 * 1024);
+        assert_eq!(files.limit_for(Path::new("a.cs")), 2 * 1024 * 1024);
+        assert_eq!(files.limit_for(Path::new("a.md")), 10 * 1024 * 1024);
+        assert_eq!(files.limit_for(Path::new("Dockerfile")), 2 * 1024 * 1024);
+        assert_eq!(ProjectFiles::new(1024).limit_for(Path::new("a.cs")), 1024);
+    }
+
+    #[tokio::test]
+    async fn source_files_from_the_list_are_served_as_text_but_never_saved() {
+        let dir = scratch();
+        for name in ["Program.cs", "main.rs", "App.TSX", "Dockerfile", ".gitignore", "Albi.slnx", "appsettings.json", "q.SQL"] {
+            let served = read(&file(dir.path(), name, "// ñ".as_bytes()), 1024).await.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!((served.mime, served.bytes.as_slice()), ("text/plain; charset=utf-8", "// ñ".as_bytes()), "{name}");
+            assert_eq!(type_of(Path::new(name)), Some(FileType::Code), "{name}");
+        }
+        assert_eq!(read(&file(dir.path(), "roto.cs", &[0xFF, 0xFE, 0x00, 0x01]), 1024).await, Err(FileProblem::NotReadable), "it must be UTF-8 text");
+        let (cs, base) = opened(dir.path(), "a.cs", b"class A {}");
+        assert_eq!(save(&cs, "class B {}", &base, 1024), Err(FileProblem::NotEditable));
+        assert_eq!(std::fs::read_to_string(&cs).unwrap(), "class A {}");
+    }
+
     #[tokio::test]
     async fn what_is_not_what_its_name_says_or_not_shown_is_refused() {
         let dir = scratch();
-        assert_eq!(read(&file(dir.path(), "codigo.rs", b"fn main() {}"), 1024).await, Err(FileProblem::UnsupportedKind));
+        for secret_or_binary in [".env", ".env.local", "id_rsa", "app.exe", "libreria.dll", "datos.sqlite", "acciones.log", "sin-extension"] {
+            assert_eq!(read(&file(dir.path(), secret_or_binary, b"SECRET=1"), 1024).await, Err(FileProblem::UnsupportedKind), "{secret_or_binary}");
+        }
+        for secret in ["secrets.json", "Credentials.yml", "appsettings.Production.json", "service-account.json", "token.yaml", "deploy-password.sh", "web.prod.config"] {
+            assert_eq!(read(&file(dir.path(), secret, b"{}"), 1024).await, Err(FileProblem::UnsupportedKind), "{secret}");
+        }
+        for fine in ["token.cs", "appsettings.json", "tokenizer.ts", "web.config"] {
+            assert!(read(&file(dir.path(), fine, b"{}"), 1024).await.is_ok(), "{fine}");
+        }
         assert_eq!(read(&file(dir.path(), "clave.pem", b"-----BEGIN PRIVATE KEY-----"), 1024).await, Err(FileProblem::UnsupportedKind));
         assert_eq!(read(&file(dir.path(), "dibujo.svg", b"<svg onload=alert(1)>"), 1024).await, Err(FileProblem::UnsupportedKind), "svg can run script");
         assert_eq!(read(&file(dir.path(), "mentira.png", b"-----BEGIN PRIVATE KEY-----"), 1024).await, Err(FileProblem::NotReadable));
@@ -705,7 +885,7 @@ mod tests {
         assert_eq!((by_name("src").size, by_name("src").viewable, by_name("src").editable), (0, false, false));
         assert_eq!((by_name("Alfa.txt").viewable, by_name("Alfa.txt").editable), (true, true));
         assert_eq!((by_name("foto.png").viewable, by_name("foto.png").editable), (true, false));
-        assert_eq!((by_name("main.rs").viewable, by_name("main.rs").editable, by_name("main.rs").size), (false, false, 1));
+        assert_eq!((by_name("main.rs").viewable, by_name("main.rs").editable, by_name("main.rs").size), (true, false, 1), "source is shown, not saved");
         assert_eq!(names(&list_dir(dir.path(), "src", 100).unwrap()), ["deep.md"]);
         assert_eq!(list_dir(dir.path(), ".", 100).unwrap(), listing, "a dot is the folder itself");
     }

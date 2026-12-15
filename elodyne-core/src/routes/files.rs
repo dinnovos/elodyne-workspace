@@ -25,7 +25,7 @@ use axum::Json;
 use elodyne_memory::ProjectRoot;
 use serde::Deserialize;
 
-use crate::project_files::{is_hash, list_dir, resolve, save, FileProblem, ServedFile};
+use crate::project_files::{is_hash, list_dir, resolve, save, search_names, FileProblem, ServedFile, SEARCH_MAX_HITS};
 use crate::routes::history::{error, internal, memory_error};
 use crate::state::AppState;
 
@@ -44,6 +44,7 @@ fn status_of(problem: &FileProblem) -> StatusCode {
         FileProblem::Outside => StatusCode::FORBIDDEN,
         FileProblem::Missing => StatusCode::NOT_FOUND,
         FileProblem::NotAFile | FileProblem::NotAFolder => StatusCode::UNPROCESSABLE_ENTITY,
+        FileProblem::BadQuery => StatusCode::BAD_REQUEST,
         FileProblem::UnsupportedKind | FileProblem::NotReadable | FileProblem::NotEditable => StatusCode::UNSUPPORTED_MEDIA_TYPE,
         FileProblem::Changed => StatusCode::CONFLICT,
         FileProblem::ReadOnly => StatusCode::LOCKED,
@@ -58,6 +59,15 @@ async fn roots_of(state: &AppState, project_id: &str) -> Result<Vec<ProjectRoot>
         Ok(None) => Err(error(StatusCode::NOT_FOUND, &"there is no such project")),
         Err(e) => Err(memory_error(&e)),
     }
+}
+
+/// The project's folder with this id, or the answer to send when the project or the folder is not there.
+async fn root_of(state: &AppState, project_id: &str, root_id: &str) -> Result<ProjectRoot, Response> {
+    roots_of(state, project_id)
+        .await?
+        .into_iter()
+        .find(|r| r.id == root_id)
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, &"esa carpeta no es una de las del proyecto"))
 }
 
 fn served(file: ServedFile) -> Response {
@@ -79,12 +89,9 @@ fn served(file: ServedFile) -> Response {
 }
 
 pub async fn read_file(State(state): State<AppState>, Path(project_id): Path<String>, Query(query): Query<FileQuery>) -> Response {
-    let roots = match roots_of(&state, &project_id).await {
-        Ok(roots) => roots,
+    let root = match root_of(&state, &project_id, &query.root).await {
+        Ok(root) => root,
         Err(response) => return response,
-    };
-    let Some(root) = roots.iter().find(|r| r.id == query.root) else {
-        return error(StatusCode::NOT_FOUND, &"esa carpeta no es una de las del proyecto");
     };
     let (folder, relative) = (root.path.clone(), query.path);
     let real = match tokio::task::spawn_blocking(move || resolve(std::path::Path::new(&folder), &relative)).await {
@@ -92,7 +99,7 @@ pub async fn read_file(State(state): State<AppState>, Path(project_id): Path<Str
         Ok(Err(problem)) => return error(status_of(&problem), &problem),
         Err(e) => return internal(&e),
     };
-    match crate::project_files::read(&real, state.project_files.max_bytes()).await {
+    match crate::project_files::read(&real, state.project_files.limit_for(&real)).await {
         Ok(file) => served(file),
         Err(problem) => error(status_of(&problem), &problem),
     }
@@ -109,16 +116,36 @@ pub struct TreeQuery {
 }
 
 pub async fn list_tree(State(state): State<AppState>, Path(project_id): Path<String>, Query(query): Query<TreeQuery>) -> Response {
-    let roots = match roots_of(&state, &project_id).await {
-        Ok(roots) => roots,
+    let root = match root_of(&state, &project_id, &query.root).await {
+        Ok(root) => root,
         Err(response) => return response,
-    };
-    let Some(root) = roots.iter().find(|r| r.id == query.root) else {
-        return error(StatusCode::NOT_FOUND, &"esa carpeta no es una de las del proyecto");
     };
     let (folder, relative, max) = (root.path.clone(), query.path, state.project_files.max_tree_entries());
     match tokio::task::spawn_blocking(move || list_dir(std::path::Path::new(&folder), &relative, max)).await {
         Ok(Ok(listing)) => Json(listing).into_response(),
+        Ok(Err(problem)) => error(status_of(&problem), &problem),
+        Err(e) => internal(&e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchQuery {
+    /// The id of one of the project's folders.
+    pub root: String,
+    /// Part of a file or folder name.
+    pub q:    String,
+}
+
+/// Files and folders of one project folder whose name contains `q`, as `{ hits: [{ path, name, kind, viewable }], truncated }`.
+pub async fn search_tree(State(state): State<AppState>, Path(project_id): Path<String>, Query(query): Query<SearchQuery>) -> Response {
+    let root = match root_of(&state, &project_id, &query.root).await {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    let (folder, needle, max_entries) = (root.path.clone(), query.q, state.project_files.max_tree_entries());
+    match tokio::task::spawn_blocking(move || search_names(std::path::Path::new(&folder), &needle, SEARCH_MAX_HITS, max_entries)).await {
+        Ok(Ok(results)) => Json(results).into_response(),
         Ok(Err(problem)) => error(status_of(&problem), &problem),
         Err(e) => internal(&e),
     }
@@ -139,12 +166,9 @@ pub async fn save_file(
     Query(query): Query<SaveQuery>,
     text: String,
 ) -> Response {
-    let roots = match roots_of(&state, &project_id).await {
-        Ok(roots) => roots,
+    let root = match root_of(&state, &project_id, &query.root).await {
+        Ok(root) => root,
         Err(response) => return response,
-    };
-    let Some(root) = roots.iter().find(|r| r.id == query.root) else {
-        return error(StatusCode::NOT_FOUND, &"esa carpeta no es una de las del proyecto");
     };
     if !is_hash(&query.base) {
         return error(StatusCode::BAD_REQUEST, &"falta el resumen (hash) del archivo que abriste");
@@ -250,10 +274,10 @@ mod tests {
     #[tokio::test]
     async fn a_type_that_is_not_shown_or_a_file_that_is_too_big_is_refused_with_its_reason() {
         let w = world().await;
-        std::fs::write(w.code.join("main.rs"), "fn main() {}").unwrap();
+        std::fs::write(w.code.join(".env"), "SECRET=1").unwrap();
         std::fs::write(w.code.join("liar.png"), "not a png").unwrap();
         std::fs::write(w.code.join("big.md"), vec![b'a'; 1024 * 1024 + 1]).unwrap();
-        assert_eq!(ask(&w, "main", "main.rs").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(ask(&w, "main", ".env").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE, "a secret is not on the list of what is shown");
         assert_eq!(ask(&w, "main", "liar.png").await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
         assert_eq!(ask(&w, "main", "big.md").await.0, StatusCode::PAYLOAD_TOO_LARGE);
     }
@@ -298,6 +322,48 @@ mod tests {
         assert_eq!(tree(&w, "notas", "").await.1["entries"][0]["name"], "lunes.md");
         let text = serde_json::to_string(&body).unwrap();
         assert!(!text.contains(&w.code.to_string_lossy().into_owned()), "no path of the machine in the answer");
+    }
+
+    #[tokio::test]
+    async fn a_name_search_finds_files_and_folders_below_and_ranks_names_that_start_with_it() {
+        let w = world().await;
+        std::fs::create_dir_all(w.code.join("docs/plan-b")).unwrap();
+        std::fs::create_dir_all(w.code.join(".git")).unwrap();
+        std::fs::create_dir_all(w.code.join("node_modules")).unwrap();
+        std::fs::write(w.code.join("docs/plan.md"), "x").unwrap();
+        std::fs::write(w.code.join("docs/plan-b/notas.md"), "x").unwrap();
+        std::fs::write(w.code.join("el-PLAN.md"), "x").unwrap();
+        std::fs::write(w.code.join(".git/plan"), "x").unwrap();
+        std::fs::write(w.code.join("node_modules/plan.js"), "x").unwrap();
+        let ask = |q: &str| {
+            let (state, project, q) = (w.state.clone(), w.project.clone(), q.to_string());
+            async move {
+                let response = search_tree(State(state), Path(project), Query(SearchQuery { root: "main".into(), q })).await;
+                let (parts, body) = response.into_parts();
+                (parts.status, serde_json::from_slice::<serde_json::Value>(&axum::body::to_bytes(body, usize::MAX).await.unwrap()).unwrap())
+            }
+        };
+        let (status, body) = ask("PLAN").await;
+        assert_eq!(status, StatusCode::OK);
+        let paths: Vec<&str> = body["hits"].as_array().unwrap().iter().map(|h| h["path"].as_str().unwrap()).collect();
+        assert_eq!(paths, ["docs/plan-b", "docs/plan.md", "el-PLAN.md"]);
+        assert_eq!(body["hits"][0]["kind"], "dir");
+        assert_eq!(body["truncated"], false);
+        assert_eq!(ask("   ").await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(ask(&"a".repeat(201)).await.0, StatusCode::BAD_REQUEST);
+        let response = search_tree(State(w.state.clone()), Path(w.project.clone()), Query(SearchQuery { root: "otra".into(), q: "x".into() })).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn a_name_search_stops_at_the_hit_limit_and_says_so() {
+        let dir = tempfile::TempDir::new().unwrap();
+        for n in 0..5 {
+            std::fs::write(dir.path().join(format!("nota{n}.md")), "x").unwrap();
+        }
+        let found = crate::project_files::search_names(dir.path(), "nota", 3, 100).unwrap();
+        assert_eq!(found.hits.len(), 3);
+        assert!(found.truncated);
     }
 
     #[tokio::test]
