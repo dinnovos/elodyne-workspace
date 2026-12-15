@@ -1,7 +1,7 @@
 {
   "name": "elodyne",
   "private": true,
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,8 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
+    "version:set": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bump-version.ps1",
+    "version:check": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bump-version.ps1 -Check",
     "reset": "powershell -ExecutionPolicy Bypass -File scripts/reset.ps1",
     "reset:force": "powershell -ExecutionPolicy Bypass -File scripts/reset.ps1 -Force"
   },
