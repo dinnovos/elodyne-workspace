@@ -112,6 +112,16 @@ describe("the store and the main desktop", () => {
     expect(s.activeCanvasId).toBe("main");
   });
 
+  it("loading a layout drops the widget types that no longer exist and keeps the rest", () => {
+    const record = (id: string, type: string) => ({ id, type, pos: [40, 40] as [number, number], size: [300, 200] as [number, number], zIndex: 10, minimized: false, maximized: false, savedRect: null, config: {} });
+    useDesktopStore.getState().loadLayout({
+      version: "1.1",
+      canvases: [desktop("main", { widgets: [record("w1", "conversations"), record("w2", "note")] })],
+      activeCanvasId: "main",
+    });
+    expect(useDesktopStore.getState().widgets.map(w => w.type)).toEqual(["note"]);
+  });
+
   it("loading a layout without a main desktop makes one", () => {
     useDesktopStore.getState().loadLayout({ version: "1.1", canvases: [desktop("c-5")], activeCanvasId: "c-5" });
     const s = useDesktopStore.getState();
@@ -142,14 +152,14 @@ describe("where each widget is offered", () => {
 
   it("a project desktop gets the project's widgets and none of the hub's", () => {
     expect(offeredOn("project")).toEqual(
-      ["conversations", "history", "note", "review", "shell", "sources", "terminal"],
+      ["history", "note", "review", "shell", "sources", "terminal"],
     );
   });
 
   it("the main and free desktops do not offer the project's widgets", () => {
     for (const kind of ["main", "free"] as const) {
       const types = offeredOn(kind);
-      for (const projectOnly of ["history", "review", "conversations", "sources"]) {
+      for (const projectOnly of ["history", "review", "sources"]) {
         expect(types).not.toContain(projectOnly);
       }
     }

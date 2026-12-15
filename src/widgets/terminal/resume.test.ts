@@ -35,7 +35,7 @@ describe("terminalSocketUrl", () => {
 });
 
 describe("resumeFrom", () => {
-  it("reads what the conversations widget leaves", () => {
+  it("reads what the Agente list leaves", () => {
     expect(resumeFrom({ resumeSessionId: ID, resumeFork: false })).toEqual({ id: ID, fork: false });
     expect(resumeFrom({ resumeSessionId: ID, resumeFork: true })).toEqual({ id: ID, fork: true });
     expect(resumeFrom({ resumeSessionId: ID })).toEqual({ id: ID, fork: false });

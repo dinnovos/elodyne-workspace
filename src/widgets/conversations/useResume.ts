@@ -1,5 +1,5 @@
 // Resuming a conversation always opens a NEW terminal that continues it: a terminal that is already
-// in use may be in the middle of something. Shared by the conversations widget, the History and the
+// in use may be in the middle of something. Shared by the Agente list, the History and the
 // "Proyectos" widget (which also opens fresh sessions, for a project that is not the desktop's).
 
 import { useCallback, useRef } from "react";

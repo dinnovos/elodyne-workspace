@@ -15,7 +15,7 @@ import { entityDate, fieldLabel, fieldValue, kindColor, kindLabel } from "../his
 import { KindIcon } from "./kindIcons";
 import { RichText } from "./RichText";
 import "../semantic-colors.css";
-import "../conversations/ConversationsWidget.css";
+import "../common.css";
 import "./TerminalWidget.css";
 
 const FOCUSABLE = "button:not([disabled]), input, textarea, select, [tabindex]:not([tabindex='-1'])";

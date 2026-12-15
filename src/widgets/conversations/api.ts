@@ -1,4 +1,4 @@
-// Types and calls of the conversations widget (route in elodyne-core/src/routes/conversations.rs).
+// Types and calls of the project's conversations (the Agente list and the Projects hub) (route in elodyne-core/src/routes/conversations.rs).
 
 import { apiGet } from "../../lib/api/client";
 

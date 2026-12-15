@@ -22,7 +22,7 @@ import { useItemActions } from "./useItemActions";
 import { jumpTargetOf, type JumpTarget } from "./originJump";
 import type { TerminalConversation } from "./useTerminalConversation";
 import "../semantic-colors.css";
-import "../conversations/ConversationsWidget.css";
+import "../common.css";
 
 /** What `useConversationItems` gives. */
 export interface SavedItems {

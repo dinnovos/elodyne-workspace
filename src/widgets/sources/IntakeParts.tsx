@@ -8,7 +8,7 @@ import type { ProjectRoot } from "../../lib/types/project";
 import { kindLabel } from "../history/format";
 import type { DocumentFolders } from "./useDocumentFolders";
 import { errorText, type UploadResult } from "./useSourceIntake";
-import "../conversations/ConversationsWidget.css";
+import "../common.css";
 import "./SourcesWidget.css";
 
 /** What a file can be saved as, and the word for each (`kindLabel` knows them). */

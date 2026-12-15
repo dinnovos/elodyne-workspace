@@ -110,7 +110,6 @@ themes (dark, light, jarvis) and the backgrounds are chosen in Settings.
 | `settings` | Ajustes | App settings panel (embedding provider) |
 | `history` | Historia | The project's memory over time: timeline, relations graph (flat or 3D), activity map, what waits for someone |
 | `review` | Por revisar | The review inbox: what an agent saved with a doubt |
-| `conversations` | Conversaciones | The project's Claude Code conversations, read-only |
 | `projects` | Proyectos | Hub for the main desktop: every project and its conversations |
 | `sources` | Fuentes | Drop a `.md` or `.txt` (meeting minutes, an email) into a documents folder of the project and save it as a source; "Analizar" asks Claude to extract decisions, tasks and what falls to you |
 
@@ -517,7 +516,7 @@ src/                      — React + Vite frontend
     renderer/             — Backgrounds, world renderer
   components/             — Desktop tabs, new-project dialog, onboarding, the bottom bar (widget buttons, tabs), toast
   hooks/                  — Theme, opacity, SFX, click-outside, toast
-  widgets/                — terminal, history, review (Por revisar), conversations, projects (hub for the main desktop), note, settings
+  widgets/                — terminal, history, review (Por revisar), projects (hub for the main desktop), note, settings
 
 src-tauri/                — Tauri shell (sidecar launch, tray icon, updater)
 docs/                     — Requirements draft and design notes

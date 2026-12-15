@@ -22,7 +22,7 @@ import { useDocumentFolders } from "./useDocumentFolders";
 import { useSourceIntake } from "./useSourceIntake";
 import { useSources } from "./useSources";
 import "../semantic-colors.css";
-import "../conversations/ConversationsWidget.css";
+import "../common.css";
 import "./SourcesWidget.css";
 
 export function SourcesWidget({ id }: WidgetProps) {

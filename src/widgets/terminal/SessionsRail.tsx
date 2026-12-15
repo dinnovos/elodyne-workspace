@@ -2,12 +2,14 @@
 // doing) and the project's earlier conversations, which a click continues in a new session. All of
 // it works without opening the Sessions widget.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, ArrowDownWideNarrow, PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
 import { useDesktopStore } from "../../canvas/layout/store";
 import { timeAgo } from "../history/format";
 import type { ConversationsData } from "../conversations/useConversations";
 import type { Conversation } from "../conversations/api";
+import { ORDER_LABEL, readOrder, saveOrder, sortConversations, type Order } from "../conversations/sort";
+import { PreviousDetails } from "./PreviousDetails";
 import { sessionsInUse } from "../projects/sessionsInUse";
 import { SessionRow, UNTITLED_SESSION, type SessionReport } from "./SessionRow";
 import { MAX_LIVE_SESSIONS, type AgentSession } from "./sessionModel";
@@ -44,6 +46,7 @@ function matches(text: string, query: string): boolean {
 export function SessionsRail({ sessions, active, projectId, conversations, connection, statuses, onSelect, onNew, onResume, onRename, onClose, onReports, mode, width, onToggleFold }: Props) {
   const [query, setQuery] = useState("");
   const [reports, setReports] = useState<Record<string, SessionReport>>({});
+  const [order, setOrder] = useState<Order>(readOrder);
   const canvases = useDesktopStore(s => s.canvases);
   const inUse = useMemo(() => sessionsInUse(canvases), [canvases]);
 
@@ -54,13 +57,15 @@ export function SessionsRail({ sessions, active, projectId, conversations, conne
   const needle = query.trim();
   const open = useMemo(() => new Set(Object.values(reports).map(r => r.conversationId).filter((id): id is string => id !== null)), [reports]);
   const previous = useMemo(() => {
-    const list = conversations.items.filter(c => !open.has(c.id) && (needle === "" || matches(`${c.title ?? ""} ${c.first_prompt}`, needle)));
+    const list = sortConversations(conversations.items, order).filter(c => !open.has(c.id) && (needle === "" || matches(`${c.title ?? ""} ${c.first_prompt}`, needle)));
     return needle === "" ? list.slice(0, PREVIOUS_SHOWN) : list;
-  }, [conversations.items, open, needle]);
+  }, [conversations.items, open, needle, order]);
+  const otherOrder: Order = order === "last" ? "created" : "last";
+  const chooseOrder = () => { setOrder(otherOrder); saveOrder(otherOrder); };
   const visibleLive = sessions.filter(s => needle === "" || matches(s.name ?? reports[s.key]?.title ?? UNTITLED_SESSION, needle)).length;
 
   return (
-    <aside className={`sr-root${mode === "strip" ? " sr-root--strip" : ""}`} style={{ flex: `0 0 ${width}px` }} aria-label="Sesiones">
+    <aside className={`cv-root sr-root${mode === "strip" ? " sr-root--strip" : ""}`} style={{ flex: `0 0 ${width}px` }} aria-label="Sesiones">
       <div className="sr-strip" hidden={mode !== "strip"}>
         <button type="button" className="sr-act" aria-label="Mostrar la lista de sesiones" title="Mostrar la lista de sesiones" onClick={onToggleFold}>
           <PanelLeftOpen size={15} aria-hidden="true" />
@@ -131,7 +136,20 @@ export function SessionsRail({ sessions, active, projectId, conversations, conne
 
         {projectId && (
           <>
-            <h3 className="sr-group">Anteriores</h3>
+            <div className="sr-group-row">
+              <h3 className="sr-group">Anteriores</h3>
+              {conversations.items.length > 1 && (
+                <button
+                  type="button"
+                  className="sr-act sr-act--text"
+                  title={`Ordenadas por ${ORDER_LABEL[order].toLowerCase()}. Pulsa para ordenar por ${ORDER_LABEL[otherOrder].toLowerCase()}`}
+                  aria-label={`Ordenar por ${ORDER_LABEL[otherOrder].toLowerCase()}`}
+                  onClick={chooseOrder}
+                >
+                  <ArrowDownWideNarrow size={12} aria-hidden="true" /> {ORDER_LABEL[order]}
+                </button>
+              )}
+            </div>
             {conversations.loading && conversations.items.length === 0 && <p className="sr-empty" role="status">Cargando conversaciones…</p>}
             {conversations.error && (
               <p className="sr-empty" role="alert">
@@ -147,6 +165,7 @@ export function SessionsRail({ sessions, active, projectId, conversations, conne
                 <PreviousRow
                   key={c.id}
                   conversation={c}
+                  order={order}
                   inUseElsewhere={inUse.get(c.id)?.canvasLabel ?? null}
                   disabled={full}
                   onResume={onResume}
@@ -165,15 +184,20 @@ export function SessionsRail({ sessions, active, projectId, conversations, conne
   );
 }
 
-function PreviousRow({ conversation, inUseElsewhere, disabled, onResume }: {
+function PreviousRow({ conversation, order, inUseElsewhere, disabled, onResume }: {
   conversation: Conversation;
+  order: Order;
   inUseElsewhere: string | null;
   disabled: boolean;
   onResume: (conversationId: string, fork: boolean) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
   const title = conversation.title ?? conversation.first_prompt;
+  const when = order === "created" && conversation.started_at ? `creada ${timeAgo(conversation.started_at)}` : timeAgo(conversation.last_activity);
+  const linked = conversation.linked > 0 ? ` · ${conversation.linked} ${conversation.linked === 1 ? "cosa" : "cosas"}` : "";
   return (
-    <li className="sr-row sr-row--previous">
+    <li className={`sr-row sr-row--previous${open ? " sr-row--open" : ""}`}>
       <span className="sr-dot sr-dot--resting" aria-hidden="true" />
       <button
         type="button"
@@ -183,7 +207,7 @@ function PreviousRow({ conversation, inUseElsewhere, disabled, onResume }: {
         onClick={() => onResume(conversation.id, false)}
       >
         <span className="sr-name">{title}</span>
-        <span className="sr-context">{inUseElsewhere !== null ? `En uso en ${inUseElsewhere}` : timeAgo(conversation.last_activity)}</span>
+        <span className="sr-context">{inUseElsewhere !== null ? `En uso en ${inUseElsewhere}` : `${when}${linked}`}</span>
       </button>
       <span className="sr-actions">
         <button
@@ -197,6 +221,18 @@ function PreviousRow({ conversation, inUseElsewhere, disabled, onResume }: {
           Copia
         </button>
       </span>
+      <button
+        type="button"
+        className="sr-act sr-expand"
+        aria-expanded={open}
+        aria-controls={open ? detailsId : undefined}
+        aria-label={`${open ? "Ocultar" : "Ver"} el detalle de «${title}»`}
+        title={open ? "Ocultar el detalle" : "Ver el detalle y lo que salió de ella"}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+      </button>
+      {open && <PreviousDetails conversation={conversation} id={detailsId} />}
     </li>
   );
 }

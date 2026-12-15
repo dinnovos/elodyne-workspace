@@ -12,20 +12,21 @@ import { confirm } from "../../hooks/useConfirm";
 import { flush } from "../history/testing";
 import { SessionsRail } from "./SessionsRail";
 import { useConversations } from "../conversations/useConversations";
+import type { Conversation } from "../conversations/api";
 import { MAX_LIVE_SESSIONS, type AgentSession } from "./sessionModel";
 import type { SessionStatus } from "./sessionState";
 
 const get = vi.mocked(apiGet);
 const ask = vi.mocked(confirm);
 
-const conversation = (id: string, title: string | null, first = "primer mensaje") => ({
+const conversation = (id: string, title: string | null, first = "primer mensaje"): Conversation => ({
   id, title, first_prompt: first, last_prompt: null, started_at: null, last_activity: new Date().toISOString(),
   git_branch: null, size_bytes: 1, entity_id: null, linked: 0,
 });
 
 interface World {
   terminal: Record<string, { session_id: string; entity_id: string; title: string }[]>;
-  previous: ReturnType<typeof conversation>[];
+  previous: Conversation[];
   previousFails: boolean;
   items: Record<string, unknown[]>;
 }
@@ -243,6 +244,96 @@ describe("earlier conversations", () => {
     await flush();
     fireEvent.click(screen.getByText("Pendiente"));
     expect(props.onResume).not.toHaveBeenCalled();
+  });
+});
+
+describe("what an earlier conversation holds", () => {
+  const ID = "66666666-6666-4666-8666-666666666666";
+  const richer = (id: string, over: Record<string, unknown> = {}) => ({
+    ...conversation(id, "Revisar el esquema"), last_prompt: "Y el índice?", first_prompt: "Mira la migración", entity_id: "ent-1", linked: 2,
+    git_branch: "feat/esquema", started_at: "2026-12-01T15:00:00.000Z", ...over,
+  });
+  const came = (kind: string, title: string, id: string) => ({ relation: "came_from", direction: "incoming", other: { id, kind, title } });
+
+  it("counts what came out of it on the row", async () => {
+    world.previous = [richer(ID), richer("77777777-7777-4777-8777-777777777777", { title: "Otra", linked: 1, entity_id: null })];
+    setup();
+    await flush();
+    expect(screen.getByText(/· 2 cosas/)).not.toBeNull();
+    expect(screen.getByText(/· 1 cosa$/)).not.toBeNull();
+  });
+
+  it("unfolds the first and last message, the branch and what came out of it by kind, and folds back", async () => {
+    world.previous = [richer(ID)];
+    world.items["ent-1"] = [came("decision", "Usar un índice parcial", "d1"), came("task", "Medir el plan", "t1")];
+    setup();
+    await flush();
+    expect(screen.queryByText("Mira la migración")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Ver el detalle de «Revisar el esquema»/ }));
+    await flush();
+    expect(screen.getByText("Mira la migración")).not.toBeNull();
+    expect(screen.getByText("Y el índice?")).not.toBeNull();
+    expect(screen.getByText("feat/esquema")).not.toBeNull();
+    expect(screen.getByText("Usar un índice parcial")).not.toBeNull();
+    expect(screen.getByText("Medir el plan")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Ocultar el detalle/ }));
+    expect(screen.queryByText("Mira la migración")).toBeNull();
+  });
+
+  it("says nothing came out of it, and shows no list for a conversation the memory does not know", async () => {
+    world.previous = [richer(ID), richer("88888888-8888-4888-8888-888888888888", { title: "Sin memoria", entity_id: null })];
+    setup();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /Ver el detalle de «Revisar el esquema»/ }));
+    await flush();
+    expect(screen.getByText(/Todavía no se ha guardado nada/)).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Ver el detalle de «Sin memoria»/ }));
+    expect(screen.getAllByText("Salió de aquí")).toHaveLength(1);
+  });
+
+  it("shows what was typed as text, never as markup", async () => {
+    world.previous = [richer(ID, { first_prompt: "<img src=x onerror=alert(1)>" })];
+    setup();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /Ver el detalle/ }));
+    expect(screen.getByText("<img src=x onerror=alert(1)>")).not.toBeNull();
+    expect(document.querySelector("img[src='x']")).toBeNull();
+  });
+
+  it("copies the id and says so", async () => {
+    world.previous = [richer(ID)];
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    setup();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: /Ver el detalle/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Copiar id" }));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(ID);
+    expect(screen.getByRole("status").textContent).toBe("Copiado");
+  });
+
+  it("orders by the last message, or by creation, and remembers the choice", async () => {
+    world.previous = [
+      richer("a1111111-1111-4111-8111-111111111111", { title: "Vieja pero reciente", last_activity: "2026-12-10T10:00:00.000Z", started_at: "2026-11-01T10:00:00.000Z" }),
+      richer("b2222222-2222-4222-8222-222222222222", { title: "Nueva pero parada", last_activity: "2026-12-02T10:00:00.000Z", started_at: "2026-12-01T10:00:00.000Z" }),
+    ];
+    window.localStorage.removeItem("elodyne.conversations.order");
+    setup();
+    await flush();
+    const names = () => within(screen.getAllByRole("list")[1]).getAllByText(/pero/).map(n => n.textContent);
+    expect(names()).toEqual(["Vieja pero reciente", "Nueva pero parada"]);
+    fireEvent.click(screen.getByRole("button", { name: "Ordenar por creación" }));
+    expect(names()).toEqual(["Nueva pero parada", "Vieja pero reciente"]);
+    expect(window.localStorage.getItem("elodyne.conversations.order")).toBe("created");
+    window.localStorage.removeItem("elodyne.conversations.order");
+  });
+
+  it("offers no order when there is nothing to order", async () => {
+    world.previous = [richer(ID)];
+    setup();
+    await flush();
+    expect(screen.queryByRole("button", { name: /^Ordenar por/ })).toBeNull();
   });
 });
 

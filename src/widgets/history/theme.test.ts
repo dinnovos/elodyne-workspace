@@ -9,7 +9,7 @@ import { KIND_KEYS, kindColorVariable } from "../kinds";
 import historyCss from "./HistoryWidget.css?raw";
 import reviewCss from "../review/ReviewWidget.css?raw";
 import badgeCss from "../review/ReviewBadge.css?raw";
-import conversationsCss from "../conversations/ConversationsWidget.css?raw";
+import commonCss from "../common.css?raw";
 import tokens from "../../design/tokens.css?raw";
 import formatSource from "./format.ts?raw";
 import timelineSource from "./Timeline.tsx?raw";
@@ -27,7 +27,7 @@ import iconsSource from "./icons.tsx?raw";
 import reviewCardSource from "../review/ReviewCard.tsx?raw";
 import reviewWidgetSource from "../review/ReviewWidget.tsx?raw";
 import reviewBadgeSource from "../review/ReviewBadge.tsx?raw";
-import conversationsSource from "../conversations/ConversationsWidget.tsx?raw";
+import previousDetailsSource from "../terminal/PreviousDetails.tsx?raw";
 
 const MIN_TEXT = 4.5;
 const MIN_GRAPHIC = 3;
@@ -169,7 +169,7 @@ describe("the colors that carry meaning", () => {
   });
 });
 
-const STYLESHEETS: [string, string][] = [["HistoryWidget.css", historyCss], ["ReviewWidget.css", reviewCss], ["ReviewBadge.css", badgeCss], ["ConversationsWidget.css", conversationsCss]];
+const STYLESHEETS: [string, string][] = [["HistoryWidget.css", historyCss], ["ReviewWidget.css", reviewCss], ["ReviewBadge.css", badgeCss], ["common.css", commonCss]];
 
 describe.each(STYLESHEETS)("%s", (_name, css) => {
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ selector: m[1].trim(), body: m[2] }));
@@ -201,7 +201,7 @@ describe("the code", () => {
   const SOURCES: [string, string][] = [
     ["format.ts", formatSource], ["Timeline.tsx", timelineSource], ["ActivityMap.tsx", activityMapSource], ["RelationsGraph.tsx", relationsGraphSource], ["RelationsView.tsx", relationsViewSource], ["AttentionBand.tsx", attentionBandSource], ["graph/scene.ts", graphSceneSource], ["graph/scene2d.ts", graphScene2dSource], ["HistoryWidget.tsx", widgetSource], ["Detail.tsx", detailSource], ["EntitySearch.tsx", searchSource], ["FilterMenu.tsx", filterMenuSource], ["icons.tsx", iconsSource],
     ["ReviewCard.tsx", reviewCardSource], ["ReviewWidget.tsx", reviewWidgetSource], ["ReviewBadge.tsx", reviewBadgeSource],
-    ["ConversationsWidget.tsx", conversationsSource],
+    ["PreviousDetails.tsx", previousDetailsSource],
   ];
 
   it("has no fixed colors: they come from the variables", () => {

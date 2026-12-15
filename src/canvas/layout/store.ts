@@ -25,10 +25,13 @@ function cid(): string {
   return `c-${crypto.randomUUID()}`;
 }
 
+/** Widget types that no longer exist: a saved desktop that still holds one drops it instead of showing "no registrado". */
+export const RETIRED_WIDGET_TYPES: ReadonlySet<string> = new Set(["conversations"]);
+
 function sanitizeWidgets(widgets: WidgetRecord[]): WidgetRecord[] {
   const vw = window.innerWidth;
   const vh = window.innerHeight - 32;
-  return widgets.map(w => ({
+  return widgets.filter(w => !RETIRED_WIDGET_TYPES.has(w.type)).map(w => ({
     ...w,
     pos: [
       Math.min(Math.max(0, w.pos[0]), Math.max(0, vw  - (w.size[0] ?? 280) - 4)),

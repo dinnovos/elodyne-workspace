@@ -194,7 +194,7 @@ export function terminalSocketUrl(sessionKey: string, projectId: string | null, 
 
 export { projectFrom } from "./projectFrom";
 
-/** What the conversations widget leaves in the config of the terminal it opens. */
+/** What the Agente list leaves in the config of the terminal it opens. */
 export function resumeFrom(config: Record<string, unknown>): ResumeConversation | null {
   const id = config.resumeSessionId;
   return typeof id === "string" && id !== "" ? { id, fork: config.resumeFork === true } : null;

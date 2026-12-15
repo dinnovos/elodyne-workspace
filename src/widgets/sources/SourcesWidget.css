@@ -1,4 +1,4 @@
-/* Sources widget. Shares the list, toolbar and button styles of the conversations widget (cv-*). */
+/* Sources widget. Shares the list, toolbar and button styles of common.css (cv-*). */
 
 .sw-widget { position: relative; }
 

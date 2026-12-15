@@ -1,4 +1,4 @@
-/* Colors that carry meaning, shared by the History widget (.hw-root), the review widget (.rv-root) and the conversations widget (.cv-root).
+/* Colors that carry meaning, shared by the History widget (.hw-root), the review widget (.rv-root) and the shared list pieces (.cv-root, also the Agente panels).
    Each theme gets a set that reads at 4.5:1 or more on every background a widget can have;
    theme.test.ts checks them against the real backgrounds and against every use. */
 

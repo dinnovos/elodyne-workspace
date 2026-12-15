@@ -14,7 +14,7 @@ import { useConversations } from "../conversations/useConversations";
 import { useOpenTerminal } from "../conversations/useResume";
 import { sessionsInUse, type SessionInUse } from "./sessionsInUse";
 import "../semantic-colors.css";
-import "../conversations/ConversationsWidget.css";
+import "../common.css";
 import "./ProjectsWidget.css";
 
 interface SessionsProps {
