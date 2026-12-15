@@ -46,6 +46,14 @@
 .dg-edge-label { font-size: 10px; fill: var(--text-primary); }
 .dg-arrow path { fill: var(--text-secondary); }
 
+.dg-node { cursor: pointer; }
+.dg-node, .dg-edge { transition: opacity 0.15s; }
+.dg-node--dim, .dg-edge--dim { opacity: 0.16; }
+.dg-node--on .dg-shape { stroke: var(--text-primary); stroke-width: 1.8; }
+.dg-node--focus .dg-shape { stroke: var(--border-focus); stroke-width: 2.6; }
+.dg-edge--on .dg-line { stroke: var(--text-primary); stroke-width: 2.2; }
+@media (prefers-reduced-motion: reduce) { .dg-node, .dg-edge { transition: none; } }
+
 .dg-edge--branch .dg-line { stroke-dasharray: 6 4; }
 .dg-edge--async .dg-line { stroke-dasharray: 1.5 4; stroke-linecap: round; stroke-width: 2; }
 .dg-edge--return .dg-line { stroke-dasharray: 10 3 2 3; }
@@ -76,3 +84,34 @@
 .dg-zoom-btn + .dg-zoom-btn { border-top: 1px solid var(--border-subtle); }
 .dg-zoom-btn:hover { background: var(--bg-hover); }
 .dg-zoom-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+
+.dg-pin {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 80px);
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+.dg-pin span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-pin-clear {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.dg-pin-clear:hover { background: var(--bg-hover); }
+.dg-pin-clear:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }

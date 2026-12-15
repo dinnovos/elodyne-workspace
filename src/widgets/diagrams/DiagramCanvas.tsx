@@ -2,8 +2,9 @@
 // from CSS variables of the theme (`DiagramsWidget.css`), so each theme is followed without code. Text goes in as
 // text nodes, never as markup.
 
-import { memo, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Minus, Plus, ScanLine } from "lucide-react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Minus, Plus, ScanLine, X } from "lucide-react";
+import { buildFlowIndex, pathThrough } from "./flow";
 import { CYLINDER_LID, DETAIL_GAP, DETAIL_LINE_H, DOCUMENT_FOOT, LABEL_LINE_H, type DiagramLayout, type EdgePath, type NodeBox } from "./layout";
 import { ROLES, type Role } from "./spec";
 import { ZOOM_STEP, fitView, panBy, zoomAround, type Size, type View } from "./view";
@@ -11,6 +12,8 @@ import { ZOOM_STEP, fitView, panBy, zoomAround, type Size, type View } from "./v
 /** How much one notch of the wheel zooms. */
 const WHEEL_FACTOR = 1.0015;
 const KEY_PAN_PX = 60;
+/** A press that moves less than this is a click, not the start of a drag. */
+const DRAG_THRESHOLD_PX = 4;
 const ARROW_PX = 8;
 const RECT_RADIUS = 2;
 const ROUNDED_RADIUS = 10;
@@ -53,14 +56,20 @@ function outline(n: NodeBox): { d: string } | { rect: { rx: number } } | { polyg
   }
 }
 
-const Node = memo(function Node({ node }: { node: NodeBox }) {
+/** How much a step or an arrow stands out while a path is highlighted: nothing is highlighted, it is on the path, it is the one picked, or it is off the path. */
+type Emphasis = "idle" | "on" | "focus" | "dim";
+
+const Node = memo(function Node({ node, emphasis, onHover, onPick }: {
+  node: NodeBox; emphasis: Emphasis; onHover: (id: string | null) => void; onPick: (id: string) => void;
+}) {
   const shape = outline(node);
   const textH = node.lines.length * LABEL_LINE_H + (node.detailLines.length ? DETAIL_GAP + node.detailLines.length * DETAIL_LINE_H : 0);
   // A cylinder's lid and a page's wavy foot take room from the middle.
   const shift = node.shape === "database" ? CYLINDER_TEXT_SHIFT : node.shape === "document" ? DOCUMENT_TEXT_SHIFT : 0;
   const top = (node.h - textH) / 2 + shift;
   return (
-    <g className="dg-node" transform={`translate(${node.x} ${node.y})`}>
+    <g className={`dg-node dg-node--${emphasis}`} transform={`translate(${node.x} ${node.y})`}
+      onPointerEnter={() => onHover(node.id)} onPointerLeave={() => onHover(null)} onClick={e => { e.stopPropagation(); onPick(node.id); }}>
       {"d" in shape && <path className="dg-shape" d={shape.d} />}
       {"rect" in shape && <rect className="dg-shape" width={node.w} height={node.h} rx={shape.rect.rx} />}
       {"polygon" in shape && <polygon className="dg-shape" points={shape.polygon} />}
@@ -74,10 +83,10 @@ const Node = memo(function Node({ node }: { node: NodeBox }) {
   );
 });
 
-const Edge = memo(function Edge({ edge, marker }: { edge: EdgePath; marker: (role: Role) => string }) {
+const Edge = memo(function Edge({ edge, marker, emphasis }: { edge: EdgePath; marker: (role: Role) => string; emphasis: Emphasis }) {
   const points = edge.points.map(p => `${p.x},${p.y}`).join(" ");
   return (
-    <g className={`dg-edge dg-edge--${edge.role}`}>
+    <g className={`dg-edge dg-edge--${edge.role} dg-edge--${emphasis}`}>
       <polyline className="dg-line" points={points} markerEnd={`url(#${marker(edge.role)})`} />
       {edge.label && (
         <g>
@@ -102,7 +111,26 @@ export function DiagramCanvas({ layout, label }: DiagramCanvasProps) {
   const [view, setView] = useState<View>({ x: 0, y: 0, k: 1 });
   // Once the person moves the picture, a resize or a refresh no longer re-fits it under their hands.
   const touched = useRef(false);
-  const drag = useRef<{ x: number; y: number } | null>(null);
+  // A press that has not yet moved far is waiting to be a click; one that has is a drag (`started`).
+  const drag = useRef<{ x: number; y: number; fromX: number; fromY: number; started: boolean } | null>(null);
+  // Set when a drag ran, so the click that ends it is not taken for a click on the background or on a step.
+  const dragged = useRef(false);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<string | null>(null);
+
+  const index = useMemo(() => buildFlowIndex(layout), [layout]);
+  // A step that is gone after a refresh is no longer picked.
+  const focusId = [pinned, hovered].find(id => id !== null && index.outgoing.has(id)) ?? null;
+  const path = useMemo(() => (focusId ? pathThrough(index, focusId) : null), [index, focusId]);
+  const nodeEmphasis = (id: string): Emphasis => (!path ? "idle" : id === focusId ? "focus" : path.nodes.has(id) ? "on" : "dim");
+  const edgeEmphasis = (id: string): Emphasis => (!path ? "idle" : path.edges.has(id) ? "on" : "dim");
+  const pinnedLabel = pinned ? layout.nodes.find(n => n.id === pinned)?.lines.join(" ") ?? null : null;
+
+  const onHover = useCallback((id: string | null) => setHovered(id), []);
+  const onPick = useCallback((id: string) => {
+    if (dragged.current) return;
+    setPinned(current => (current === id ? null : id));
+  }, []);
 
   const fit = useCallback(() => {
     touched.current = false;
@@ -142,23 +170,37 @@ export function DiagramCanvas({ layout, label }: DiagramCanvasProps) {
   };
   const onPointerDown = (e: ReactPointerEvent) => {
     if (e.button !== 0) return;
-    drag.current = { x: e.clientX, y: e.clientY };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragged.current = false;
+    drag.current = { x: e.clientX, y: e.clientY, fromX: e.clientX, fromY: e.clientY, started: false };
   };
   const onPointerMove = (e: ReactPointerEvent) => {
-    const from = drag.current;
-    if (!from) return;
-    drag.current = { x: e.clientX, y: e.clientY };
+    const press = drag.current;
+    if (!press) return;
+    if (!press.started) {
+      if (Math.hypot(e.clientX - press.fromX, e.clientY - press.fromY) < DRAG_THRESHOLD_PX) return;
+      // Only now is the pointer taken: a press that stays put must still reach the step under it as a click.
+      press.started = true;
+      dragged.current = true;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    }
     touched.current = true;
-    setView(v => panBy(v, e.clientX - from.x, e.clientY - from.y));
+    setView(v => panBy(v, e.clientX - press.x, e.clientY - press.y));
+    press.x = e.clientX;
+    press.y = e.clientY;
   };
   const endDrag = () => { drag.current = null; };
+  // A click that reaches here was not on a step (those stop it) or on a control, so it lets go of the path.
+  const onBackgroundClick = () => {
+    if (dragged.current) { dragged.current = false; return; }
+    setPinned(null);
+  };
   const onKeyDown = (e: KeyboardEvent) => {
     const pan = (dx: number, dy: number) => { touched.current = true; setView(v => panBy(v, dx, dy)); };
     switch (e.key) {
       case "+": case "=": zoomBy(ZOOM_STEP); break;
       case "-": case "_": zoomBy(1 / ZOOM_STEP); break;
       case "0": fit(); break;
+      case "Escape": if (pinned === null) return; setPinned(null); break;
       case "ArrowLeft": pan(KEY_PAN_PX, 0); break;
       case "ArrowRight": pan(-KEY_PAN_PX, 0); break;
       case "ArrowUp": pan(0, KEY_PAN_PX); break;
@@ -170,7 +212,7 @@ export function DiagramCanvas({ layout, label }: DiagramCanvasProps) {
 
   return (
     <div className="dg-canvas" ref={box} tabIndex={0} role="group" aria-label={`${label}: usa + y − para acercar, 0 para ajustar y las flechas para mover`}
-      onKeyDown={onKeyDown} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}>
+      onKeyDown={onKeyDown} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag} onClick={onBackgroundClick}>
       <svg className="dg-svg" width={size.width} height={size.height} role="img" aria-label={label}>
         <defs>
           {ROLES.map(role => (
@@ -187,11 +229,19 @@ export function DiagramCanvas({ layout, label }: DiagramCanvasProps) {
               <text className="dg-lane-label" x={LANE_LABEL_X} y={lane.y + LANE_LABEL_Y}>{lane.label.toUpperCase()}</text>
             </g>
           ))}
-          {layout.edges.map(edge => <Edge key={edge.id} edge={edge} marker={marker} />)}
-          {layout.nodes.map(node => <Node key={node.id} node={node} />)}
+          {layout.edges.map(edge => <Edge key={edge.id} edge={edge} marker={marker} emphasis={edgeEmphasis(edge.id)} />)}
+          {layout.nodes.map(node => <Node key={node.id} node={node} emphasis={nodeEmphasis(node.id)} onHover={onHover} onPick={onPick} />)}
         </g>
       </svg>
-      <div className="dg-zoom" onPointerDown={e => e.stopPropagation()}>
+      {pinnedLabel !== null && (
+        <div className="dg-pin" role="status" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+          <span>Camino de «{pinnedLabel}»</span>
+          <button type="button" className="dg-pin-clear" aria-label="Quitar el resaltado" title="Quitar el resaltado (Esc)" onClick={() => setPinned(null)}>
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      <div className="dg-zoom" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
         <button type="button" className="dg-zoom-btn" aria-label="Acercar" title="Acercar (+)" onClick={() => zoomBy(ZOOM_STEP)}><Plus size={14} aria-hidden="true" /></button>
         <button type="button" className="dg-zoom-btn" aria-label="Alejar" title="Alejar (−)" onClick={() => zoomBy(1 / ZOOM_STEP)}><Minus size={14} aria-hidden="true" /></button>
         <button type="button" className="dg-zoom-btn" aria-label="Ajustar a la ventana" title="Ajustar (0)" onClick={fit}><ScanLine size={14} aria-hidden="true" /></button>
